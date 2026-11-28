@@ -59,9 +59,10 @@ public class FinanceController {
 
     @GetMapping("/refunds")
     @RequireRole({"SUPER_ADMIN", "FINANCE"})
-    public Result<PageResult<RefundRecord>> listRefunds(PageQuery query) {
+    public Result<PageResult<RefundRecord>> listRefunds(PageQuery query,
+            @RequestParam(required = false) Integer status) {
         return Result.success(PageResult.of(financeService.pageRefundRecords((int) query.getPageNum(), (int) query.getPageSize(),
-                query.getSortField(), query.getSortOrder(), query.getKeyword())));
+                query.getSortField(), query.getSortOrder(), query.getKeyword(), status)));
     }
 
     @PostMapping("/refunds")

@@ -878,6 +878,21 @@ class FinanceServiceMockTest {
         }
 
         @Test
+        @DisplayName("pageRefundRecords - 带状态筛选的重载正常执行")
+        void shouldReturnRefundPageWithStatusFilter() {
+            Page<RefundRecord> expectedPage = new Page<>(1, 10);
+            expectedPage.setRecords(Collections.emptyList());
+
+            when(refundMapper.selectPage(any(Page.class), any())).thenReturn(expectedPage);
+
+            // status=2（已通过）筛选走新重载；与 refundStats 的口径同源
+            Page<RefundRecord> result = financeService.pageRefundRecords(1, 10, null, null, null, 2);
+
+            assertThat(result).isNotNull();
+            verify(refundMapper).selectPage(any(Page.class), any());
+        }
+
+        @Test
         @DisplayName("pagePaymentRecords - 含记录时填充学员和课程名称")
         void shouldPopulatePaymentNames() {
             PaymentRecord p = new PaymentRecord();

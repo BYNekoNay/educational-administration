@@ -292,9 +292,16 @@ public class FinanceServiceImpl implements FinanceService {
 
     @Override
     public Page<RefundRecord> pageRefundRecords(int pageNum, int pageSize, String sortField, String sortOrder, String keyword) {
+        return pageRefundRecords(pageNum, pageSize, sortField, sortOrder, keyword, null);
+    }
+
+    @Override
+    public Page<RefundRecord> pageRefundRecords(int pageNum, int pageSize, String sortField, String sortOrder, String keyword, Integer status) {
         LambdaQueryWrapper<RefundRecord> wrapper = new LambdaQueryWrapper<>();
         // 退费记录没有 course_id，只能按学员姓名匹配
         applyNameKeyword(wrapper, keyword, RefundRecord::getStudentId, null);
+        // 状态精确筛选（与 refundStats 的口径同源：1=待审核 2=已通过 3=已驳回）
+        wrapper.eq(status != null, RefundRecord::getStatus, status);
         QueryHelper.applySort(wrapper, sortField, sortOrder, REFUND_SORT_MAP, () -> wrapper.orderByDesc(RefundRecord::getCreateTime));
         Page<RefundRecord> page = refundRecordMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
         populateRefundNames(page.getRecords());

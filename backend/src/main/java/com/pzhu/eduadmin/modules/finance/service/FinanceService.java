@@ -17,6 +17,9 @@ public interface FinanceService {
     // 退费
     Page<RefundRecord> pageRefundRecords(int pageNum, int pageSize, String sortField, String sortOrder, String keyword);
 
+    /** 带 status 精确筛选的重载（status 为 null 时不过滤；1=待审核 2=已通过 3=已驳回） */
+    Page<RefundRecord> pageRefundRecords(int pageNum, int pageSize, String sortField, String sortOrder, String keyword, Integer status);
+
     /** 根据学员ID列表查询缴费记录（家长端） */
     List<PaymentRecord> getPaymentsByStudentIds(List<Long> studentIds);
 

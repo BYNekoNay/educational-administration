@@ -24,6 +24,12 @@
     </div>
     <div style="margin-bottom:12px;display:flex;gap:8px">
       <el-input v-model="keyword" placeholder="搜索学员/申请人" clearable style="width:240px" @keyup.enter="handleSearch" />
+      <!-- 状态筛选：与顶部统计卡同口径（1=待审核 2=已通过 3=已驳回），点统计卡可快捷定位 -->
+      <el-select v-model="statusFilter" placeholder="全部状态" clearable style="width:140px" @change="handleSearch">
+        <el-option :value="1" label="待审核" />
+        <el-option :value="2" label="已通过" />
+        <el-option :value="3" label="已驳回" />
+      </el-select>
       <el-button type="primary" @click="handleSearch">搜索</el-button>
       <el-button @click="resetSearch">重置</el-button>
     </div>
@@ -115,6 +121,7 @@ import type { Enrollment, PaymentRecord, RefundRecord, Student } from '@/types'
 const canRefund = computed(() => useAuthStore().hasPermission('menu:refund'))
 
 const keyword = ref(''), sortField = ref(''), sortOrder = ref('')
+const statusFilter = ref<number | undefined>(undefined)
 const loading = ref(false), saving = ref(false), auditing = ref(false)
 const tableData = ref<RefundRecord[]>([])
 const pageNum = ref(1), pageSize = ref(10), total = ref(0)
@@ -145,7 +152,8 @@ async function loadData() {
   try {
     const res = await refundApi.list({ pageNum: pageNum.value, pageSize: pageSize.value, sortField: sortField.value || undefined, sortOrder: sortOrder.value || undefined,
       // 后端已支持 keyword（按学员姓名/课程名匹配）；清空时传空串而不是残留上一次的关键字
-      keyword: keyword.value || '' })
+      keyword: keyword.value || '',
+      status: statusFilter.value })
     tableData.value = res.data?.records ?? []
     total.value = res.data?.total ?? 0
   } catch (e) { showError(e, '加载退费记录失败') }
@@ -153,7 +161,7 @@ async function loadData() {
 }
 
 function handleSearch() { pageNum.value = 1; loadData() }
-function resetSearch() { keyword.value = ''; sortField.value = ''; sortOrder.value = ''; pageNum.value = 1; loadData() }
+function resetSearch() { keyword.value = ''; sortField.value = ''; sortOrder.value = ''; statusFilter.value = undefined; pageNum.value = 1; loadData() }
 function handleSortChange({ prop, order }: { prop: string; order: string | null }) {
   sortField.value = order ? prop : ''
   sortOrder.value = order === 'ascending' ? 'asc' : order === 'descending' ? 'desc' : ''
