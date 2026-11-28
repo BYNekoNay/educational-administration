@@ -161,8 +161,10 @@ const routes: RouteRecordRaw[] = [
     ]
   },
   {
+    // catch-all：未知路径显示 404 页（不再静默 redirect 回看板，避免"地址打错却以为操作生效"）
     path: '/:pathMatch(.*)*',
-    redirect: '/admin/dashboard'
+    component: () => import('@/views/error/NotFound.vue'),
+    meta: { title: '页面不存在' }
   }
 ]
 
