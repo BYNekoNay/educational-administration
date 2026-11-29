@@ -68,4 +68,14 @@ public class UserController {
         userService.resetPassword(id, newPassword);
         return Result.success();
     }
+
+    /**
+     * 显式声明不支持删除（「停用即删除」口径，见 docs/09-接口规范.md §2）。
+     * 无此方法时 Spring 返回 405「请使用 [PUT]」，业务语义不清且验收反复撞线；
+     * 显式 400 提示让接口自解释。
+     */
+    @DeleteMapping("/{id}")
+    public Result<Void> delete(@PathVariable Long id) {
+        throw new BusinessException(400, "用户不支持删除，请使用启用/停用功能（PUT /" + id + "/status）");
+    }
 }

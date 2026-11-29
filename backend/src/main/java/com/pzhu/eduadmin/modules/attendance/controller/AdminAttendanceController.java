@@ -45,4 +45,15 @@ public class AdminAttendanceController {
         attendance.setUpdateTime(null);
         return Result.success(attendanceService.submit(attendance));
     }
+
+    /**
+     * 显式声明不支持删除（审计留痕口径，见 docs/09-接口规范.md §8.2）。
+     * 考勤联动课时流水，事后更正一律走「人工调整课时」（source_type=5 流水留痕）。
+     * 无此方法时 Spring 返回 405「请使用 [GET]」，业务语义不清；显式 400 提示让接口自解释。
+     */
+    @DeleteMapping("/attendances/{id}")
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    public Result<Void> delete(@PathVariable Long id) {
+        throw new BusinessException(400, "考勤不支持删除，事后更正请使用人工调整课时功能");
+    }
 }
