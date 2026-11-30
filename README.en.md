@@ -186,7 +186,7 @@ educational-administration/
     ├── paper/          # Course design report + Mermaid figures
     ├── defence/        # Defence materials (script / demo flow / Q&A prep)
     ├── screenshots/    # UI screenshots
-    ├── archive/        # Historical process records (fixes / audits / test reports / superseded drafts)
+    ├── archive/        # Retained historical audit and test evidence
     ├── acceptance-matrix-2026-07-19.md
     └── ui-test-report-final-2026-09-10.md
 ```
