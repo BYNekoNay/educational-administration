@@ -48,6 +48,9 @@ public class MakeupLesson {
     /** 补课完成时间 */
     private LocalDateTime completedAt;
 
+    /** 完成补课操作人（教师/教务 ID） */
+    private Long completedBy;
+
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;

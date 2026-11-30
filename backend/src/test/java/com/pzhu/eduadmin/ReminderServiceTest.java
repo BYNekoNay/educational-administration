@@ -42,8 +42,26 @@ class ReminderServiceTest {
     @Mock private ParentStudentMapper parentStudentMapper;
     @Mock private LessonAccountMapper lessonAccountMapper;
     @Mock private NotificationService notificationService;
+    @Mock private com.pzhu.eduadmin.modules.system.service.SysConfigService sysConfigService;
 
     @InjectMocks private ReminderService reminderService;
+
+    @org.junit.jupiter.api.BeforeEach
+    void setUp() {
+        org.mockito.Mockito.lenient().when(sysConfigService.getInt(
+                org.mockito.ArgumentMatchers.eq("reminder.lesson_ahead_max_minutes"),
+                org.mockito.ArgumentMatchers.anyInt())).thenReturn(120);
+        org.mockito.Mockito.lenient().when(sysConfigService.getInt(
+                org.mockito.ArgumentMatchers.eq("reminder.lesson_ahead_min_minutes"),
+                org.mockito.ArgumentMatchers.anyInt())).thenReturn(30);
+        org.mockito.Mockito.lenient().when(sysConfigService.getInt(
+                org.mockito.ArgumentMatchers.eq("reminder.expiry_warning_days"),
+                org.mockito.ArgumentMatchers.anyInt())).thenReturn(7);
+        org.mockito.Mockito.lenient().when(sysConfigService.getDecimal(
+                org.mockito.ArgumentMatchers.eq("reminder.low_lesson_threshold"),
+                org.mockito.ArgumentMatchers.any(java.math.BigDecimal.class)))
+                .thenReturn(new java.math.BigDecimal("3"));
+    }
 
     @BeforeAll
     static void initLambdaCache() {

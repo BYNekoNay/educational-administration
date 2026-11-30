@@ -7,6 +7,8 @@
         <el-option v-for="u in operatorUsers" :key="u.id" :label="u.realName || u.username" :value="u.id" />
       </el-select>
       <el-input v-model="keyword" placeholder="搜索模块或操作" clearable style="width:240px" @keyup.enter="handleSearch" />
+      <el-input v-model="targetType" placeholder="业务对象类型，如 USER" clearable style="width:180px" @keyup.enter="handleSearch" />
+      <el-input v-model="targetId" placeholder="对象 ID" clearable style="width:120px" @keyup.enter="handleSearch" />
       <el-button type="primary" @click="handleSearch">搜索</el-button>
       <el-button @click="resetSearch">重置</el-button>
     </div>
@@ -22,6 +24,11 @@
       <el-table-column prop="operatorName" label="操作人" width="120" />
       <el-table-column prop="module" label="模块" width="120" sortable="custom" />
       <el-table-column prop="operation" label="操作" min-width="200" show-overflow-tooltip />
+      <el-table-column label="业务对象" width="150">
+        <template #default="{ row }">
+          {{ row.targetType ? `${row.targetType}#${row.targetId ?? ''}` : '-' }}
+        </template>
+      </el-table-column>
       <el-table-column prop="ip" label="IP" width="140" />
       <el-table-column prop="createTime" label="操作时间" width="180" sortable="custom">
         <template #default="{ row }">
@@ -57,6 +64,7 @@ const logs = ref<OperationLog[]>([])
 const loading = ref(false)
 const keyword = ref(''), sortField = ref(''), sortOrder = ref('')
 const operatorId = ref<number | undefined>(undefined)
+const targetType = ref(''), targetId = ref('')
 const operatorUsers = ref<UserInfo[]>([])
 const currentPage = ref(1)
 const pageSize = ref(10)
@@ -77,7 +85,9 @@ async function loadLogs() {
   try {
     const res = await operationLogApi.list({ pageNum: currentPage.value, pageSize: pageSize.value,
       keyword: keyword.value || undefined, sortField: sortField.value || undefined, sortOrder: sortOrder.value || undefined,
-      operatorId: operatorId.value || undefined })
+      operatorId: operatorId.value || undefined,
+      targetType: targetType.value.trim() || undefined,
+      targetId: targetId.value ? Number(targetId.value) : undefined })
     const data = res.data
     logs.value = data?.records || []
     total.value = data?.total || 0
@@ -91,7 +101,7 @@ async function loadLogs() {
 }
 
 function handleSearch() { currentPage.value = 1; loadLogs() }
-function resetSearch() { keyword.value = ''; sortField.value = ''; sortOrder.value = ''; operatorId.value = undefined; currentPage.value = 1; loadLogs() }
+function resetSearch() { keyword.value = ''; sortField.value = ''; sortOrder.value = ''; operatorId.value = undefined; targetType.value = ''; targetId.value = ''; currentPage.value = 1; loadLogs() }
 function handleSortChange({ prop, order }: { prop: string; order: string | null }) {
   sortField.value = order ? prop : ''
   sortOrder.value = order === 'ascending' ? 'asc' : order === 'descending' ? 'desc' : ''

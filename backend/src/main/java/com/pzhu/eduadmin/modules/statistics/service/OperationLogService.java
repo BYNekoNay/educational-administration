@@ -22,4 +22,11 @@ public interface OperationLogService {
      * @param targetId   对象ID
      */
     void log(String module, String operation, String targetType, Long targetId);
+
+    /**
+     * 显式指定操作人快照的日志写入（登录成功/失败、定时任务等无 CurrentUserHolder 场景）。
+     * 内部异常隔离，不影响调用方主流程。
+     */
+    void logAs(Long operatorId, String operatorName, String module, String operation,
+               String targetType, Long targetId);
 }

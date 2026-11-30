@@ -23,6 +23,7 @@ import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
 import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
 import com.pzhu.eduadmin.modules.student.entity.ParentStudent;
 import com.pzhu.eduadmin.modules.student.mapper.ParentStudentMapper;
+import com.pzhu.eduadmin.modules.system.service.SysConfigService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -57,6 +58,7 @@ public class ParentNotifyService {
     private final ClassStudentMapper classStudentMapper;
     private final LessonAccountMapper lessonAccountMapper;
     private final EntityNameResolver nameResolver;
+    private final SysConfigService sysConfigService;
 
     // ==================== 1. 考勤提交（扣课时） ====================
 
@@ -148,7 +150,8 @@ public class ParentNotifyService {
             StringBuilder content = new StringBuilder("您报名的课程「").append(courseName)
                     .append("」审核").append(approved ? "已通过" : "未通过");
             if (approved) {
-                content.append("，请在 24 小时内完成缴费以保留名额");
+                int holdHours = sysConfigService.getInt("enrollment.hold_hours", 24);
+                content.append("，请在 ").append(holdHours).append(" 小时内完成缴费以保留名额");
             } else if (enrollment.getAuditRemark() != null && !enrollment.getAuditRemark().isBlank()) {
                 content.append("，原因：").append(enrollment.getAuditRemark());
             }
@@ -387,6 +390,28 @@ public class ParentNotifyService {
                     "MAKEUP:" + vo.getId() + ":" + actionKey + ":");
         } catch (Exception e) {
             log.warn("补课通知发送失败, makeupId={}", vo == null ? null : vo.getId(), e);
+        }
+    }
+
+    /**
+     * 教师完成插班补课后通知家长。
+     *
+     * <p>与「补课已安排」文案严格区分；dedupeKey 含补课 ID，重复点击/并发重放只投递一次。</p>
+     */
+    public void notifyMakeupCompleted(MakeupVO vo) {
+        if (vo == null || vo.getId() == null || vo.getStudentId() == null) {
+            return;
+        }
+        try {
+            String studentName = nameResolver.getStudentName(vo.getStudentId());
+            String content = "学员「" + studentName + "」的补课已完成"
+                    + (vo.getTargetDate() != null ? "（" + vo.getTargetDate() + "）" : "")
+                    + (vo.getClassName() != null ? "，班级：" + vo.getClassName() : "")
+                    + "。";
+            notifyParents(boundParentIds(vo.getStudentId()), "MAKEUP_COMPLETED",
+                    "补课已完成", content, vo.getId(), "MAKEUP_COMPLETED:" + vo.getId() + ":");
+        } catch (Exception e) {
+            log.warn("补课完成通知发送失败, makeupId={}", vo == null ? null : vo.getId(), e);
         }
     }
 

@@ -7,6 +7,7 @@ import com.pzhu.eduadmin.modules.notice.entity.Notice;
 import com.pzhu.eduadmin.modules.notice.service.NoticeService;
 import com.pzhu.eduadmin.security.RequireRole;
 import com.pzhu.eduadmin.security.RequirePermission;
+import com.pzhu.eduadmin.security.CurrentUserHolder;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -16,6 +17,17 @@ import org.springframework.web.bind.annotation.*;
 public class NoticeController {
 
     private final NoticeService noticeService;
+
+    // ---- 教师端 ----
+
+    /** 教师可见公告：ALL/TEACHER、已到发布时间、全体或定向本人 */
+    @GetMapping("/api/teacher/notices")
+    @RequireRole({"TEACHER"})
+    public Result<PageResult<Notice>> teacherNotices(PageQuery query) {
+        Long userId = CurrentUserHolder.get().getUserId();
+        return Result.success(PageResult.of(noticeService.pageForTeacher(userId,
+                (int) query.getPageNum(), (int) query.getPageSize())));
+    }
 
     // ---- 规范路径：/api/admin/notices ----
 

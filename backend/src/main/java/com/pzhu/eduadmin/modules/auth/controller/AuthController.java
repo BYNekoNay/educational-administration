@@ -32,6 +32,7 @@ public class AuthController {
     private final UserMapper userMapper;
     private final com.pzhu.eduadmin.security.StreamTicketService streamTicketService;
     private final com.pzhu.eduadmin.security.DownloadTicketService downloadTicketService;
+    private final com.pzhu.eduadmin.modules.statistics.service.OperationLogService operationLogService;
 
     /** 导出直链可用端点白名单 → 该端点下载时 @RequireRole 允许的角色（签发前先行校验，签发即鉴权） */
     private static final java.util.Map<String, java.util.Set<String>> DOWNLOAD_ENDPOINTS = java.util.Map.of(
@@ -43,7 +44,16 @@ public class AuthController {
 
     @PostMapping("/login")
     public Result<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
-        return Result.success(authService.login(request));
+        try {
+            LoginResponse response = authService.login(request);
+            operationLogService.logAs(response.getUserId(), response.getUsername(),
+                    "登录认证", "用户登录成功", "USER", response.getUserId());
+            return Result.success(response);
+        } catch (com.pzhu.eduadmin.common.BusinessException e) {
+            operationLogService.logAs(0L, request.getUsername(),
+                    "登录认证", "用户登录失败: " + e.getMessage(), "USER", null);
+            throw e;
+        }
     }
 
     /**

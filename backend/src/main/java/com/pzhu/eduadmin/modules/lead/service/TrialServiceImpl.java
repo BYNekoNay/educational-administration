@@ -17,6 +17,7 @@ import com.pzhu.eduadmin.modules.schedule.entity.Classroom;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
 import com.pzhu.eduadmin.modules.schedule.mapper.ClassroomMapper;
 import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
+import com.pzhu.eduadmin.modules.statistics.service.OperationLogService;
 import com.pzhu.eduadmin.modules.user.entity.User;
 import com.pzhu.eduadmin.modules.user.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
@@ -53,6 +54,7 @@ public class TrialServiceImpl implements TrialService {
     private final ClassGroupMapper classGroupMapper;
     private final ClassroomMapper classroomMapper;
     private final EntityNameResolver nameResolver;
+    private final OperationLogService operationLogService;
 
     private static final int STATUS_PENDING = 0;
     private static final int STATUS_CONFIRMED = 1;
@@ -114,6 +116,12 @@ public class TrialServiceImpl implements TrialService {
         booking.setStatus(STATUS_CONFIRMED);
         booking.setScheduleId(scheduleId);
         parentNotifyService.notifyTrialToUser(booking.getParentUserId(), booking, "CONFIRMED");
+        try {
+            operationLogService.log("试听管理", "确认试听预约（学员=" + booking.getStudentName()
+                    + "，预约id=" + id + "）", "TRIAL_BOOKING", id);
+        } catch (Exception e) {
+            log.warn("试听确认操作日志写入失败: {}", e.getMessage());
+        }
         return booking;
     }
 
@@ -138,6 +146,12 @@ public class TrialServiceImpl implements TrialService {
         booking.setStatus(STATUS_VISITED);
         booking.setCheckedInAt(LocalDateTime.now());
         booking.setFeedback(feedback);
+        try {
+            operationLogService.log("试听管理", "试听到店签到（学员=" + booking.getStudentName()
+                    + "，预约id=" + id + "）", "TRIAL_BOOKING", id);
+        } catch (Exception e) {
+            log.warn("试听签到操作日志写入失败: {}", e.getMessage());
+        }
         return booking;
     }
 

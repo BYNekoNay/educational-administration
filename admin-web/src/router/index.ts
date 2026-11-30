@@ -141,6 +141,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '教师请假', permission: 'menu:teacher-leave' }
       },
       {
+        path: 'edu/teaching-hub',
+        name: 'TeachingHub',
+        component: () => import('@/views/edu/TeachingHub.vue'),
+        meta: { title: '教学成果中心', permission: 'menu:teaching-hub' }
+      },
+      {
         // 强制改密落地页：不设 permission，任何登录用户都可达
         path: 'change-password',
         name: 'ChangePassword',

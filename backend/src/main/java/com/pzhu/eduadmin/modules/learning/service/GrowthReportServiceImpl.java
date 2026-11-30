@@ -28,6 +28,7 @@ import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
 import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
 import com.pzhu.eduadmin.modules.student.entity.Student;
 import com.pzhu.eduadmin.modules.student.mapper.StudentMapper;
+import com.pzhu.eduadmin.modules.statistics.service.OperationLogService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -89,6 +90,7 @@ public class GrowthReportServiceImpl implements GrowthReportService {
     private final ClassGroupMapper classGroupMapper;
     private final StudentMapper studentMapper;
     private final ObjectMapper objectMapper;
+    private final OperationLogService operationLogService;
 
     // ==================== 生成 / 重算 ====================
 
@@ -214,6 +216,12 @@ public class GrowthReportServiceImpl implements GrowthReportService {
         }
         StudentGrowthReport saved = reportMapper.selectById(id);
         fillDisplayNames(List.of(saved));
+        try {
+            operationLogService.log("成长报告", "发布成长报告（学员=" + (saved != null ? saved.getStudentName() : "")
+                    + "，报告id=" + id + "）", "GROWTH_REPORT", id);
+        } catch (Exception e) {
+            log.warn("成长报告发布操作日志写入失败: {}", e.getMessage());
+        }
         return saved;
     }
 

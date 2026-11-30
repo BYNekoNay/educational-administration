@@ -3,8 +3,10 @@ package com.pzhu.eduadmin.modules.risk.dto;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
+import java.time.LocalDateTime;
+
 /**
- * 跟进状态更新请求。
+ * 跟进状态更新请求（V26 增加结果归因与下次回访）。
  */
 @Data
 public class FollowUpRequest {
@@ -15,4 +17,10 @@ public class FollowUpRequest {
 
     /** 跟进备注（可选） */
     private String remark;
+
+    /** 结果归因：RENEWED/OBSERVING/TRANSFERRED/REFUNDED/LOST/OTHER（可选） */
+    private String resultType;
+
+    /** 下次回访时间（可选） */
+    private LocalDateTime nextFollowUpAt;
 }

@@ -54,9 +54,11 @@ public interface ScheduleService {
     boolean deleteClassroom(Long id);
 
     // 教室预约
-    Page<RoomBooking> pageRoomBookings(int pageNum, int pageSize);
+    Page<RoomBooking> pageRoomBookings(int pageNum, int pageSize, Long classroomId, String keyword);
 
     RoomBooking createRoomBooking(RoomBooking booking);
+
+    boolean deleteRoomBooking(Long id);
 
     // 调课申请
     Page<AdjustRequestVO> pageAdjustRequests(int pageNum, int pageSize, Integer status);

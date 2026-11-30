@@ -79,6 +79,7 @@ class ParentRenewalAndReceiptTest {
     @Mock private com.pzhu.eduadmin.modules.finance.mapper.CoursePackageMapper coursePackageMapper;
     @Mock private com.pzhu.eduadmin.modules.finance.mapper.PromotionMapper promotionMapper;
     @Mock private com.pzhu.eduadmin.modules.finance.mapper.PromotionRedemptionMapper promotionRedemptionMapper;
+    @Mock private com.pzhu.eduadmin.modules.system.service.SysConfigService sysConfigService;
 
     private FinanceServiceImpl service;
 
@@ -101,7 +102,9 @@ class ParentRenewalAndReceiptTest {
                 lessonAccountMapper, lessonFlowMapper, enrollmentMapper, classGroupMapper,
                 classStudentMapper, courseMapper, operationLogService, nameResolver,
                 studentMapper, userMapper, parentStudentMapper, statisticsService,
-                pricingService, coursePackageMapper, promotionMapper, promotionRedemptionMapper);
+                pricingService, coursePackageMapper, promotionMapper, promotionRedemptionMapper, sysConfigService);
+        lenient().when(sysConfigService.getInt(org.mockito.ArgumentMatchers.eq("lesson_account.default_valid_years"),
+                org.mockito.ArgumentMatchers.anyInt())).thenReturn(1);
         // 绑定：家长 7 ↔ 学员 5
         lenient().when(parentStudentMapper.selectCount(any())).thenReturn(1L);
         // 课程：整包价 2400 元 / 24 课时 → 单价 100 元/课时

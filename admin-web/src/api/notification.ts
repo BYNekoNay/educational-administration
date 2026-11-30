@@ -14,6 +14,8 @@ export const notificationApi = {
     request.get<PageData<NotificationItem>>('/notifications', { params: { pageNum, pageSize } }),
   /** 标记已读 */
   markRead: (id: number) => request.put<void>(`/notifications/${id}/read`),
+  /** 全部已读，返回更新条数 */
+  markAllRead: () => request.put<number>('/notifications/read-all'),
   /**
    * 换取 SSE 一次性票据（60 秒、单次使用）。
    * EventSource 不能带 Authorization 头，但把长有效期 JWT 拼进 URL 会泄漏到

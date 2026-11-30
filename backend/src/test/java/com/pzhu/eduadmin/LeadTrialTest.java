@@ -76,6 +76,8 @@ class LeadTrialTest {
     @Mock private com.pzhu.eduadmin.modules.course.mapper.ClassGroupMapper classGroupMapper;
     @Mock private ClassroomMapper classroomMapper;
 
+    @Mock private com.pzhu.eduadmin.modules.statistics.service.OperationLogService operationLogService;
+
     private LeadServiceImpl leadService;
     private TrialServiceImpl trialService;
 
@@ -95,10 +97,10 @@ class LeadTrialTest {
     @BeforeEach
     void setUp() {
         leadService = new LeadServiceImpl(leadInfoMapper, leadFollowUpMapper,
-                studentMapper, enrollmentMapper, nameResolver, userMapper);
+                studentMapper, enrollmentMapper, nameResolver, userMapper, operationLogService);
         trialService = new TrialServiceImpl(trialBookingMapper, leadInfoMapper, userMapper,
                 parentNotifyService, scheduleLessonMapper, classGroupMapper, classroomMapper,
-                nameResolver);
+                nameResolver, operationLogService);
         lenient().when(nameResolver.getStudentName(anyLong())).thenReturn("周子墨");
         lenient().when(nameResolver.getCourseName(anyLong())).thenReturn("主持人班");
         lenient().when(nameResolver.getUserDisplayName(anyLong())).thenReturn("王顾问");

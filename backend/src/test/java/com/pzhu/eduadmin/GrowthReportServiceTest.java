@@ -79,6 +79,7 @@ class GrowthReportServiceTest {
     @Mock private ClassStudentMapper classStudentMapper;
     @Mock private ClassGroupMapper classGroupMapper;
     @Mock private StudentMapper studentMapper;
+    @Mock private com.pzhu.eduadmin.modules.statistics.service.OperationLogService operationLogService;
 
     private GrowthReportServiceImpl service;
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -103,7 +104,7 @@ class GrowthReportServiceTest {
         service = new GrowthReportServiceImpl(reportMapper, attendanceMapper, scheduleLessonMapper,
                 lessonFlowMapper, examSignupMapper, learningRecordMapper, homeworkMapper,
                 homeworkSubmissionMapper, classStudentMapper, classGroupMapper, studentMapper,
-                objectMapper);
+                objectMapper, operationLogService);
     }
 
     // ==================== 作业 score 三分类 ====================

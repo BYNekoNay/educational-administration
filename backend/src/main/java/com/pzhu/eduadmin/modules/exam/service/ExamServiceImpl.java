@@ -12,6 +12,7 @@ import com.pzhu.eduadmin.modules.exam.mapper.ExamLevelMapper;
 import com.pzhu.eduadmin.modules.exam.mapper.ExamSignupMapper;
 import com.pzhu.eduadmin.modules.student.entity.Student;
 import com.pzhu.eduadmin.modules.student.mapper.StudentMapper;
+import com.pzhu.eduadmin.modules.statistics.service.OperationLogService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -32,6 +33,7 @@ public class ExamServiceImpl implements ExamService {
     private final ExamSignupMapper examSignupMapper;
     private final StudentMapper studentMapper;
     private final com.pzhu.eduadmin.modules.file.service.FileAssetService fileAssetService;
+    private final OperationLogService operationLogService;
 
     private static final Map<String, SFunction<ExamLevel, ?>> LEVEL_SORT_MAP = Map.of(
             "id", ExamLevel::getId,
@@ -298,6 +300,12 @@ public class ExamServiceImpl implements ExamService {
             }
         }
         enrichSignupNames(List.of(result));
+        try {
+            operationLogService.log("考级管理", "考级发证（学员=" + (result != null ? result.getStudentName() : "")
+                    + "，报名id=" + signupId + "）", "EXAM_SIGNUP", signupId);
+        } catch (Exception e) {
+            // 操作日志失败不影响发证
+        }
         return result;
     }
 

@@ -32,6 +32,7 @@ import com.pzhu.eduadmin.modules.user.entity.User;
 import com.pzhu.eduadmin.modules.user.mapper.UserMapper;
 import com.pzhu.eduadmin.common.EntityNameResolver;
 import com.pzhu.eduadmin.modules.statistics.service.OperationLogService;
+import com.pzhu.eduadmin.modules.system.service.SysConfigService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.CacheEvict;
@@ -73,6 +74,7 @@ public class FinanceServiceImpl implements FinanceService {
     private final CoursePackageMapper coursePackageMapper;
     private final PromotionMapper promotionMapper;
     private final PromotionRedemptionMapper promotionRedemptionMapper;
+    private final SysConfigService sysConfigService;
 
     private static final Map<String, SFunction<PaymentRecord, ?>> PAYMENT_SORT_MAP = Map.of(
             "id", PaymentRecord::getId, "payTime", PaymentRecord::getPayTime, "amount", PaymentRecord::getAmount, "lessonCount", PaymentRecord::getLessonCount
@@ -374,7 +376,8 @@ public class FinanceServiceImpl implements FinanceService {
             account.setCourseId(record.getCourseId());
             account.setTotalLessons(add);
             account.setRemainingLessons(add);
-            account.setExpireDate(LocalDate.now().plusYears(1));
+            account.setExpireDate(LocalDate.now()
+                    .plusYears(sysConfigService.getInt("lesson_account.default_valid_years", 1)));
             account.setVersion(0);
             try {
                 lessonAccountMapper.insert(account);

@@ -71,6 +71,7 @@ class FinanceServiceMockTest {
     @Mock private CoursePackageMapper coursePackageMapper;
     @Mock private PromotionMapper promotionMapper;
     @Mock private PromotionRedemptionMapper promotionRedemptionMapper;
+    @Mock private com.pzhu.eduadmin.modules.system.service.SysConfigService sysConfigService;
 
     @InjectMocks
     private FinanceServiceImpl financeService;
@@ -89,7 +90,11 @@ class FinanceServiceMockTest {
     }
 
     @BeforeEach
-    void setUp() { CurrentUserHolder.set(new LoginUser(1L, "admin", "SUPER_ADMIN")); }
+    void setUp() {
+        CurrentUserHolder.set(new LoginUser(1L, "admin", "SUPER_ADMIN"));
+        lenient().when(sysConfigService.getInt(org.mockito.ArgumentMatchers.eq("lesson_account.default_valid_years"),
+                org.mockito.ArgumentMatchers.anyInt())).thenReturn(1);
+    }
 
     @AfterEach
     void tearDown() { CurrentUserHolder.clear(); }

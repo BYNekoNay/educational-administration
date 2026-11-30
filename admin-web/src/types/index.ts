@@ -510,6 +510,69 @@ export interface RiskStudentRow {
   followUpRemark?: string | null
 }
 
+/** 风险跟进历史流水（V26） */
+export interface RiskFollowupLogItem {
+  id?: number
+  studentId?: number
+  riskLevel?: string | null
+  riskScore?: number | null
+  followUpStatus?: number
+  resultType?: string | null
+  remark?: string | null
+  operatorId?: number
+  nextFollowUpAt?: string | null
+  createTime?: string
+}
+
+/** 教学成果中心：作业巡检行（V26） */
+export interface TeachingHomeworkRow {
+  id?: number
+  lessonId?: number
+  classId?: number | null
+  className?: string
+  courseId?: number | null
+  courseName?: string
+  teacherId?: number
+  teacherName?: string
+  content?: string
+  attachmentUrl?: string | null
+  createTime?: string
+  expectedCount?: number
+  submittedCount?: number
+  pendingReviewCount?: number
+  reviewedCount?: number
+  submitRate?: number
+}
+
+/** 教学成果中心：课堂瞬间监管行（V26） */
+export interface TeachingMomentRow {
+  id?: number
+  classId?: number
+  className?: string
+  lessonId?: number | null
+  teacherId?: number
+  teacherName?: string
+  content?: string
+  imageUrls?: string | null
+  status?: number
+  createTime?: string
+}
+
+/** 教学成果中心：成长报告监管行（V26） */
+export interface TeachingGrowthReportRow {
+  id?: number
+  studentId?: number
+  studentName?: string
+  periodType?: number
+  periodStart?: string
+  periodEnd?: string
+  status?: number
+  version?: number
+  teacherComment?: string
+  publishedAt?: string
+  createTime?: string
+}
+
 // ==================== 请求载荷 ====================
 
 /** 新建用户（后端 CreateUserRequest） */
@@ -562,7 +625,21 @@ export interface OperationLog {
   module: string
   operation: string
   ip?: string | null
+  targetType?: string | null
+  targetId?: number | null
   createTime: string
+}
+
+/** 系统业务参数（V27） */
+export interface SysConfigItem {
+  configKey: string
+  configValue: string
+  valueType: string
+  groupCode: string
+  description: string
+  editable: number
+  operatorId?: number | null
+  updateTime?: string
 }
 
 export interface PermissionItem {

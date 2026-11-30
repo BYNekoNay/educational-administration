@@ -107,6 +107,12 @@ public class StatisticsServiceImpl implements StatisticsService {
 
     @Override
     public Page<OperationLog> pageOperationLogs(int pageNum, int pageSize, String keyword, String sortField, String sortOrder, Long operatorId, String module) {
+        return pageOperationLogs(pageNum, pageSize, keyword, sortField, sortOrder, operatorId, module, null, null);
+    }
+
+    @Override
+    public Page<OperationLog> pageOperationLogs(int pageNum, int pageSize, String keyword, String sortField, String sortOrder,
+                                                Long operatorId, String module, String targetType, Long targetId) {
         LambdaQueryWrapper<OperationLog> wrapper = new LambdaQueryWrapper<>();
         QueryHelper.applyKeyword(wrapper, keyword, OperationLog::getModule, OperationLog::getOperation);
         // 操作人精确筛选（operatorId 存库，前端下拉传 id）
@@ -115,10 +121,15 @@ public class StatisticsServiceImpl implements StatisticsService {
         if (module != null && !module.isBlank()) {
             wrapper.eq(OperationLog::getModule, module);
         }
+        if (targetType != null && !targetType.isBlank()) {
+            wrapper.eq(OperationLog::getTargetType, targetType);
+        }
+        wrapper.eq(targetId != null, OperationLog::getTargetId, targetId);
         QueryHelper.applySort(wrapper, sortField, sortOrder, OP_LOG_SORT_MAP, () -> wrapper.orderByDesc(OperationLog::getCreateTime));
         Page<OperationLog> page = operationLogMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
         if (!page.getRecords().isEmpty()) {
             Set<Long> operatorIds = page.getRecords().stream()
+                    .filter(log -> log.getOperatorName() == null || log.getOperatorName().isBlank())
                     .map(OperationLog::getOperatorId)
                     .filter(Objects::nonNull)
                     .collect(Collectors.toSet());
@@ -132,6 +143,9 @@ public class StatisticsServiceImpl implements StatisticsService {
                                         : (u.getUsername() != null ? u.getUsername() : "用户" + u.getId()),
                                 (a, b) -> a));
                 page.getRecords().forEach(log -> {
+                    if (log.getOperatorName() != null && !log.getOperatorName().isBlank()) {
+                        return;
+                    }
                     String name = nameMap.get(log.getOperatorId());
                     log.setOperatorName(name != null ? name : "用户" + log.getOperatorId());
                 });

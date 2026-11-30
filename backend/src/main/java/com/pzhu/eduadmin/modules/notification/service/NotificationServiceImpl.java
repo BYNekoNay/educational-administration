@@ -224,4 +224,13 @@ public class NotificationServiceImpl implements NotificationService {
             notificationMapper.updateById(n);
         }
     }
+
+    @Override
+    public int markAllRead(Long userId) {
+        return notificationMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Notification>()
+                        .eq(Notification::getUserId, userId)
+                        .eq(Notification::getIsRead, 0)
+                        .set(Notification::getIsRead, 1));
+    }
 }

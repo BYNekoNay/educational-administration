@@ -23,6 +23,12 @@ public interface MakeupService {
     /** 标记补课完成（0→1 CAS）；不扣课时（请假口径不扣，补课不做课时增减） */
     MakeupVO completeMakeup(Long id, Long operatorId);
 
+    /** 查询单条补课（教师端完成前做课次归属校验） */
+    MakeupVO getMakeup(Long id);
+
+    /** 教师端：某课次下的插班补课名单（待补课/已完成） */
+    List<MakeupVO> listByTargetSchedule(Long targetScheduleId);
+
     /** 取消补课预约（0→2 CAS）；返回 VO 供通知 */
     MakeupVO cancelMakeup(Long id, Long operatorId);
 

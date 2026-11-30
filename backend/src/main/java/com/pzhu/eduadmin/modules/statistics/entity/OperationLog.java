@@ -14,7 +14,7 @@ public class OperationLog {
 
     private Long operatorId;
 
-    @TableField(exist = false)
+    /** 操作人/登录尝试账号快照；登录失败等无用户 ID 场景优先展示 */
     private String operatorName;
 
     private String module;

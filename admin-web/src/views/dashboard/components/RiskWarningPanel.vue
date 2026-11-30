@@ -89,13 +89,13 @@
       <el-table-column prop="suggestedAction" label="建议动作" min-width="150" />
       <el-table-column label="跟进状态" width="110">
         <template #default="{ row }">
-          <el-select v-if="canOperate" :model-value="row.followUpStatus ?? 0" size="small"
-                     @change="(v: number) => changeFollowUp(row, v)">
-            <el-option label="待跟进" :value="0" />
-            <el-option label="已跟进" :value="1" />
-            <el-option label="暂不跟进" :value="2" />
-          </el-select>
-          <span v-else>{{ followLabel(row.followUpStatus) }}</span>
+          <span>{{ followLabel(row.followUpStatus) }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="130" fixed="right">
+        <template #default="{ row }">
+          <el-button size="small" type="primary" plain @click="openFollowUpDialog(row)">跟进</el-button>
+          <el-button size="small" @click="openHistory(row)">历史</el-button>
         </template>
       </el-table-column>
       <template #empty>
@@ -114,6 +114,54 @@
       <ExportButton url="/export/risk-students" filename="流失预警名单.xlsx" label="导出名单"
                     type="warning" :params="exportParams" />
     </div>
+
+    <el-dialog title="风险跟进" v-model="followUpDialogVisible" width="480px">
+      <el-form :model="followUpForm" label-width="100px">
+        <el-form-item label="学员">
+          <span>{{ followUpTarget?.studentName || '—' }}</span>
+        </el-form-item>
+        <el-form-item label="跟进状态">
+          <el-select v-model="followUpForm.status" style="width:100%">
+            <el-option label="待跟进" :value="0" />
+            <el-option label="已跟进" :value="1" />
+            <el-option label="暂不跟进" :value="2" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="结果归因">
+          <el-select v-model="followUpForm.resultType" placeholder="可选" clearable style="width:100%">
+            <el-option v-for="opt in resultTypeOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="下次回访">
+          <el-date-picker v-model="followUpForm.nextFollowUpAt" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss" placeholder="可选" style="width:100%" />
+        </el-form-item>
+        <el-form-item label="跟进备注">
+          <el-input v-model="followUpForm.remark" type="textarea" :rows="3" maxlength="500" placeholder="沟通要点、家长意向…" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="followUpDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="followUpSaving" @click="saveFollowUp">保存跟进</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog title="跟进历史" v-model="historyVisible" width="560px">
+      <div v-if="historyLoading" style="padding:20px;text-align:center;color:#909399">加载中…</div>
+      <div v-else-if="history.length === 0" style="padding:20px;text-align:center;color:#909399">暂无跟进历史</div>
+      <div v-else class="history-list">
+        <div v-for="h in history" :key="h.id" class="history-item">
+          <div class="history-head">
+            <el-tag size="small" :type="h.riskLevel === 'HIGH' ? 'danger' : h.riskLevel === 'MEDIUM' ? 'warning' : 'info'">
+              {{ h.riskLevel || '未知' }} {{ h.riskScore != null ? h.riskScore + '分' : '' }}
+            </el-tag>
+            <span class="history-result">{{ resultLabel(h.resultType) }}</span>
+            <span class="history-time">{{ fmtTime(h.createTime) }}</span>
+          </div>
+          <div class="history-remark">{{ h.remark || '—' }}</div>
+          <div class="history-next" v-if="h.nextFollowUpAt">下次回访：{{ h.nextFollowUpAt }}</div>
+        </div>
+      </div>
+    </el-dialog>
   </div>
 </template>
 
@@ -125,7 +173,7 @@ import { classApi, courseApi } from '@/api/edu'
 import ExportButton from '@/components/ExportButton.vue'
 import { useAuthStore } from '@/stores/auth'
 import { showError } from '@/utils/error'
-import type { ClassGroup, Course, PageParams, RiskStudentRow } from '@/types'
+import type { ClassGroup, Course, PageParams, RiskFollowupLogItem, RiskStudentRow } from '@/types'
 
 const authStore = useAuthStore()
 // 跟进/通知动作仅教务管理员、超级管理员可操作（财务管理员仅查看统计口径）
@@ -147,6 +195,24 @@ const filters = reactive({
 const classOptions = ref<ClassGroup[]>([])
 const courseOptions = ref<Course[]>([])
 const selectedRows = ref<RiskStudentRow[]>([])
+
+const resultTypeOptions = [
+  { value: 'RENEWED', label: '续费' },
+  { value: 'OBSERVING', label: '继续观察' },
+  { value: 'TRANSFERRED', label: '转班' },
+  { value: 'REFUNDED', label: '退费' },
+  { value: 'LOST', label: '流失' },
+  { value: 'OTHER', label: '其他' },
+]
+
+const followUpDialogVisible = ref(false), followUpSaving = ref(false)
+const followUpTarget = ref<RiskStudentRow | null>(null)
+const followUpForm = reactive<{ status: number; resultType: string; nextFollowUpAt: string; remark: string }>({
+  status: 1, resultType: '', nextFollowUpAt: '', remark: '',
+})
+
+const historyVisible = ref(false), historyLoading = ref(false)
+const history = ref<RiskFollowupLogItem[]>([])
 
 const exportParams = computed(() => ({
   level: filters.level || undefined,
@@ -231,14 +297,55 @@ function onSelectionChange(rows: RiskStudentRow[]) {
   selectedRows.value = rows
 }
 
-async function changeFollowUp(row: RiskStudentRow, status: number) {
+function resultLabel(value?: string | null): string {
+  return resultTypeOptions.find(o => o.value === value)?.label || (value || '未归因')
+}
+function fmtTime(t?: string | null): string {
+  return t ? String(t).replace('T', ' ').slice(0, 16) : ''
+}
+
+function openFollowUpDialog(row: RiskStudentRow) {
+  followUpTarget.value = row
+  followUpForm.status = row.followUpStatus ?? 1
+  followUpForm.resultType = ''
+  followUpForm.nextFollowUpAt = ''
+  followUpForm.remark = row.followUpRemark || ''
+  followUpDialogVisible.value = true
+}
+
+async function saveFollowUp() {
+  if (!followUpTarget.value?.studentId) return
+  followUpSaving.value = true
   try {
-    await statisticsApi.riskFollowUp(row.studentId!, { status, remark: '' })
-    row.followUpStatus = status
-    ElMessage.success('跟进状态已更新')
+    await statisticsApi.riskFollowUp(followUpTarget.value.studentId, {
+      status: followUpForm.status,
+      remark: followUpForm.remark || undefined,
+      resultType: followUpForm.resultType || undefined,
+      nextFollowUpAt: followUpForm.nextFollowUpAt || undefined,
+    })
+    ElMessage.success('跟进已记录')
+    followUpDialogVisible.value = false
     loadSummary()
+    loadList()
   } catch (e) {
-    showError(e, '更新失败')
+    showError(e, '跟进保存失败')
+  } finally {
+    followUpSaving.value = false
+  }
+}
+
+async function openHistory(row: RiskStudentRow) {
+  if (!row.studentId) return
+  historyVisible.value = true
+  historyLoading.value = true
+  history.value = []
+  try {
+    const res = await statisticsApi.riskFollowupLogs(row.studentId)
+    history.value = res.data || []
+  } catch (e) {
+    showError(e, '跟进历史加载失败')
+  } finally {
+    historyLoading.value = false
   }
 }
 
@@ -299,4 +406,11 @@ onMounted(() => {
 .score-medium { color: #e6a23c; font-weight: 700; }
 .score-low { color: #909399; }
 .risk-pager { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; }
+.history-list { max-height: 420px; overflow-y: auto; }
+.history-item { padding: 10px 4px; border-bottom: 1px solid #ebeef5; }
+.history-head { display: flex; align-items: center; gap: 8px; }
+.history-result { font-size: 12px; color: #0E7490; background: #ecfeff; padding: 1px 8px; border-radius: 10px; }
+.history-time { margin-left: auto; font-size: 12px; color: #909399; }
+.history-remark { margin-top: 6px; font-size: 13px; color: #303133; }
+.history-next { margin-top: 4px; font-size: 12px; color: #e6a23c; }
 </style>

@@ -52,4 +52,10 @@ public class NotificationController {
         notificationService.markRead(id, userId);
         return Result.success();
     }
+
+    @PutMapping("/notifications/read-all")
+    public Result<Integer> markAllRead() {
+        Long userId = CurrentUserHolder.get().getUserId();
+        return Result.success(notificationService.markAllRead(userId));
+    }
 }

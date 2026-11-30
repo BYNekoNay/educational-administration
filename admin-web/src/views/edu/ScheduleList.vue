@@ -2,13 +2,16 @@
   <div>
     <div class="page-header">
       <h3>排课管理</h3>
-      <div>
-        <el-button type="warning" @click="autoVisible = true">智能排课</el-button>
-        <el-button type="success" @click="showBatchDialog">批量排课</el-button>
-        <el-button @click="importVisible = true">批量导入</el-button>
-        <el-button type="primary" @click="openDialog(null)">新增课次</el-button>
-      </div>
     </div>
+
+    <el-tabs v-model="activeTab">
+      <el-tab-pane label="课次管理" name="lessons">
+        <div style="margin-bottom:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <el-button type="warning" @click="autoVisible = true">智能排课</el-button>
+          <el-button type="success" @click="showBatchDialog">批量排课</el-button>
+          <el-button @click="importVisible = true">批量导入</el-button>
+          <el-button type="primary" @click="openDialog(null)">新增课次</el-button>
+        </div>
     <div style="margin-bottom:12px;display:flex;gap:8px">
       <el-input v-model="keyword" placeholder="搜索班级/教师/教室" clearable style="width:240px" @keyup.enter="handleSearch" />
       <el-button type="primary" @click="handleSearch">搜索</el-button>
@@ -179,6 +182,40 @@
       success-text="排课导入完成"
       @success="loadData"
     />
+      </el-tab-pane>
+
+      <el-tab-pane label="排课时段" name="periods">
+        <div style="margin-bottom:12px;display:flex;gap:8px;align-items:center">
+          <span style="color:#909399;font-size:13px">时段用于周网格按节次排课；修改仅影响未来新建课次，历史课次时间不变。</span>
+          <el-button v-if="canEditPeriod" type="primary" style="margin-left:auto" @click="openPeriodDialog(null)">新增时段</el-button>
+        </div>
+        <el-table :data="periods" v-loading="periodLoading" border stripe>
+          <el-table-column prop="slotOrder" label="节次序号" width="100" />
+          <el-table-column prop="name" label="时段名称" min-width="120" />
+          <el-table-column prop="startTime" label="开始时间" width="120" />
+          <el-table-column prop="endTime" label="结束时间" width="120" />
+          <el-table-column v-if="canEditPeriod" label="操作" width="150">
+            <template #default="{ row }">
+              <el-button size="small" @click="openPeriodDialog(row)">编辑</el-button>
+              <el-button size="small" type="danger" @click="handleDeletePeriod(row)">删除</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <el-dialog :title="periodIsEdit ? '编辑时段' : '新增时段'" v-model="periodDialogVisible" width="400px">
+          <el-form :model="periodForm" label-width="90px">
+            <el-form-item label="节次序号"><el-input-number v-model="periodForm.slotOrder" :min="1" :max="99" /></el-form-item>
+            <el-form-item label="时段名称"><el-input v-model="periodForm.name" placeholder="如：第一节" /></el-form-item>
+            <el-form-item label="开始时间"><el-time-picker v-model="periodForm.startTime" value-format="HH:mm:ss" style="width:100%" /></el-form-item>
+            <el-form-item label="结束时间"><el-time-picker v-model="periodForm.endTime" value-format="HH:mm:ss" style="width:100%" /></el-form-item>
+          </el-form>
+          <template #footer>
+            <el-button @click="periodDialogVisible = false">取消</el-button>
+            <el-button type="primary" :loading="periodSaving" @click="handleSavePeriod">保存</el-button>
+          </template>
+        </el-dialog>
+      </el-tab-pane>
+    </el-tabs>
   </div>
 </template>
 
@@ -186,9 +223,18 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { showError } from '@/utils/error'
-import { scheduleApi, classApi, teacherApi, classroomApi } from '@/api/edu'
+import { scheduleApi, classApi, teacherApi, classroomApi, periodApi } from '@/api/edu'
 import ImportDialog from './components/ImportDialog.vue'
-import type { ClassGroup, Classroom, ScheduleLesson, TeacherInfo } from '@/types'
+import type { ClassGroup, Classroom, Period, ScheduleLesson, TeacherInfo } from '@/types'
+
+const activeTab = ref('lessons')
+const canEditPeriod = (() => {
+  try {
+    const raw = localStorage.getItem('userInfo')
+    const info = raw ? JSON.parse(raw) : null
+    return info?.roleCode === 'SUPER_ADMIN'
+  } catch { return false }
+})()
 
 const loading = ref(false), saving = ref(false), batching = ref(false), autoScheduling = ref(false)
 const keyword = ref(''), sortField = ref(''), sortOrder = ref('')
@@ -201,6 +247,9 @@ function rowClassName({ row }: { row: ScheduleLesson }) {
 }
 const dialogVisible = ref(false), batchVisible = ref(false), autoVisible = ref(false), isEdit = ref(false)
 const importVisible = ref(false)
+const periods = ref<Period[]>([]), periodLoading = ref(false)
+const periodDialogVisible = ref(false), periodIsEdit = ref(false), periodSaving = ref(false)
+const periodForm = reactive<Partial<Period>>({ id: undefined, slotOrder: 1, name: '', startTime: '', endTime: '' })
 const classList = ref<ClassGroup[]>([])
 const teacherList = ref<TeacherInfo[]>([])
 const roomList = ref<Classroom[]>([])
@@ -372,7 +421,52 @@ async function handleAutoSchedule() {
   }
 }
 
-onMounted(() => { loadOptions(); loadData() })
+async function loadPeriods() {
+  periodLoading.value = true
+  try {
+    const r = await periodApi.list()
+    periods.value = r.data || []
+  } catch (e) { showError(e, '加载排课时段失败') } finally { periodLoading.value = false }
+}
+
+function openPeriodDialog(row: Period | null) {
+  periodIsEdit.value = !!row
+  if (row) Object.assign(periodForm, row)
+  else Object.assign(periodForm, { id: undefined, slotOrder: (periods.value.length || 0) + 1, name: '', startTime: '', endTime: '' })
+  periodDialogVisible.value = true
+}
+
+async function handleSavePeriod() {
+  if (!periodForm.slotOrder) { ElMessage.warning('请填写节次序号'); return }
+  if (!periodForm.name || !periodForm.name.trim()) { ElMessage.warning('请填写时段名称'); return }
+  const start = periodForm.startTime
+  const end = periodForm.endTime
+  if (!start || !end) { ElMessage.warning('请选择开始/结束时间'); return }
+  if (end <= start) { ElMessage.warning('结束时间必须晚于开始时间'); return }
+  periodSaving.value = true
+  try {
+    if (periodIsEdit.value) {
+      await periodApi.update(periodForm.id!, periodForm)
+      ElMessage.success('已更新；仅影响未来新建课次，历史课次时间不变')
+    } else {
+      await periodApi.create(periodForm)
+      ElMessage.success('已新增时段')
+    }
+    periodDialogVisible.value = false
+    loadPeriods()
+  } catch (e) { showError(e, periodIsEdit.value ? '更新时段失败' : '新增时段失败') } finally { periodSaving.value = false }
+}
+
+async function handleDeletePeriod(row: Period) {
+  try { await ElMessageBox.confirm(`确定删除「${row.name}」？被课次引用的时段不可删除。`, '提示', { type: 'warning' }) } catch { return }
+  try {
+    await periodApi.delete(row.id!)
+    ElMessage.success('已删除时段')
+    loadPeriods()
+  } catch (e) { showError(e, '删除时段失败') }
+}
+
+onMounted(() => { loadOptions(); loadData(); loadPeriods() })
 </script>
 
 <style scoped>

@@ -18,6 +18,7 @@
           <el-select v-model="leadCourseFilter" placeholder="意向课程" clearable filterable style="width: 150px" @change="loadLeads">
             <el-option v-for="c in courseList" :key="c.id" :label="c.name" :value="c.id" />
           </el-select>
+          <el-switch v-model="leadFollowUpDue" active-text="仅看到期需回访" @change="loadLeads" />
           <el-button type="primary" @click="loadLeads">搜索</el-button>
           <el-button @click="resetLeadFilters">重置</el-button>
           <el-button type="primary" style="margin-left: auto" @click="showLeadDialog(null)">新增线索</el-button>
@@ -307,6 +308,7 @@ const leadsLoading = ref(false)
 const leadPageNum = ref(1), leadPageSize = ref(10), leadTotal = ref(0)
 const leadKeyword = ref(''), leadStatusFilter = ref<number | null>(null)
 const leadChannelFilter = ref<number | null>(null), leadCourseFilter = ref<number | null>(null)
+const leadFollowUpDue = ref(false)
 
 const leadStatusOptions = [
   { value: 0, label: '新线索' }, { value: 1, label: '跟进中' }, { value: 2, label: '已约试听' },
@@ -334,6 +336,7 @@ async function loadLeads() {
       sourceChannel: leadChannelFilter.value ?? undefined,
       courseId: leadCourseFilter.value ?? undefined,
       keyword: leadKeyword.value || undefined,
+      followUpDue: leadFollowUpDue.value || undefined,
     })
     leads.value = res.data.records
     leadTotal.value = res.data.total
@@ -343,6 +346,7 @@ async function loadLeads() {
 function resetLeadFilters() {
   leadKeyword.value = ''; leadStatusFilter.value = null
   leadChannelFilter.value = null; leadCourseFilter.value = null
+  leadFollowUpDue.value = false
   leadPageNum.value = 1; loadLeads()
 }
 
@@ -492,6 +496,13 @@ const route = useRoute()
 if (route?.query?.tab === 'trial') {
   activeTab.value = 'trial'
   trialStatusFilter.value = 0
+}
+// 到期回访待办：?tab=leads&followUpDue=1
+if (route?.query?.tab === 'leads') {
+  activeTab.value = 'leads'
+  if (route.query.followUpDue === '1') {
+    leadFollowUpDue.value = true
+  }
 }
 
 function trialStatusText(s?: number) {

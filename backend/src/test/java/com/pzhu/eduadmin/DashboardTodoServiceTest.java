@@ -60,6 +60,7 @@ class DashboardTodoServiceTest {
     @Mock private EntityNameResolver nameResolver;
     @Mock private UserMapper userMapper;
     @Mock private com.pzhu.eduadmin.modules.lead.mapper.TrialBookingMapper trialBookingMapper;
+    @Mock private com.pzhu.eduadmin.modules.lead.mapper.LeadInfoMapper leadInfoMapper;
 
     private DashboardTodoService service;
 
@@ -72,13 +73,14 @@ class DashboardTodoServiceTest {
         TableInfoHelper.initTableInfo(asst, ScheduleAdjustRequest.class);
         TableInfoHelper.initTableInfo(asst, TeacherLeave.class);
         TableInfoHelper.initTableInfo(asst, RefundRecord.class);
+        TableInfoHelper.initTableInfo(asst, com.pzhu.eduadmin.modules.lead.entity.LeadInfo.class);
     }
 
     @BeforeEach
     void setUp() {
         service = new DashboardTodoService(enrollmentMapper, leaveRequestMapper,
                 scheduleAdjustRequestMapper, teacherLeaveMapper, refundRecordMapper,
-                riskWarningService, nameResolver, userMapper, trialBookingMapper);
+                riskWarningService, nameResolver, userMapper, trialBookingMapper, leadInfoMapper);
         lenient().when(enrollmentMapper.selectCount(any())).thenReturn(3L);
         lenient().when(leaveRequestMapper.selectCount(any())).thenReturn(2L);
         lenient().when(scheduleAdjustRequestMapper.selectCount(any())).thenReturn(1L);
@@ -87,6 +89,8 @@ class DashboardTodoServiceTest {
                 .thenReturn(new Page<>());
         lenient().when(refundRecordMapper.selectCount(any())).thenReturn(4L);
         lenient().when(trialBookingMapper.selectCount(any())).thenReturn(0L);
+        lenient().when(leadInfoMapper.selectCount(any())).thenReturn(0L);
+        lenient().when(leadInfoMapper.selectPage(any(), any())).thenReturn(new Page<>());
         lenient().when(nameResolver.getStudentName(any())).thenReturn("张小明");
         lenient().when(nameResolver.getCourseName(any())).thenReturn("钢琴基础");
     }
@@ -186,6 +190,53 @@ class DashboardTodoServiceTest {
                 .filter(c -> "trial".equals(c.key())).findFirst().orElseThrow();
         assertThat(trial.visible()).isFalse();
         verify(trialBookingMapper, never()).selectCount(any());
+    }
+
+    @Test
+    @DisplayName("到期需回访潜客：教务可见、路由与筛选参数正确")
+    void leadFollowUpCategory_visibleForEdu() {
+        when(leadInfoMapper.selectCount(any())).thenReturn(2L);
+        com.pzhu.eduadmin.modules.lead.entity.LeadInfo lead =
+                new com.pzhu.eduadmin.modules.lead.entity.LeadInfo();
+        lead.setId(20L);
+        lead.setStudentName("林小满");
+        lead.setStatus(1);
+        lead.setNextFollowUpAt(java.time.LocalDateTime.now().minusDays(1));
+        lead.setUpdatedAt(java.time.LocalDateTime.now());
+        Page<com.pzhu.eduadmin.modules.lead.entity.LeadInfo> leadPage = new Page<>(1, 5);
+        leadPage.setRecords(List.of(lead));
+        when(leadInfoMapper.selectPage(any(), any())).thenReturn(leadPage);
+
+        Map<String, Object> result = service.collect("EDU_ADMIN");
+
+        @SuppressWarnings("unchecked")
+        List<DashboardTodoService.TodoCategory> categories =
+                (List<DashboardTodoService.TodoCategory>) result.get("categories");
+        DashboardTodoService.TodoCategory category = categories.stream()
+                .filter(c -> "leadFollowUp".equals(c.key())).findFirst().orElseThrow();
+        assertThat(category.visible()).isTrue();
+        assertThat(category.count()).isEqualTo(2);
+        assertThat(category.route()).isEqualTo("/edu/lead-trial");
+        assertThat(category.query()).containsEntry("tab", "leads").containsEntry("followUpDue", "1");
+        @SuppressWarnings("unchecked")
+        List<DashboardTodoService.TodoItem> items =
+                (List<DashboardTodoService.TodoItem>) result.get("items");
+        assertThat(items.stream().anyMatch(i -> "leadFollowUp".equals(i.key())
+                && i.title().contains("林小满"))).isTrue();
+    }
+
+    @Test
+    @DisplayName("财务角色：到期回访分类不可见且不查询")
+    void leadFollowUpCategory_hiddenForFinance() {
+        Map<String, Object> result = service.collect("FINANCE");
+
+        @SuppressWarnings("unchecked")
+        List<DashboardTodoService.TodoCategory> categories =
+                (List<DashboardTodoService.TodoCategory>) result.get("categories");
+        DashboardTodoService.TodoCategory category = categories.stream()
+                .filter(c -> "leadFollowUp".equals(c.key())).findFirst().orElseThrow();
+        assertThat(category.visible()).isFalse();
+        verify(leadInfoMapper, never()).selectCount(any());
     }
 
     @Test

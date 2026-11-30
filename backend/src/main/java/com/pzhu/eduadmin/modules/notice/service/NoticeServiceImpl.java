@@ -37,6 +37,18 @@ public class NoticeServiceImpl implements NoticeService {
     }
 
     @Override
+    public Page<Notice> pageForTeacher(Long userId, int pageNum, int pageSize) {
+        LambdaQueryWrapper<Notice> wrapper = new LambdaQueryWrapper<Notice>()
+                .in(Notice::getReceiverType, "ALL", "TEACHER")
+                .and(w -> w.isNull(Notice::getReceiverId).or().eq(Notice::getReceiverId, userId))
+                .and(w -> w.isNull(Notice::getPublishTime)
+                        .or().le(Notice::getPublishTime, java.time.LocalDateTime.now()))
+                .orderByDesc(Notice::getPublishTime)
+                .orderByDesc(Notice::getId);
+        return noticeMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
+    }
+
+    @Override
     public Notice getById(Long id) {
         return noticeMapper.selectById(id);
     }

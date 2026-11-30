@@ -22,6 +22,8 @@ import com.pzhu.eduadmin.modules.risk.RiskStudentFacts;
 import com.pzhu.eduadmin.modules.risk.dto.RiskStudentVO;
 import com.pzhu.eduadmin.modules.risk.dto.RiskSummaryVO;
 import com.pzhu.eduadmin.modules.risk.entity.StudentRiskFollowup;
+import com.pzhu.eduadmin.modules.risk.entity.StudentRiskFollowupLog;
+import com.pzhu.eduadmin.modules.risk.mapper.StudentRiskFollowupLogMapper;
 import com.pzhu.eduadmin.modules.risk.mapper.StudentRiskFollowupMapper;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
 import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
@@ -30,9 +32,12 @@ import com.pzhu.eduadmin.modules.student.entity.Student;
 import com.pzhu.eduadmin.modules.student.mapper.ParentStudentMapper;
 import com.pzhu.eduadmin.modules.student.mapper.StudentMapper;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -59,7 +64,16 @@ import java.util.stream.Collectors;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class RiskWarningServiceImpl implements RiskWarningService {
+
+    private static final Set<String> RESULT_TYPES = Set.of(
+            StudentRiskFollowupLog.RESULT_RENEWED,
+            StudentRiskFollowupLog.RESULT_OBSERVING,
+            StudentRiskFollowupLog.RESULT_TRANSFERRED,
+            StudentRiskFollowupLog.RESULT_REFUNDED,
+            StudentRiskFollowupLog.RESULT_LOST,
+            StudentRiskFollowupLog.RESULT_OTHER);
 
     private final ClassStudentMapper classStudentMapper;
     private final ClassGroupMapper classGroupMapper;
@@ -70,6 +84,7 @@ public class RiskWarningServiceImpl implements RiskWarningService {
     private final LessonAccountMapper lessonAccountMapper;
     private final ParentStudentMapper parentStudentMapper;
     private final StudentRiskFollowupMapper followupMapper;
+    private final StudentRiskFollowupLogMapper followupLogMapper;
     private final NotificationService notificationService;
     private final RiskRuleProperties ruleProperties;
 
@@ -366,8 +381,17 @@ public class RiskWarningServiceImpl implements RiskWarningService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     @CacheEvict(cacheNames = {CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public StudentRiskFollowup updateFollowUp(Long studentId, Integer status, String remark, Long operatorId) {
+        return updateFollowUp(studentId, status, remark, null, null, operatorId);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(cacheNames = {CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
+    public StudentRiskFollowup updateFollowUp(Long studentId, Integer status, String remark,
+                                              String resultType, LocalDateTime nextFollowUpAt, Long operatorId) {
         if (studentId == null) {
             throw new BusinessException(400, "学员ID不能为空");
         }
@@ -376,30 +400,93 @@ public class RiskWarningServiceImpl implements RiskWarningService {
                 && status != StudentRiskFollowup.STATUS_SKIP)) {
             throw new BusinessException(400, "跟进状态只能为 0（待跟进）/1（已跟进）/2（暂不跟进）");
         }
+        if (resultType != null && !RESULT_TYPES.contains(resultType)) {
+            throw new BusinessException(400, "结果归因不合法");
+        }
+
+        // 风险快照：在写入前读取当前风险档位/分数，历史流水保留跟进时点快照
+        RiskStudentVO risk = currentRisk(studentId);
+        LocalDateTime now = LocalDateTime.now();
+        StudentRiskFollowup saved = upsertSnapshot(studentId, status, remark, operatorId, now);
+
+        StudentRiskFollowupLog log = new StudentRiskFollowupLog();
+        log.setStudentId(studentId);
+        log.setRiskLevel(risk != null ? risk.getRiskLevel() : null);
+        log.setRiskScore(risk != null ? risk.getRiskScore() : null);
+        log.setFollowUpStatus(status);
+        log.setResultType(resultType);
+        log.setRemark(truncate(remark, 500));
+        log.setOperatorId(operatorId != null ? operatorId : 0L);
+        log.setNextFollowUpAt(nextFollowUpAt);
+        log.setCreateTime(now);
+        followupLogMapper.insert(log);
+        return saved;
+    }
+
+    private StudentRiskFollowup upsertSnapshot(Long studentId, Integer status, String remark,
+                                                Long operatorId, LocalDateTime now) {
         StudentRiskFollowup existing = followupMapper.selectOne(new LambdaQueryWrapper<StudentRiskFollowup>()
                 .eq(StudentRiskFollowup::getStudentId, studentId)
                 .last("LIMIT 1"));
-        LocalDateTime now = LocalDateTime.now();
         if (existing == null) {
-            existing = new StudentRiskFollowup();
-            existing.setStudentId(studentId);
-            existing.setStatus(status);
-            existing.setRemark(remark);
-            existing.setOperatorId(operatorId);
-            if (status == StudentRiskFollowup.STATUS_FOLLOWED) {
-                existing.setFollowupTime(now);
+            StudentRiskFollowup created = new StudentRiskFollowup();
+            created.setStudentId(studentId);
+            applySnapshot(created, status, remark, operatorId, now);
+            try {
+                followupMapper.insert(created);
+                return created;
+            } catch (DuplicateKeyException e) {
+                // 并发首次跟进：另一事务已插入，回退到更新路径
+                existing = followupMapper.selectOne(new LambdaQueryWrapper<StudentRiskFollowup>()
+                        .eq(StudentRiskFollowup::getStudentId, studentId)
+                        .last("LIMIT 1"));
+                if (existing == null) {
+                    throw e;
+                }
             }
-            followupMapper.insert(existing);
-        } else {
-            existing.setStatus(status);
-            existing.setRemark(remark);
-            existing.setOperatorId(operatorId);
-            if (status == StudentRiskFollowup.STATUS_FOLLOWED) {
-                existing.setFollowupTime(now);
-            }
-            followupMapper.updateById(existing);
         }
+        applySnapshot(existing, status, remark, operatorId, now);
+        followupMapper.updateById(existing);
         return existing;
+    }
+
+    private void applySnapshot(StudentRiskFollowup target, Integer status, String remark,
+                               Long operatorId, LocalDateTime now) {
+        target.setStatus(status);
+        target.setRemark(truncate(remark, 255));
+        target.setOperatorId(operatorId);
+        if (status == StudentRiskFollowup.STATUS_FOLLOWED) {
+            target.setFollowupTime(now);
+        }
+    }
+
+    @Override
+    public List<StudentRiskFollowupLog> listFollowupLogs(Long studentId) {
+        if (studentId == null) {
+            throw new BusinessException(400, "学员ID不能为空");
+        }
+        return followupLogMapper.selectList(new LambdaQueryWrapper<StudentRiskFollowupLog>()
+                .eq(StudentRiskFollowupLog::getStudentId, studentId)
+                .orderByDesc(StudentRiskFollowupLog::getCreateTime)
+                .orderByDesc(StudentRiskFollowupLog::getId));
+    }
+
+    private RiskStudentVO currentRisk(Long studentId) {
+        try {
+            return listRiskWarnings(null, null, null, null, null).stream()
+                    .filter(v -> studentId.equals(v.getStudentId()))
+                    .max(Comparator.comparing(RiskStudentVO::getRiskScore,
+                            Comparator.nullsLast(Integer::compareTo)))
+                    .orElse(null);
+        } catch (Exception e) {
+            log.warn("风险快照读取失败, studentId={}", studentId, e);
+            return null;
+        }
+    }
+
+    private String truncate(String value, int max) {
+        if (value == null) return null;
+        return value.length() <= max ? value : value.substring(0, max);
     }
 
     @Override

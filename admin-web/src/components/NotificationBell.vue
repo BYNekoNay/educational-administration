@@ -9,6 +9,10 @@
     </template>
 
     <div style="max-height:360px;overflow-y:auto">
+      <div class="notif-head">
+        <span>通知</span>
+        <el-button link type="primary" size="small" @click="markAllRead">全部已读</el-button>
+      </div>
       <div v-if="notifications.length === 0" style="text-align:center;color:#909399;padding:20px">
         暂无通知
       </div>
@@ -49,6 +53,17 @@ async function handleClick(n: any) {
   }
 }
 
+async function markAllRead() {
+  try {
+    await notificationApi.markAllRead()
+    notifications.value.forEach(n => { n.isRead = 1 })
+    store.unreadCount = 0
+    loadList()
+  } catch {
+    // 失败保留未读状态，等待用户重试
+  }
+}
+
 function formatTime(t: string) {
   if (!t) return ''
   return t.replace('T', ' ').substring(0, 16)
@@ -56,6 +71,16 @@ function formatTime(t: string) {
 </script>
 
 <style scoped>
+.notif-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 12px 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+  border-bottom: 1px solid #ebeef5;
+}
 .notif-item {
   padding: 8px 12px;
   border-bottom: 1px solid #ebeef5;

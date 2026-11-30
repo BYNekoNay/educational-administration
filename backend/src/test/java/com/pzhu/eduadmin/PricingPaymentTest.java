@@ -88,6 +88,7 @@ class PricingPaymentTest {
     @Mock private CoursePackageMapper packageMapper;
     @Mock private PromotionMapper promotionMapper;
     @Mock private PromotionRedemptionMapper redemptionMapper;
+    @Mock private com.pzhu.eduadmin.modules.system.service.SysConfigService sysConfigService;
 
     private FinanceServiceImpl service;
 
@@ -114,7 +115,9 @@ class PricingPaymentTest {
                 enrollmentMapper, classGroupMapper, classStudentMapper, courseMapper,
                 operationLogService, nameResolver, studentMapper, userMapper,
                 parentStudentMapper, statisticsService, pricing, packageMapper,
-                promotionMapper, redemptionMapper);
+                promotionMapper, redemptionMapper, sysConfigService);
+        lenient().when(sysConfigService.getInt(org.mockito.ArgumentMatchers.eq("lesson_account.default_valid_years"),
+                org.mockito.ArgumentMatchers.anyInt())).thenReturn(1);
 
         Course course = new Course();
         course.setId(10L);

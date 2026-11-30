@@ -31,10 +31,11 @@ public class LeadController {
     public Result<PageResult<LeadInfo>> page(PageQuery query,
                                              @RequestParam(required = false) Integer status,
                                              @RequestParam(required = false) Integer sourceChannel,
-                                             @RequestParam(required = false) Long courseId) {
+                                             @RequestParam(required = false) Long courseId,
+                                             @RequestParam(required = false) Boolean followUpDue) {
         return Result.success(PageResult.of(leadService.pageLeads(
                 (int) query.getPageNum(), (int) query.getPageSize(),
-                status, sourceChannel, courseId, query.getKeyword())));
+                status, sourceChannel, courseId, query.getKeyword(), followUpDue)));
     }
 
     @PostMapping

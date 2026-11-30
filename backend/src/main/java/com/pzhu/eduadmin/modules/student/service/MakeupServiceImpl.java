@@ -155,6 +155,13 @@ public class MakeupServiceImpl implements MakeupService {
         if (active != null && active > 0) {
             throw new BusinessException(409, "该请假记录已存在待补课安排，请先完成或取消后再重新安排");
         }
+        // 1.1 已完成补课拦截：同一请假只允许完成一次，防止“完成后再次安排”形成免费补课口子
+        Long completed = makeupLessonMapper.selectCount(new LambdaQueryWrapper<MakeupLesson>()
+                .eq(MakeupLesson::getLeaveRequestId, leave.getId())
+                .eq(MakeupLesson::getStatus, STATUS_COMPLETED));
+        if (completed != null && completed > 0) {
+            throw new BusinessException(409, "该请假已完成补课，不可重复安排");
+        }
         // 2. 目标课次：存在、待上课、同课程、未来
         ScheduleLesson target = scheduleLessonMapper.selectById(request.getTargetScheduleId());
         if (target == null) {
@@ -205,14 +212,34 @@ public class MakeupServiceImpl implements MakeupService {
                 .eq(MakeupLesson::getId, id)
                 .eq(MakeupLesson::getStatus, STATUS_PENDING)
                 .set(MakeupLesson::getStatus, STATUS_COMPLETED)
-                .set(MakeupLesson::getCompletedAt, LocalDateTime.now()));
+                .set(MakeupLesson::getCompletedAt, LocalDateTime.now())
+                .set(MakeupLesson::getCompletedBy, operatorId));
         if (updated == 0) {
             throw new BusinessException(409, "补课状态已变更，请刷新后重试");
         }
         // 课时口径：请假(3)在考勤口径中不扣课时，补课完成不做课时增减，避免二次扣课
         makeup.setStatus(STATUS_COMPLETED);
         makeup.setCompletedAt(LocalDateTime.now());
+        makeup.setCompletedBy(operatorId);
         return toVOs(List.of(makeup)).get(0);
+    }
+
+    @Override
+    public MakeupVO getMakeup(Long id) {
+        return toVOs(List.of(requireMakeup(id))).get(0);
+    }
+
+    @Override
+    public List<MakeupVO> listByTargetSchedule(Long targetScheduleId) {
+        if (targetScheduleId == null) {
+            throw new BusinessException(400, "课次ID不能为空");
+        }
+        List<MakeupLesson> list = makeupLessonMapper.selectList(new LambdaQueryWrapper<MakeupLesson>()
+                .eq(MakeupLesson::getTargetScheduleId, targetScheduleId)
+                .in(MakeupLesson::getStatus, STATUS_PENDING, STATUS_COMPLETED)
+                .orderByAsc(MakeupLesson::getStatus)
+                .orderByDesc(MakeupLesson::getId));
+        return toVOs(list);
     }
 
     @Override
@@ -331,6 +358,17 @@ public class MakeupServiceImpl implements MakeupService {
         Map<Long, ScheduleLesson> lessons = scheduleIds.isEmpty() ? Map.of()
                 : scheduleLessonMapper.selectBatchIds(scheduleIds).stream()
                         .collect(Collectors.toMap(ScheduleLesson::getId, l -> l, (a, b) -> a));
+        // 原请假日期：优先 leave_request.lesson_date，缺失时回退 original_schedule_id 的课次日期
+        Set<Long> leaveIds = makeups.stream().map(MakeupLesson::getLeaveRequestId)
+                .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, LeaveRequest> leaves = leaveIds.isEmpty() ? Map.of()
+                : leaveRequestMapper.selectBatchIds(leaveIds).stream()
+                        .collect(Collectors.toMap(LeaveRequest::getId, l -> l, (a, b) -> a));
+        Set<Long> originalIds = makeups.stream().map(MakeupLesson::getOriginalScheduleId)
+                .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, ScheduleLesson> originalLessons = originalIds.isEmpty() ? Map.of()
+                : scheduleLessonMapper.selectBatchIds(originalIds).stream()
+                        .collect(Collectors.toMap(ScheduleLesson::getId, l -> l, (a, b) -> a));
         // 批量取班级与教室
         Set<Long> classIds = lessons.values().stream().map(ScheduleLesson::getClassId)
                 .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
@@ -355,7 +393,19 @@ public class MakeupServiceImpl implements MakeupService {
             vo.setStatus(m.getStatus());
             vo.setRemark(m.getRemark());
             vo.setCompletedAt(m.getCompletedAt());
+            vo.setCompletedBy(m.getCompletedBy());
             vo.setCreatedAt(m.getCreatedAt());
+            LeaveRequest leave = m.getLeaveRequestId() != null
+                    ? leaves.get(m.getLeaveRequestId()) : null;
+            if (leave != null) {
+                vo.setOriginalLessonDate(leave.getLessonDate());
+            } else {
+                ScheduleLesson original = m.getOriginalScheduleId() != null
+                        ? originalLessons.get(m.getOriginalScheduleId()) : null;
+                if (original != null) {
+                    vo.setOriginalLessonDate(original.getLessonDate());
+                }
+            }
             ScheduleLesson lesson = lessons.get(m.getTargetScheduleId());
             if (lesson != null) {
                 vo.setTargetDate(lesson.getLessonDate());
@@ -367,7 +417,8 @@ public class MakeupServiceImpl implements MakeupService {
                 if (group != null) {
                     vo.setClassName(group.getClassName());
                 }
-                Classroom room = rooms.get(lesson.getClassroomId());
+                Classroom room = lesson.getClassroomId() != null
+                        ? rooms.get(lesson.getClassroomId()) : null;
                 if (room != null) {
                     vo.setClassroomName(room.getName());
                 }

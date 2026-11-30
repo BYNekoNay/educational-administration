@@ -12,9 +12,11 @@ import type {
   PageParams,
   PermissionItem,
   RiskStudentRow,
+  RiskFollowupLogItem,
   RiskSummary,
   RoleInfo,
   RolePermissionResult,
+  SysConfigItem,
   TodoBoard,
   UpdateUserPayload,
   UserInfo,
@@ -107,9 +109,12 @@ export const statisticsApi = {
     request.get<PageData<RiskStudentRow>>('/admin/risk-warnings', { params }),
   /** 流失预警风险分布汇总 */
   riskSummary: () => request.get<RiskSummary>('/admin/risk-warnings/summary'),
-  /** 标记跟进状态 { status, remark } */
-  riskFollowUp: (studentId: number, data: { status: number; remark?: string }) =>
+  /** 标记跟进状态 { status, remark, resultType?, nextFollowUpAt? } */
+  riskFollowUp: (studentId: number, data: { status: number; remark?: string; resultType?: string; nextFollowUpAt?: string }) =>
     request.put<void>(`/admin/risk-warnings/${studentId}/follow-up`, data),
+  /** 学员风险跟进历史时间线 */
+  riskFollowupLogs: (studentId: number) =>
+    request.get<RiskFollowupLogItem[]>(`/admin/risk-warnings/${studentId}/followup-logs`),
   /** 一键站内触达家长 { studentIds, message? } → { parentCount, notifiedParentCount } */
   riskNotify: (data: { studentIds: number[]; message?: string }) =>
     request.post<{ parentCount?: number; notifiedParentCount?: number }>('/admin/risk-warnings/notify', data),
@@ -125,5 +130,13 @@ export const noticeApi = {
 
 /** 操作日志 */
 export const operationLogApi = {
-  list: (params?: PageParams) => request.get<PageData<OperationLog>>('/admin/operation-logs', { params }),
+  list: (params?: PageParams & { targetType?: string; targetId?: number }) =>
+    request.get<PageData<OperationLog>>('/admin/operation-logs', { params }),
+}
+
+/** 系统业务参数（V27，复用机构配置权限） */
+export const sysConfigApi = {
+  list: () => request.get<SysConfigItem[]>('/admin/configs'),
+  update: (key: string, value: string) =>
+    request.put<SysConfigItem>(`/admin/configs/${encodeURIComponent(key)}`, { value }),
 }

@@ -161,6 +161,11 @@ const greetingText = computed(() => {
 function onStudentChange() {}
 
 function navTo(url) {
+  // tabBar 页面必须用 switchTab；navigateTo 打开 tabBar 页会静默失败
+  if (['/pages/home/index', '/pages/schedule/index', '/pages/messages/index'].includes(url)) {
+    uni.switchTab({ url })
+    return
+  }
   uni.navigateTo({ url })
 }
 

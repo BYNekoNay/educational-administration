@@ -8,6 +8,7 @@ import com.pzhu.eduadmin.modules.risk.dto.NotifyRequest;
 import com.pzhu.eduadmin.modules.risk.dto.RiskStudentVO;
 import com.pzhu.eduadmin.modules.risk.dto.RiskSummaryVO;
 import com.pzhu.eduadmin.modules.risk.entity.StudentRiskFollowup;
+import com.pzhu.eduadmin.modules.risk.entity.StudentRiskFollowupLog;
 import com.pzhu.eduadmin.modules.risk.service.RiskWarningService;
 import com.pzhu.eduadmin.security.CurrentUserHolder;
 import com.pzhu.eduadmin.security.RequireRole;
@@ -53,7 +54,15 @@ public class RiskWarningController {
     public Result<StudentRiskFollowup> followUp(@PathVariable Long studentId,
                                                 @Valid @RequestBody FollowUpRequest request) {
         Long operatorId = CurrentUserHolder.get() != null ? CurrentUserHolder.get().getUserId() : null;
-        return Result.success(riskWarningService.updateFollowUp(studentId, request.getStatus(), request.getRemark(), operatorId));
+        return Result.success(riskWarningService.updateFollowUp(studentId, request.getStatus(),
+                request.getRemark(), request.getResultType(), request.getNextFollowUpAt(), operatorId));
+    }
+
+    /** 学员风险跟进时间线（V26） */
+    @GetMapping("/{studentId}/followup-logs")
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    public Result<java.util.List<StudentRiskFollowupLog>> followupLogs(@PathVariable Long studentId) {
+        return Result.success(riskWarningService.listFollowupLogs(studentId));
     }
 
     @PostMapping("/notify")

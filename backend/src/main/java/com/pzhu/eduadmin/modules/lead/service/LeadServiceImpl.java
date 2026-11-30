@@ -15,6 +15,7 @@ import com.pzhu.eduadmin.modules.lead.mapper.LeadFollowUpMapper;
 import com.pzhu.eduadmin.modules.lead.mapper.LeadInfoMapper;
 import com.pzhu.eduadmin.modules.student.entity.Student;
 import com.pzhu.eduadmin.modules.student.mapper.StudentMapper;
+import com.pzhu.eduadmin.modules.statistics.service.OperationLogService;
 import com.pzhu.eduadmin.modules.user.entity.User;
 import com.pzhu.eduadmin.modules.user.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +25,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -47,6 +49,7 @@ public class LeadServiceImpl implements LeadService {
     private final EnrollmentMapper enrollmentMapper;
     private final EntityNameResolver nameResolver;
     private final UserMapper userMapper;
+    private final OperationLogService operationLogService;
 
     private static final int STATUS_NEW = 0;
     private static final int STATUS_FOLLOWING = 1;
@@ -57,7 +60,7 @@ public class LeadServiceImpl implements LeadService {
 
     @Override
     public Page<LeadInfo> pageLeads(int pageNum, int pageSize, Integer status, Integer sourceChannel,
-                                    Long courseId, String keyword) {
+                                    Long courseId, String keyword, Boolean followUpDue) {
         LambdaQueryWrapper<LeadInfo> wrapper = new LambdaQueryWrapper<>();
         if (status != null) {
             wrapper.eq(LeadInfo::getStatus, status);
@@ -73,7 +76,13 @@ public class LeadServiceImpl implements LeadService {
                     .or().like(LeadInfo::getParentName, keyword)
                     .or().like(LeadInfo::getParentPhone, keyword));
         }
-        wrapper.orderByDesc(LeadInfo::getId);
+        if (Boolean.TRUE.equals(followUpDue)) {
+            wrapper.in(LeadInfo::getStatus, List.of(STATUS_NEW, STATUS_FOLLOWING, STATUS_BOOKED, STATUS_VISITED))
+                    .le(LeadInfo::getNextFollowUpAt, LocalDate.now().atTime(23, 59, 59))
+                    .orderByAsc(LeadInfo::getNextFollowUpAt);
+        } else {
+            wrapper.orderByDesc(LeadInfo::getId);
+        }
         Page<LeadInfo> page = leadInfoMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
         populateNames(page.getRecords());
         return page;
@@ -226,6 +235,12 @@ public class LeadServiceImpl implements LeadService {
         result.put("leadId", id);
         result.put("studentId", student.getId());
         result.put("enrollmentId", enrollmentId);
+        try {
+            operationLogService.log("潜客管理", "线索转正（学员=" + student.getName()
+                    + "，线索id=" + id + "）", "LEAD", id);
+        } catch (Exception e) {
+            log.warn("线索转正操作日志写入失败: {}", e.getMessage());
+        }
         return result;
     }
 

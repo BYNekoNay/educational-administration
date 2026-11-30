@@ -60,6 +60,7 @@ class EnrollmentServiceMockTest {
     @Mock private PaymentRecordMapper paymentRecordMapper;
     @Mock private RefundRecordMapper refundRecordMapper;
     @Mock private ScheduleLessonMapper scheduleLessonMapper;
+    @Mock private com.pzhu.eduadmin.modules.system.service.SysConfigService sysConfigService;
 
     @InjectMocks
     private EnrollmentServiceImpl enrollmentService;
@@ -78,6 +79,8 @@ class EnrollmentServiceMockTest {
     @BeforeEach
     void setUp() {
         CurrentUserHolder.set(new LoginUser(1L, "admin", "SUPER_ADMIN"));
+        lenient().when(sysConfigService.getInt(org.mockito.ArgumentMatchers.eq("enrollment.hold_hours"),
+                org.mockito.ArgumentMatchers.anyInt())).thenReturn(24);
     }
 
     @AfterEach

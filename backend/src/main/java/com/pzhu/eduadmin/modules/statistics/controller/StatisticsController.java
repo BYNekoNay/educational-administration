@@ -53,16 +53,18 @@ public class StatisticsController {
     @RequireRole({"SUPER_ADMIN"})
     @Deprecated
     public Result<PageResult<OperationLog>> listLogs(PageQuery query) {
-        return listOperationLogs(query, null, null);
+        return listOperationLogs(query, null, null, null, null);
     }
 
     @GetMapping("/operation-logs")
     @RequireRole({"SUPER_ADMIN"})
     public Result<PageResult<OperationLog>> listOperationLogs(PageQuery query,
             @RequestParam(required = false) Long operatorId,
-            @RequestParam(required = false) String module) {
+            @RequestParam(required = false) String module,
+            @RequestParam(required = false) String targetType,
+            @RequestParam(required = false) Long targetId) {
         return Result.success(PageResult.of(statisticsService.pageOperationLogs((int) query.getPageNum(), (int) query.getPageSize(),
-                query.getKeyword(), query.getSortField(), query.getSortOrder(), operatorId, module)));
+                query.getKeyword(), query.getSortField(), query.getSortOrder(), operatorId, module, targetType, targetId)));
     }
 
     @GetMapping("/dashboard")

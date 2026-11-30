@@ -70,6 +70,7 @@ class RiskWarningServiceTest {
     @Mock private LessonAccountMapper lessonAccountMapper;
     @Mock private ParentStudentMapper parentStudentMapper;
     @Mock private StudentRiskFollowupMapper followupMapper;
+    @Mock private com.pzhu.eduadmin.modules.risk.mapper.StudentRiskFollowupLogMapper followupLogMapper;
     @Mock private NotificationService notificationService;
 
     @Spy private RiskRuleProperties ruleProperties = new RiskRuleProperties();
@@ -88,6 +89,7 @@ class RiskWarningServiceTest {
         TableInfoHelper.initTableInfo(asst, LessonAccount.class);
         TableInfoHelper.initTableInfo(asst, ParentStudent.class);
         TableInfoHelper.initTableInfo(asst, StudentRiskFollowup.class);
+        TableInfoHelper.initTableInfo(asst, com.pzhu.eduadmin.modules.risk.entity.StudentRiskFollowupLog.class);
     }
 
     // ---------- 工具 ----------
@@ -293,6 +295,39 @@ class RiskWarningServiceTest {
         assertThat(saved.getStatus()).isEqualTo(1);
         assertThat(saved.getFollowupTime()).isNotNull();
         verify(followupMapper).insert(any(StudentRiskFollowup.class));
+        verify(followupLogMapper).insert(any(com.pzhu.eduadmin.modules.risk.entity.StudentRiskFollowupLog.class));
+    }
+
+    @Test
+    @DisplayName("跟进：带结果归因与下次回访时写历史流水")
+    void updateFollowUp_writesLogWithResult() {
+        when(followupMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(null);
+        when(followupMapper.insert(any(StudentRiskFollowup.class))).thenReturn(1);
+
+        java.time.LocalDateTime next = java.time.LocalDateTime.now().plusDays(3);
+        riskWarningService.updateFollowUp(10L, 1, "已续费", "RENEWED", next, 7L);
+
+        org.mockito.ArgumentCaptor<com.pzhu.eduadmin.modules.risk.entity.StudentRiskFollowupLog> captor =
+                org.mockito.ArgumentCaptor.forClass(com.pzhu.eduadmin.modules.risk.entity.StudentRiskFollowupLog.class);
+        verify(followupLogMapper).insert(captor.capture());
+        com.pzhu.eduadmin.modules.risk.entity.StudentRiskFollowupLog log = captor.getValue();
+        assertThat(log.getStudentId()).isEqualTo(10L);
+        assertThat(log.getFollowUpStatus()).isEqualTo(1);
+        assertThat(log.getResultType()).isEqualTo("RENEWED");
+        assertThat(log.getNextFollowUpAt()).isEqualTo(next);
+        assertThat(log.getOperatorId()).isEqualTo(7L);
+    }
+
+    @Test
+    @DisplayName("跟进历史：按学员查询时间线")
+    void listFollowupLogs_success() {
+        com.pzhu.eduadmin.modules.risk.entity.StudentRiskFollowupLog log =
+                new com.pzhu.eduadmin.modules.risk.entity.StudentRiskFollowupLog();
+        log.setId(1L);
+        log.setStudentId(10L);
+        when(followupLogMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(log));
+
+        assertThat(riskWarningService.listFollowupLogs(10L)).hasSize(1);
     }
 
     @Test

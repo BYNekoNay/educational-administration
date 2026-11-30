@@ -58,6 +58,7 @@ export function createAuthApiMocks() {
       riskSummary: makeResolve({ total: 0, high: 0, medium: 0, low: 0, byLevel: [] }),
       riskFollowUp: makeResolve({}),
       riskNotify: makeResolve({ parentCount: 0, notifiedParentCount: 0 }),
+      riskFollowupLogs: makeResolve([]),
     },
     noticeApi: {
       list: makeResolve(emptyPage),
@@ -67,6 +68,12 @@ export function createAuthApiMocks() {
     },
     operationLogApi: {
       list: makeResolve(emptyPage),
+    },
+    sysConfigApi: {
+      list: makeResolve([
+        { configKey: 'enrollment.hold_hours', configValue: '24', valueType: 'INT', groupCode: 'BUSINESS', description: '报名留位小时', editable: 1 },
+      ]),
+      update: makeResolve({}),
     },
   }
 }
@@ -135,6 +142,14 @@ export function createEduApiMocks() {
       delete: makeResolve({}),
       roomBookings: makeResolve(emptyPage),
       createRoomBooking: makeResolve({}),
+      cancelRoomBooking: makeResolve({}),
+    },
+    teachingHubApi: {
+      homeworks: makeResolve(emptyPage),
+      submissions: makeResolve([]),
+      moments: makeResolve(emptyPage),
+      hideMoment: makeResolve({}),
+      growthReports: makeResolve(emptyPage),
     },
     enrollmentApi: {
       list: makeResolve(emptyPage),

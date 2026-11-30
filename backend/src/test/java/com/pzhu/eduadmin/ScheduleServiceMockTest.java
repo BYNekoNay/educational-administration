@@ -462,7 +462,7 @@ class ScheduleServiceMockTest {
         mp.setRecords(List.of(rb));
         when(roomBookingMapper.selectPage(any(Page.class), any(LambdaQueryWrapper.class))).thenReturn(mp);
 
-        Page<RoomBooking> result = scheduleService.pageRoomBookings(1, 10);
+        Page<RoomBooking> result = scheduleService.pageRoomBookings(1, 10, null, null);
 
         assertThat(result.getRecords()).hasSize(1);
     }

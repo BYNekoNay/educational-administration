@@ -9,7 +9,9 @@ import com.pzhu.eduadmin.modules.enrollment.entity.Enrollment;
 import com.pzhu.eduadmin.modules.enrollment.mapper.EnrollmentMapper;
 import com.pzhu.eduadmin.modules.finance.entity.RefundRecord;
 import com.pzhu.eduadmin.modules.finance.mapper.RefundRecordMapper;
+import com.pzhu.eduadmin.modules.lead.entity.LeadInfo;
 import com.pzhu.eduadmin.modules.lead.entity.TrialBooking;
+import com.pzhu.eduadmin.modules.lead.mapper.LeadInfoMapper;
 import com.pzhu.eduadmin.modules.lead.mapper.TrialBookingMapper;
 import com.pzhu.eduadmin.modules.risk.dto.RiskStudentVO;
 import com.pzhu.eduadmin.modules.risk.service.RiskWarningService;
@@ -24,6 +26,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -61,6 +64,7 @@ public class DashboardTodoService {
     private final EntityNameResolver nameResolver;
     private final UserMapper userMapper;
     private final TrialBookingMapper trialBookingMapper;
+    private final LeadInfoMapper leadInfoMapper;
 
     /** 合并后的最新待办摘要条数上限 */
     static final int MAX_ITEMS = 10;
@@ -108,6 +112,10 @@ public class DashboardTodoService {
         long trialCount = seeEdu ? safeCount("待确认试听", () ->
                 trialBookingMapper.selectCount(new LambdaQueryWrapper<TrialBooking>()
                         .eq(TrialBooking::getStatus, 0))) : 0;
+        long leadFollowUpCount = seeEdu ? safeCount("到期回访潜客", () ->
+                leadInfoMapper.selectCount(new LambdaQueryWrapper<LeadInfo>()
+                        .in(LeadInfo::getStatus, List.of(0, 1, 2, 3))
+                        .le(LeadInfo::getNextFollowUpAt, LocalDate.now().atTime(23, 59, 59)))) : 0;
         List<RiskStudentVO> pendingHighRisk = seeEdu ? safeList("高风险待跟进", () ->
                 riskWarningService.listRiskWarnings("HIGH", null, null, null, 0))
                 : List.of();
@@ -128,6 +136,8 @@ public class DashboardTodoService {
         // 待确认试听（V19）：直达「潜客与试听」页试听页签并预置待确认筛选
         categories.add(new TodoCategory("trial", "待确认试听", trialCount, seeEdu,
                 "/edu/lead-trial", Map.of("tab", "trial", "status", 0)));
+        categories.add(new TodoCategory("leadFollowUp", "到期需回访潜客", leadFollowUpCount, seeEdu,
+                "/edu/lead-trial", Map.of("tab", "leads", "followUpDue", "1")));
         // 风险面板内嵌在看板页「流失预警」页签：不跳路由，前端切换页签
         categories.add(new TodoCategory("risk", "高风险待跟进", pendingHighRisk.size(), seeEdu,
                 null, Map.of()));
@@ -140,6 +150,7 @@ public class DashboardTodoService {
             items.addAll(latestTeacherLeaveItems());
             items.addAll(latestAdjustItems());
             items.addAll(latestTrialItems());
+            items.addAll(latestLeadFollowUpItems());
             items.addAll(topRiskItems(pendingHighRisk));
         }
         if (seeFinance) {
@@ -299,6 +310,31 @@ public class DashboardTodoService {
             return items;
         } catch (Exception e) {
             log.warn("待办摘要-试听 查询失败", e);
+            return List.of();
+        }
+    }
+
+    /** 到期需回访潜客摘要（V26）：按 next_follow_up_at 升序取最近 5 条。 */
+    private List<TodoItem> latestLeadFollowUpItems() {
+        try {
+            Page<LeadInfo> page = leadInfoMapper.selectPage(new Page<>(1, PER_CATEGORY_ITEMS),
+                    new LambdaQueryWrapper<LeadInfo>()
+                            .in(LeadInfo::getStatus, List.of(0, 1, 2, 3))
+                            .le(LeadInfo::getNextFollowUpAt, LocalDate.now().atTime(23, 59, 59))
+                            .orderByAsc(LeadInfo::getNextFollowUpAt));
+            List<TodoItem> items = new ArrayList<>();
+            for (LeadInfo lead : page.getRecords()) {
+                items.add(new TodoItem("leadFollowUp", lead.getId(),
+                        lead.getStudentName() + " 待回访",
+                        lead.getNextFollowUpAt() != null
+                                ? "计划回访 " + lead.getNextFollowUpAt().format(TIME_FMT)
+                                : "待回访",
+                        lead.getUpdatedAt() != null ? lead.getUpdatedAt() : lead.getCreatedAt(),
+                        "/edu/lead-trial", Map.of("tab", "leads", "followUpDue", "1")));
+            }
+            return items;
+        } catch (Exception e) {
+            log.warn("待办摘要-潜客回访 查询失败", e);
             return List.of();
         }
     }

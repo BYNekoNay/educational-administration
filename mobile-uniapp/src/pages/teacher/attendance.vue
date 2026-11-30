@@ -52,6 +52,23 @@
           </view>
         </scroll-view>
 
+        <!-- 独立插班补课区块：不并入 students / submitAttendance，完成补课不扣课时 -->
+        <view v-if="makeupStudents.length > 0" class="makeup-section">
+          <text class="makeup-title">本节插班补课学员</text>
+          <view class="makeup-row" v-for="m in makeupStudents" :key="'makeup-' + m.id">
+            <view class="makeup-info">
+              <text class="makeup-name">{{ m.studentName || ('学员' + m.studentId) }}</text>
+              <text class="makeup-desc">原请假 {{ m.originalLessonDate || '-' }} · {{ m.status === 1 ? '已完成' : '待补课' }}</text>
+            </view>
+            <button
+              v-if="m.status === 0"
+              class="btn-secondary makeup-btn"
+              :disabled="makeupSubmitting"
+              @click="completeMakeup(m)"
+            >签到完成补课</button>
+          </view>
+        </view>
+
         <view class="att-actions">
           <button class="btn-primary" :disabled="submitting" @click="submitAttendance">批量提交考勤</button>
         </view>
@@ -71,6 +88,8 @@ const currentLesson = ref(null)
 const students = ref([])
 const statusMap = ref({})
 const statusOpts = ['到课', '迟到', '请假', '缺勤']
+const makeupStudents = ref([])
+const makeupSubmitting = ref(false)
 // 提交防重锁：涉课时扣减，提交进行中禁止重复触发
 const submitting = ref(false)
 
@@ -97,6 +116,7 @@ async function openAttendance(lesson) {
   // 先清空旧数据，避免上一课次的学员/考勤状态残留显示
   students.value = []
   statusMap.value = {}
+  makeupStudents.value = []
   const lid = lesson.id
   try {
     const r = await api({ url: `/api/teacher/lessons/${lid}/students` })
@@ -108,14 +128,46 @@ async function openAttendance(lesson) {
     const map = {}
     if (aR.data) aR.data.forEach(a => map[a.studentId] = a.status)
     statusMap.value = map
+    await loadMakeups(lid)
   } catch (e) {
     if (!currentLesson.value || currentLesson.value.id !== lid) return
     if (!e || !e._handled) uni.showToast({ title: '加载失败', icon: 'none' })
   }
 }
 
-async function submitAttendance() {
-  if (submitting.value) return
+async function loadMakeups(lid) {
+  try {
+    const r = await api({ url: `/api/teacher/lessons/${lid}/makeups` })
+    if (!currentLesson.value || currentLesson.value.id !== lid) return
+    makeupStudents.value = r.data || []
+  } catch (e) {
+    if (!currentLesson.value || currentLesson.value.id !== lid) return
+    if (!e || !e._handled) uni.showToast({ title: '补课名单加载失败', icon: 'none' })
+  }
+}
+
+function completeMakeup(m) {
+  if (!m || m.status !== 0) return
+  uni.showModal({
+    title: '完成补课',
+    content: `确认「${m.studentName || '该学员'}」已完成本节插班补课？该操作不会扣减课时。`,
+    success: async (res) => {
+      if (!res.confirm) return
+      makeupSubmitting.value = true
+      try {
+        await api({ url: `/api/teacher/makeups/${m.id}/complete`, method: 'PUT' })
+        uni.showToast({ title: '补课已完成', icon: 'success' })
+        if (currentLesson.value) await loadMakeups(currentLesson.value.id)
+      } catch (e) {
+        if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '操作失败'), icon: 'none' })
+      } finally {
+        makeupSubmitting.value = false
+      }
+    }
+  })
+}
+
+async function submitAttendance() {  if (submitting.value) return
   // 校验：必须为每个学员显式选择考勤状态，避免未操作学员被静默记为缺勤
   const unselected = (students.value || []).filter(s => !statusMap.value[s.studentId])
   if (unselected.length > 0) {
@@ -251,6 +303,47 @@ onMounted(async () => {
 .picker-label.status-absent {
   color: #FA5151;
   background: #FDEDED;
+}
+.makeup-section {
+  margin: 16rpx 32rpx 0;
+  padding: 20rpx;
+  background: #FFF8E6;
+  border-radius: 16rpx;
+}
+.makeup-title {
+  display: block;
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #B45309;
+  margin-bottom: 12rpx;
+}
+.makeup-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding: 12rpx 0;
+  border-top: 1rpx solid #FDE68A;
+}
+.makeup-info { flex: 1; min-width: 0; }
+.makeup-name {
+  display: block;
+  font-size: 28rpx;
+  color: #4D4139;
+}
+.makeup-desc {
+  display: block;
+  font-size: 22rpx;
+  color: #8C7E74;
+  margin-top: 4rpx;
+}
+.makeup-btn {
+  margin: 0;
+  padding: 0 20rpx;
+  height: 56rpx;
+  line-height: 56rpx;
+  font-size: 24rpx;
+  flex-shrink: 0;
 }
 .att-actions {
   padding: 24rpx 32rpx 48rpx;

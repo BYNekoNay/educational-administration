@@ -21,6 +21,10 @@ public interface StatisticsService {
     /** 带 module 精确筛选的重载（module 为 null/blank 时不过滤） */
     Page<OperationLog> pageOperationLogs(int pageNum, int pageSize, String keyword, String sortField, String sortOrder, Long operatorId, String module);
 
+    /** V27：按业务对象类型 + 对象 ID 反查时间线 */
+    Page<OperationLog> pageOperationLogs(int pageNum, int pageSize, String keyword, String sortField, String sortOrder,
+                                         Long operatorId, String module, String targetType, Long targetId);
+
     Map<String, Object> getDashboard();
 
     /** 教师工作量统计（按月份），返回每位教师的完成课次数 */

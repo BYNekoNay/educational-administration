@@ -46,5 +46,11 @@ public class MakeupVO {
 
     private LocalDateTime completedAt;
 
+    /** 完成补课操作人（教师/教务 ID） */
+    private Long completedBy;
+
+    /** 原请假日期（教师点名页展示用） */
+    private LocalDate originalLessonDate;
+
     private LocalDateTime createdAt;
 }

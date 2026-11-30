@@ -13,7 +13,10 @@ import com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest;
 import com.pzhu.eduadmin.modules.schedule.dto.AdjustRequestVO;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
 import com.pzhu.eduadmin.modules.schedule.service.ScheduleService;
+import com.pzhu.eduadmin.modules.student.dto.MakeupVO;
+import com.pzhu.eduadmin.modules.student.service.MakeupService;
 import com.pzhu.eduadmin.security.CurrentUserHolder;
+import com.pzhu.eduadmin.security.LoginUser;
 import com.pzhu.eduadmin.security.RequireRole;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -31,6 +34,7 @@ public class TeacherAttendanceController {
     private final ScheduleService scheduleService;
     private final LeaveRequestService leaveRequestService;
     private final ParentNotifyService parentNotifyService;
+    private final MakeupService makeupService;
 
     @GetMapping({"/lessons", "/schedules"})
     @RequireRole({"TEACHER", "SUPER_ADMIN", "EDU_ADMIN"})
@@ -61,6 +65,38 @@ public class TeacherAttendanceController {
     public Result<List<Attendance>> lessonAttendances(@PathVariable Long lessonId) {
         attendanceService.checkTeacherLessonOwnership(lessonId);
         return Result.success(attendanceService.getByLessonId(lessonId));
+    }
+
+    // ========== 插班补课名单 / 完成（V25） ==========
+
+    /** 本节插班补课学员：待补课 + 已完成，供教师独立签到，不进入正常考勤名单 */
+    @GetMapping("/lessons/{lessonId}/makeups")
+    @RequireRole({"TEACHER", "SUPER_ADMIN", "EDU_ADMIN"})
+    public Result<List<MakeupVO>> lessonMakeups(@PathVariable Long lessonId) {
+        attendanceService.checkTeacherLessonOwnership(lessonId);
+        return Result.success(makeupService.listByTargetSchedule(lessonId));
+    }
+
+    /** 教师完成插班补课：仅改 makeup_lesson 0→1，绝不触碰考勤/课时账户 */
+    @PutMapping("/makeups/{id}/complete")
+    @RequireRole({"TEACHER", "SUPER_ADMIN", "EDU_ADMIN"})
+    public Result<MakeupVO> completeMakeup(@PathVariable Long id) {
+        MakeupVO makeup = makeupService.getMakeup(id);
+        if (makeup.getTargetScheduleId() == null) {
+            throw new com.pzhu.eduadmin.common.BusinessException(409, "补课记录缺少目标课次，无法完成");
+        }
+        ScheduleLesson lesson = scheduleService.getLessonById(makeup.getTargetScheduleId());
+        if (lesson == null) {
+            throw new com.pzhu.eduadmin.common.BusinessException(404, "补课目标课次不存在");
+        }
+        LoginUser user = CurrentUserHolder.get();
+        if ("TEACHER".equals(user.getRoleCode())
+                && !java.util.Objects.equals(user.getUserId(), lesson.getTeacherId())) {
+            throw new com.pzhu.eduadmin.common.BusinessException(403, "该补课课次不属于您，无法操作");
+        }
+        MakeupVO completed = makeupService.completeMakeup(id, user.getUserId());
+        parentNotifyService.notifyMakeupCompleted(completed);
+        return Result.success(completed);
     }
 
     @PostMapping("/lessons/{lessonId}/attendances")

@@ -182,6 +182,18 @@ class MakeupServiceTest {
     }
 
     @Test
+    @DisplayName("同一请假已完成补课：再次安排 409")
+    void createMakeup_rejectCompleted() {
+        // 第一次 count 查待补课=0，第二次 count 查已完成=1
+        when(makeupLessonMapper.selectCount(any())).thenReturn(0L, 1L);
+
+        assertThatThrownBy(() -> service.createMakeup(request(), 2L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("该请假已完成补课，不可重复安排");
+        verify(makeupLessonMapper, never()).insert(any(MakeupLesson.class));
+    }
+
+    @Test
     @DisplayName("目标课次跨课程：409")
     void createMakeup_rejectCrossCourse() {
         ClassGroup otherCourse = new ClassGroup();
@@ -245,6 +257,7 @@ class MakeupServiceTest {
 
         assertThat(vo.getStatus()).isEqualTo(1);
         assertThat(vo.getCompletedAt()).isNotNull();
+        assertThat(vo.getCompletedBy()).isEqualTo(2L);
         // 不触发任何课时账户写入（无 lessonAccountMapper 依赖即证明）
     }
 

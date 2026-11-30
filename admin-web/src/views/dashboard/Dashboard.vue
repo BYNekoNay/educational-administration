@@ -285,6 +285,7 @@ const todoVisible = computed(() => todoCategories.value.length > 0)
 const TODO_FALLBACK_LABELS: Record<string, string> = {
   enrollment: '待审核报名', leave: '待审批请假', adjust: '待审核调课',
   refund: '待审核退费', trial: '待确认试听', risk: '高风险待跟进',
+  leadFollowUp: '到期需回访潜客',
 }
 
 // ==================== 招生转化漏斗（V19） ====================
@@ -335,7 +336,7 @@ function todoCategoryLabel(key: string): string {
 
 function todoTagType(key: string): 'primary' | 'warning' | 'danger' {
   if (key === 'enrollment' || key === 'trial') return 'primary'
-  if (key === 'leave' || key === 'adjust') return 'warning'
+  if (key === 'leave' || key === 'adjust' || key === 'leadFollowUp') return 'warning'
   return 'danger'
 }
 

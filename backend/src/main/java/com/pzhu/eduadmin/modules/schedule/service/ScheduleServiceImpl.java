@@ -608,14 +608,20 @@ public class ScheduleServiceImpl implements ScheduleService {
     }
 
     @Override
-    public Page<RoomBooking> pageRoomBookings(int pageNum, int pageSize) {
-        return classroomService().pageRoomBookings(pageNum, pageSize);
+    public Page<RoomBooking> pageRoomBookings(int pageNum, int pageSize, Long classroomId, String keyword) {
+        return classroomService().pageRoomBookings(pageNum, pageSize, classroomId, keyword);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public RoomBooking createRoomBooking(RoomBooking booking) {
         return classroomService().createRoomBooking(booking);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean deleteRoomBooking(Long id) {
+        return classroomService().deleteRoomBooking(id);
     }
 
     @Override

@@ -109,8 +109,36 @@ public class ClassroomServiceImpl implements ClassroomService {
     }
 
     @Override
-    public Page<RoomBooking> pageRoomBookings(int pageNum, int pageSize) {
-        return roomBookingMapper.selectPage(new Page<>(pageNum, pageSize), new LambdaQueryWrapper<>());
+    public Page<RoomBooking> pageRoomBookings(int pageNum, int pageSize, Long classroomId, String keyword) {
+        LambdaQueryWrapper<RoomBooking> wrapper = new LambdaQueryWrapper<>();
+        if (classroomId != null) {
+            wrapper.eq(RoomBooking::getClassroomId, classroomId);
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            wrapper.like(RoomBooking::getPurpose, keyword.trim());
+        }
+        wrapper.orderByDesc(RoomBooking::getStartTime).orderByDesc(RoomBooking::getId);
+        return roomBookingMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean deleteRoomBooking(Long id) {
+        RoomBooking booking = roomBookingMapper.selectById(id);
+        if (booking == null) {
+            throw new BusinessException(404, "教室预约不存在");
+        }
+        boolean deleted = roomBookingMapper.deleteById(id) > 0;
+        if (deleted) {
+            try {
+                operationLogService.log("教室管理", "取消教室预约（id=" + id
+                        + "，教室id=" + booking.getClassroomId()
+                        + "，开始=" + booking.getStartTime() + "）");
+            } catch (Exception e) {
+                log.warn("操作日志记录失败: {}", e.getMessage());
+            }
+        }
+        return deleted;
     }
 
     @Override

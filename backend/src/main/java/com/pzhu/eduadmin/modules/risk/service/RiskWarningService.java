@@ -4,7 +4,9 @@ import com.pzhu.eduadmin.common.PageResult;
 import com.pzhu.eduadmin.modules.risk.dto.RiskStudentVO;
 import com.pzhu.eduadmin.modules.risk.dto.RiskSummaryVO;
 import com.pzhu.eduadmin.modules.risk.entity.StudentRiskFollowup;
+import com.pzhu.eduadmin.modules.risk.entity.StudentRiskFollowupLog;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -38,6 +40,15 @@ public interface RiskWarningService {
      * @return 落库后的跟进记录
      */
     StudentRiskFollowup updateFollowUp(Long studentId, Integer status, String remark, Long operatorId);
+
+    /**
+     * 跟进 + 结果归因 + 下次回访（V26）：更新快照并追加历史流水。
+     */
+    StudentRiskFollowup updateFollowUp(Long studentId, Integer status, String remark,
+                                       String resultType, LocalDateTime nextFollowUpAt, Long operatorId);
+
+    /** 学员风险跟进时间线（倒序） */
+    List<StudentRiskFollowupLog> listFollowupLogs(Long studentId);
 
     /**
      * 一键站内触达选中学员的家长（按家长去重、当日幂等）。

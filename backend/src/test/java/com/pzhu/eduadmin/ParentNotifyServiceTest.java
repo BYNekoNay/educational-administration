@@ -61,13 +61,17 @@ class ParentNotifyServiceTest {
     @Mock private com.pzhu.eduadmin.modules.course.mapper.ClassStudentMapper classStudentMapper;
     @Mock private LessonAccountMapper lessonAccountMapper;
     @Mock private EntityNameResolver nameResolver;
+    @Mock private com.pzhu.eduadmin.modules.system.service.SysConfigService sysConfigService;
 
     private ParentNotifyService service;
 
     @BeforeEach
     void setUp() {
         service = new ParentNotifyService(notificationService, parentStudentMapper,
-                scheduleLessonMapper, classGroupMapper, classStudentMapper, lessonAccountMapper, nameResolver);
+                scheduleLessonMapper, classGroupMapper, classStudentMapper, lessonAccountMapper,
+                nameResolver, sysConfigService);
+        lenient().when(sysConfigService.getInt(org.mockito.ArgumentMatchers.eq("enrollment.hold_hours"),
+                org.mockito.ArgumentMatchers.anyInt())).thenReturn(24);
         // 两个绑定家长 7 / 9
         lenient().when(parentStudentMapper.selectList(any())).thenReturn(List.of(
                 parentStudent(7L, 5L), parentStudent(9L, 5L)));

@@ -259,8 +259,11 @@ public class ScheduleController {
 
     @GetMapping("/room-bookings")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
-    public Result<PageResult<RoomBooking>> listRoomBookings(PageQuery query) {
-        return Result.success(PageResult.of(scheduleService.pageRoomBookings((int) query.getPageNum(), (int) query.getPageSize())));
+    public Result<PageResult<RoomBooking>> listRoomBookings(PageQuery query,
+            @RequestParam(required = false) Long classroomId,
+            @RequestParam(required = false) String keyword) {
+        return Result.success(PageResult.of(scheduleService.pageRoomBookings(
+                (int) query.getPageNum(), (int) query.getPageSize(), classroomId, keyword)));
     }
 
     @PostMapping("/room-bookings")
@@ -274,6 +277,14 @@ public class ScheduleController {
         booking.setUpdateTime(null);
         booking.setApplicantId(CurrentUserHolder.get().getUserId());
         return Result.success(scheduleService.createRoomBooking(booking));
+    }
+
+    @DeleteMapping("/room-bookings/{id}")
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    @RequirePermission({"menu:classroom"})
+    public Result<Void> deleteRoomBooking(@PathVariable Long id) {
+        scheduleService.deleteRoomBooking(id);
+        return Result.success();
     }
 
     // ========== 调课申请 ==========
@@ -312,7 +323,7 @@ public class ScheduleController {
         try {
             Notification n = new Notification();
             n.setUserId(result.getApplicantId());
-            n.setType("SCHEDULE_CHANGE");
+            n.setType("ADJUST_AUDIT");
             n.setTitle(status == 2 ? "调课申请已通过" : "调课申请已驳回");
             n.setRelatedId(result.getId());
             notificationService.send(result.getApplicantId(), n);

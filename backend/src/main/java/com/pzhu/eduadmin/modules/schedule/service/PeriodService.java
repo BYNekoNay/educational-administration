@@ -39,6 +39,7 @@ public class PeriodService {
     @Transactional(rollbackFor = Exception.class)
     public Period create(Period period) {
         period.setId(null);
+        validate(period, null);
         periodMapper.insert(period);
         return period;
     }
@@ -46,6 +47,7 @@ public class PeriodService {
     @Transactional(rollbackFor = Exception.class)
     public Period update(Long id, Period period) {
         Period existing = getById(id);
+        validate(period, id);
         existing.setName(period.getName());
         existing.setSlotOrder(period.getSlotOrder());
         existing.setStartTime(period.getStartTime());
@@ -57,7 +59,34 @@ public class PeriodService {
     @Transactional(rollbackFor = Exception.class)
     public void delete(Long id) {
         getById(id);
+        Long referenced = scheduleLessonMapper.selectCount(
+                new LambdaQueryWrapper<ScheduleLesson>().eq(ScheduleLesson::getPeriodId, id));
+        if (referenced != null && referenced > 0) {
+            throw new BusinessException(409, "该时段已被课次引用，不可删除");
+        }
         periodMapper.deleteById(id);
+    }
+
+    /** 时间合法性 + slotOrder 防重（更新时排除自身）。 */
+    private void validate(Period period, Long excludeId) {
+        if (period.getName() == null || period.getName().isBlank()) {
+            throw new BusinessException(400, "时段名称不能为空");
+        }
+        if (period.getSlotOrder() == null) {
+            throw new BusinessException(400, "节次序号不能为空");
+        }
+        if (period.getStartTime() == null || period.getEndTime() == null) {
+            throw new BusinessException(400, "开始/结束时间不能为空");
+        }
+        if (!period.getEndTime().isAfter(period.getStartTime())) {
+            throw new BusinessException(400, "结束时间必须晚于开始时间");
+        }
+        Long duplicate = periodMapper.selectCount(new LambdaQueryWrapper<Period>()
+                .eq(Period::getSlotOrder, period.getSlotOrder())
+                .ne(excludeId != null, Period::getId, excludeId));
+        if (duplicate != null && duplicate > 0) {
+            throw new BusinessException(409, "节次序号已存在，请更换");
+        }
     }
 
     /**

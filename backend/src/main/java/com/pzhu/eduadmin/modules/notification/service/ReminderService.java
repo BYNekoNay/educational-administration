@@ -10,6 +10,7 @@ import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
 import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
 import com.pzhu.eduadmin.modules.student.entity.ParentStudent;
 import com.pzhu.eduadmin.modules.student.mapper.ParentStudentMapper;
+import com.pzhu.eduadmin.modules.system.service.SysConfigService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -33,12 +34,15 @@ public class ReminderService {
     private final ParentStudentMapper parentStudentMapper;
     private final LessonAccountMapper lessonAccountMapper;
     private final NotificationService notificationService;
+    private final SysConfigService sysConfigService;
 
     @Scheduled(cron = "0 */10 * * * ?", zone = "Asia/Shanghai")
     public void sendLessonReminders() {
         try {
             LocalDateTime now = LocalDateTime.now();
-            LocalDateTime deadline = now.plusHours(2);
+            LocalDateTime deadline = now.plusMinutes(
+                    sysConfigService.getInt("reminder.lesson_ahead_max_minutes", 120));
+            int minAheadMinutes = sysConfigService.getInt("reminder.lesson_ahead_min_minutes", 30);
             List<ScheduleLesson> lessons = scheduleLessonMapper.selectList(
                     new LambdaQueryWrapper<ScheduleLesson>()
                             .eq(ScheduleLesson::getLessonDate, now.toLocalDate())
@@ -48,7 +52,7 @@ public class ReminderService {
                 try {
                     if (lesson.getStartTime() == null) continue;
                     LocalDateTime start = LocalDateTime.of(lesson.getLessonDate(), lesson.getStartTime());
-                    if (start.isBefore(now.plusMinutes(30)) || start.isAfter(deadline)) continue;
+                    if (start.isBefore(now.plusMinutes(minAheadMinutes)) || start.isAfter(deadline)) continue;
 
                     String content = lesson.getLessonDate() + " " + lesson.getStartTime() + " 即将上课";
                     if (lesson.getTeacherId() != null) {
@@ -76,6 +80,9 @@ public class ReminderService {
     public void sendLessonExpiryReminders() {
         try {
             LocalDate today = LocalDate.now();
+            int expiryWarningDays = sysConfigService.getInt("reminder.expiry_warning_days", 7);
+            BigDecimal lowLessonThreshold = sysConfigService.getDecimal(
+                    "reminder.low_lesson_threshold", new BigDecimal("3"));
             // 分离"即将到期/已过期"和"课时不足"两种提醒条件。
             // 条件: 剩余课时>0 且 ((有到期日且 7 天内到期或已过期) 或 剩余课时<=3)。
             // 去掉 expireDate>=today 下限，否则已过期但剩余课时>3 的账户两个分支都不命中，
@@ -86,9 +93,9 @@ public class ReminderService {
                             .and(w -> w
                                     .and(inner -> inner
                                             .isNotNull(LessonAccount::getExpireDate)
-                                            .le(LessonAccount::getExpireDate, today.plusDays(7)))
+                                            .le(LessonAccount::getExpireDate, today.plusDays(expiryWarningDays)))
                                     .or()
-                                    .le(LessonAccount::getRemainingLessons, new BigDecimal("3"))
+                                    .le(LessonAccount::getRemainingLessons, lowLessonThreshold)
                             ));
 
             for (LessonAccount account : accounts) {

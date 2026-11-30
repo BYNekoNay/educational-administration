@@ -31,6 +31,9 @@ import type {
   TeacherInfo,
   TeacherLeaveItem,
   TeacherListItem,
+  TeachingGrowthReportRow,
+  TeachingHomeworkRow,
+  TeachingMomentRow,
   TrialBookingItem,
   UserInfo,
 } from '@/types'
@@ -103,7 +106,7 @@ export const makeupApi = {
 
 /** 潜客线索管理（V19） */
 export const leadApi = {
-  page: (params?: PageParams & { status?: number; sourceChannel?: number; courseId?: number }) =>
+  page: (params?: PageParams & { status?: number; sourceChannel?: number; courseId?: number; followUpDue?: boolean }) =>
     request.get<PageData<LeadInfoItem>>('/edu/leads', { params }),
   create: (data: Partial<LeadInfoItem>) => request.post<LeadInfoItem>('/edu/leads', data),
   update: (id: number, data: Partial<LeadInfoItem>) => request.put<LeadInfoItem>(`/edu/leads/${id}`, data),
@@ -220,8 +223,22 @@ export const classroomApi = {
   create: (data: Partial<Classroom>) => request.post<Classroom>('/edu/classrooms', data),
   update: (id: number, data: Partial<Classroom>) => request.put<Classroom>(`/edu/classrooms/${id}`, data),
   delete: (id: number) => request.delete<void>(`/edu/classrooms/${id}`),
-  roomBookings: (params?: PageParams) => request.get<PageData<RoomBooking>>('/edu/room-bookings', { params }),
+  roomBookings: (params?: PageParams & { classroomId?: number }) => request.get<PageData<RoomBooking>>('/edu/room-bookings', { params }),
   createRoomBooking: (data: Partial<RoomBooking>) => request.post<RoomBooking>('/edu/room-bookings', data),
+  cancelRoomBooking: (id: number) => request.delete<void>(`/edu/room-bookings/${id}`),
+}
+
+/** 教学成果中心（V26） */
+export const teachingHubApi = {
+  homeworks: (params?: PageParams & { classId?: number; courseId?: number; teacherId?: number }) =>
+    request.get<PageData<TeachingHomeworkRow>>('/edu/teaching-hub/homeworks', { params }),
+  submissions: (homeworkId: number) =>
+    request.get<Array<Record<string, any>>>(`/teacher/homeworks/${homeworkId}/submissions`),
+  moments: (params?: PageParams & { classId?: number; teacherId?: number; status?: number }) =>
+    request.get<PageData<TeachingMomentRow>>('/edu/teaching-hub/moments', { params }),
+  hideMoment: (id: number) => request.put<void>(`/edu/teaching-hub/moments/${id}/hide`),
+  growthReports: (params?: PageParams & { status?: number; periodType?: number; studentId?: number }) =>
+    request.get<PageData<TeachingGrowthReportRow>>('/edu/teaching-hub/growth-reports', { params }),
 }
 
 /** 报名管理 */

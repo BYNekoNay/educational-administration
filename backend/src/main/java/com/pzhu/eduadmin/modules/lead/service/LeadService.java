@@ -11,7 +11,7 @@ import java.util.Map;
 public interface LeadService {
 
     Page<LeadInfo> pageLeads(int pageNum, int pageSize, Integer status, Integer sourceChannel,
-                             Long courseId, String keyword);
+                             Long courseId, String keyword, Boolean followUpDue);
 
     LeadInfo createLead(LeadInfo lead, Long operatorId);
 

@@ -30,6 +30,7 @@ import com.pzhu.eduadmin.modules.student.entity.Student;
 import com.pzhu.eduadmin.modules.student.entity.ParentStudent;
 import com.pzhu.eduadmin.modules.student.mapper.ParentStudentMapper;
 import com.pzhu.eduadmin.modules.student.mapper.StudentMapper;
+import com.pzhu.eduadmin.modules.system.service.SysConfigService;
 import com.pzhu.eduadmin.modules.user.entity.User;
 import com.pzhu.eduadmin.modules.user.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
@@ -70,6 +71,7 @@ public class EnrollmentServiceImpl implements EnrollmentService {
     private final RefundRecordMapper refundRecordMapper;
     private final ScheduleLessonMapper scheduleLessonMapper;
     private final ParentStudentMapper parentStudentMapper;
+    private final SysConfigService sysConfigService;
 
     private static final Map<String, SFunction<Enrollment, ?>> ENROLLMENT_SORT_MAP = Map.of(
             "id", Enrollment::getId,
@@ -346,7 +348,8 @@ public class EnrollmentServiceImpl implements EnrollmentService {
             updateWrapper.set(Enrollment::getAuditRemark, remark);
         }
         if (status == 2) {
-            updateWrapper.set(Enrollment::getHoldExpireTime, LocalDateTime.now().plusHours(24));
+            updateWrapper.set(Enrollment::getHoldExpireTime,
+                    LocalDateTime.now().plusHours(sysConfigService.getInt("enrollment.hold_hours", 24)));
         }
         int updated = enrollmentMapper.update(null, updateWrapper);
         if (updated == 0) {
@@ -358,7 +361,8 @@ public class EnrollmentServiceImpl implements EnrollmentService {
             enrollment.setAuditRemark(remark);
         }
         if (status == 2) {
-            enrollment.setHoldExpireTime(LocalDateTime.now().plusHours(24));
+            enrollment.setHoldExpireTime(LocalDateTime.now()
+                    .plusHours(sysConfigService.getInt("enrollment.hold_hours", 24)));
         }
 
         // 操作日志
