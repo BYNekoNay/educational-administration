@@ -1,8 +1,12 @@
 package com.pzhu.eduadmin.modules.file.controller;
 
 import com.pzhu.eduadmin.common.Result;
+import com.pzhu.eduadmin.modules.file.service.FileAssetService;
 import com.pzhu.eduadmin.modules.file.service.FileStorageService;
+import com.pzhu.eduadmin.security.CurrentUserHolder;
+import com.pzhu.eduadmin.security.LoginUser;
 import com.pzhu.eduadmin.security.RequireRole;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
@@ -26,19 +30,41 @@ import java.nio.file.Path;
 public class FileController {
 
     private final FileStorageService fileStorageService;
+    private final FileAssetService fileAssetService;
 
     @PostMapping("/api/files/upload")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN", "TEACHER", "PARENT"})
     public Result<Map<String, String>> upload(@RequestParam("file") MultipartFile file) {
         // PARENT：作业提交附件与家长端场景需要（10MB 上限 + 类型/魔数白名单由 FileStorageService 强制）
         String url = fileStorageService.store(file);
+        // E2：登记归属（owner=当前登录用户），供下载时做行级鉴权
+        LoginUser user = CurrentUserHolder.get();
+        String storedName = FileAssetService.storedNameOf(url);
+        if (storedName != null && user != null) {
+            fileAssetService.register(storedName,
+                    file.getOriginalFilename(), file.getContentType(), file.getSize(), user.getUserId());
+        }
         return Result.success(Map.of(
                 "url", url,
                 "originalName", file.getOriginalFilename() == null ? "" : file.getOriginalFilename()));
     }
 
+    /**
+     * 受保护文件下载。
+     *
+     * <p>鉴权失败必须写真实 HTTP 403（不能抛 BusinessException：GlobalExceptionHandler
+     * 会包装成 HTTP 200 + code=403，浏览器/验收脚本无法据此判断失败）。</p>
+     */
     @GetMapping("/api/files/{fileName:.+}")
-    public ResponseEntity<Resource> download(@PathVariable String fileName) throws IOException {
+    public ResponseEntity<Resource> download(@PathVariable String fileName,
+                                             HttpServletResponse response) throws IOException {
+        LoginUser user = CurrentUserHolder.get();
+        if (!fileAssetService.canRead(fileName, user)) {
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            response.setContentType("application/json;charset=UTF-8");
+            response.getWriter().write("{\"code\":403,\"message\":\"无权访问该文件\",\"data\":null}");
+            return null;
+        }
         Path path = fileStorageService.resolveForRead(fileName);
         String contentType = Files.probeContentType(path);
         MediaType mediaType = contentType == null

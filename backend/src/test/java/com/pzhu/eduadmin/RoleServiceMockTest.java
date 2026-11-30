@@ -222,6 +222,41 @@ class RoleServiceMockTest {
     }
 
     @Test
+    @DisplayName("权限码缓存 — 同一角色重复查询只查库一次")
+    void getRolePermissions_CacheHit() {
+        RolePermission rp = new RolePermission();
+        rp.setRoleCode("TEACHER");
+        rp.setPermissionCode("menu:student");
+        when(rolePermissionMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(rp));
+
+        roleService.getRolePermissions("TEACHER");
+        roleService.getRolePermissions("TEACHER");
+
+        verify(rolePermissionMapper, times(1)).selectList(any(LambdaQueryWrapper.class));
+    }
+
+    @Test
+    @DisplayName("权限码缓存 — 收回权限后立即失效，再次查询被拒")
+    void getRolePermissions_CacheEvictedOnUpdate() {
+        RolePermission rp = new RolePermission();
+        rp.setRoleCode("TEACHER");
+        rp.setPermissionCode("menu:student");
+        when(rolePermissionMapper.selectList(any(LambdaQueryWrapper.class)))
+                .thenReturn(List.of(rp))   // 第一次：缓存写入
+                .thenReturn(List.of());    // 失效后：库里已经没有该权限
+        when(roleMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(1L);
+        when(rolePermissionMapper.realDeleteByRoleCode("TEACHER")).thenReturn(1);
+
+        assertThat(roleService.getRolePermissions("TEACHER")).containsExactly("menu:student");
+
+        roleService.updateRolePermissions("TEACHER", List.of());
+
+        // 缓存已显式 evict，下一次查询应回源到库（空）而不是旧缓存
+        assertThat(roleService.getRolePermissions("TEACHER")).isEmpty();
+        verify(rolePermissionMapper, times(2)).selectList(any(LambdaQueryWrapper.class));
+    }
+
+    @Test
     @DisplayName("更新角色权限 — 先清后建")
     void updateRolePermissions_Success() {
         // mock 角色存在性校验

@@ -223,10 +223,18 @@ async function openSubmitDialog(h) {
       const urls = JSON.parse(h.submissionAttachmentUrls)
       if (Array.isArray(urls) && urls.length > 0) {
         submitAttachmentUrl.value = urls[0]
-        submitAttachmentDisplayUrl.value = await downloadProtectedFile(urls[0]).catch(() => '')
+        // 历史提交附件走家长专用端点，避免 file_asset 收紧后非上传人被 403 拦截
+        const previewUrl = submissionAttachmentEndpoint(h.submissionId, 0) || urls[0]
+        submitAttachmentDisplayUrl.value = await downloadProtectedFile(previewUrl).catch(() => '')
       }
     } catch (e) { /* 附件 JSON 损坏按空处理 */ }
   }
+}
+
+/** 家长作业提交附件的专用受保护地址（submissionId 缺失时返回空串，回退原始 URL） */
+function submissionAttachmentEndpoint(submissionId, index) {
+  if (!submissionId || !studentId.value) return ''
+  return `/api/parent/students/${studentId.value}/homework-submissions/${submissionId}/attachments/${index}`
 }
 
 function chooseSubmissionImage() {
@@ -240,7 +248,7 @@ function chooseSubmissionImage() {
           : ''
         uni.showToast({ title: '附件上传成功', icon: 'success' })
       } catch (e) {
-        uni.showToast({ title: e.message || '附件上传失败', icon: 'none' })
+        if (!e || !e._handled) uni.showToast({ title: e.message || '附件上传失败', icon: 'none' })
       }
     }
   })
@@ -310,7 +318,7 @@ async function loadHomeworks() {
       attachmentDisplayUrl: item.attachmentUrl
         ? await downloadProtectedFile(item.attachmentUrl).catch(() => '')
         : '',
-      submissionDisplayUrls: await resolveSubmissionImages(item.submissionAttachmentUrls)
+      submissionDisplayUrls: await resolveSubmissionImages(item.submissionAttachmentUrls, item.submissionId)
     })))
     if (sid !== studentId.value) return
     homeworks.value = hws
@@ -319,13 +327,16 @@ async function loadHomeworks() {
   }
 }
 
-/** 解析提交附件 JSON 数组并取受保护预览地址（解析失败/为空返回空数组） */
-async function resolveSubmissionImages(json) {
+/** 解析提交附件 JSON 数组并取受保护预览地址（优先走家长专用端点；解析失败/为空返回空数组） */
+async function resolveSubmissionImages(json, submissionId) {
   if (!json) return []
   try {
     const urls = JSON.parse(json)
     if (!Array.isArray(urls)) return []
-    return await Promise.all(urls.slice(0, 3).map(u => downloadProtectedFile(u).catch(() => '')))
+    return await Promise.all(urls.slice(0, 3).map((u, i) => {
+      const target = submissionAttachmentEndpoint(submissionId, i) || u
+      return downloadProtectedFile(target).catch(() => '')
+    }))
   } catch (e) {
     return []
   }

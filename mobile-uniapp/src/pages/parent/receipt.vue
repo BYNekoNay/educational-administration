@@ -35,7 +35,27 @@
         </view>
         <view class="receipt-row">
           <text class="row-label">购买课时</text>
-          <text class="row-value">{{ receipt.lessonCount }} 课时</text>
+          <text class="row-value">{{ purchasedLessons }} 课时</text>
+        </view>
+        <view class="receipt-row" v-if="Number(receipt.bonusLessons) > 0">
+          <text class="row-label">赠送课时</text>
+          <text class="row-value">{{ receipt.bonusLessons }} 课时</text>
+        </view>
+        <view class="receipt-row" v-if="receipt.originalAmount != null">
+          <text class="row-label">课程原价</text>
+          <text class="row-value">¥{{ formatMoney(receipt.originalAmount) }}</text>
+        </view>
+        <view class="receipt-row" v-if="Number(receipt.discountAmount) > 0">
+          <text class="row-label">优惠合计</text>
+          <text class="row-value discount">-¥{{ formatMoney(receipt.discountAmount) }}</text>
+        </view>
+        <view class="receipt-row" v-if="receipt.packageName">
+          <text class="row-label">课时包</text>
+          <text class="row-value">{{ receipt.packageName }}</text>
+        </view>
+        <view class="receipt-row" v-if="receipt.promotionName">
+          <text class="row-label">优惠券</text>
+          <text class="row-value">{{ receipt.promotionName }}</text>
         </view>
         <view class="receipt-row">
           <text class="row-label">课时单价</text>
@@ -91,6 +111,11 @@ const loadFailed = ref('')
 const paymentId = ref(null)
 
 const isVoided = computed(() => receipt.value && receipt.value.status === 'INVALID')
+/** 购买课时 = 授予总课时 - 赠送课时（V23 前 bonus=0，等价原值） */
+const purchasedLessons = computed(() => {
+  if (!receipt.value) return 0
+  return Math.max(0, Number(receipt.value.lessonCount || 0) - Number(receipt.value.bonusLessons || 0))
+})
 
 function formatMoney(v) {
   if (v === null || v === undefined || v === '') return '--'
@@ -174,6 +199,7 @@ onLoad((query) => {
 .receipt-row:last-child { border-bottom: none; }
 .row-label { font-size: 24rpx; color: #8C7E74; }
 .row-value { font-size: 26rpx; color: #2D2A26; font-weight: 500; text-align: right; }
+.row-value.discount { color: #10B981; font-weight: 700; }
 .amount-row { padding: 20rpx 0; }
 .row-amount { font-size: 44rpx; color: #D97706; font-weight: 700; }
 .status-valid { color: #10B981; font-weight: 700; }

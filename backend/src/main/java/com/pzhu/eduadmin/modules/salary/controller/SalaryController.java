@@ -10,6 +10,7 @@ import com.pzhu.eduadmin.modules.salary.entity.TeacherSalary;
 import com.pzhu.eduadmin.modules.salary.service.SalaryService;
 import com.pzhu.eduadmin.security.CurrentUserHolder;
 import com.pzhu.eduadmin.security.RequireRole;
+import com.pzhu.eduadmin.security.RequirePermission;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -20,6 +21,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/finance/salaries")
 @RequiredArgsConstructor
+@RequirePermission({"menu:salary"})
 public class SalaryController {
 
     private final SalaryService salaryService;

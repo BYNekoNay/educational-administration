@@ -4,6 +4,7 @@ import com.pzhu.eduadmin.common.Result;
 import com.pzhu.eduadmin.modules.user.entity.Permission;
 import com.pzhu.eduadmin.modules.user.service.PermissionService;
 import com.pzhu.eduadmin.security.RequireRole;
+import com.pzhu.eduadmin.security.RequirePermission;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -17,6 +18,7 @@ import java.util.List;
 @RequestMapping("/api/admin/permissions")
 @RequiredArgsConstructor
 @RequireRole({"SUPER_ADMIN"})
+@RequirePermission({"menu:menu"})
 public class PermissionController {
 
     private final PermissionService permissionService;

@@ -19,6 +19,7 @@ import com.pzhu.eduadmin.modules.student.entity.ParentStudent;
 import com.pzhu.eduadmin.modules.student.mapper.ParentStudentMapper;
 import com.pzhu.eduadmin.security.CurrentUserHolder;
 import com.pzhu.eduadmin.security.RequireRole;
+import com.pzhu.eduadmin.security.RequirePermission;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -49,11 +50,18 @@ public class FinanceController {
 
     @PostMapping("/payments")
     @RequireRole({"SUPER_ADMIN", "FINANCE"})
+    @RequirePermission({"menu:payment"})
     public Result<PaymentRecord> createPayment(@Valid @RequestBody PaymentRecord record) {
         // Mass assignment protection: strip server-controlled fields
         record.setId(null);
         record.setCreateTime(null);
         record.setUpdateTime(null);
+        record.setVersion(null);
+        record.setPromotionId(null);
+        record.setOriginalAmount(null);
+        record.setDiscountAmount(null);
+        record.setBonusLessons(null);
+        record.setUnitPrice(null);
         record.setOperatorId(CurrentUserHolder.get().getUserId());
         record.setOperatorRole("FINANCE");
         if (record.getPayTime() == null) {
@@ -72,6 +80,7 @@ public class FinanceController {
 
     @PostMapping("/refunds")
     @RequireRole({"SUPER_ADMIN", "FINANCE"})
+    @RequirePermission({"menu:refund"})
     public Result<RefundRecord> createRefund(@Valid @RequestBody RefundRecord record) {
         // 清除客户端不应设置的审核字段
         record.setId(null);
@@ -86,6 +95,7 @@ public class FinanceController {
 
     @PutMapping("/refunds/{id}/audit")
     @RequireRole({"SUPER_ADMIN", "FINANCE"})
+    @RequirePermission({"menu:refund"})
     public Result<RefundRecord> auditRefund(@PathVariable Long id, @RequestBody Map<String, Object> body) {
         Object statusObj = body.get("status");
         if (statusObj == null) throw new BusinessException(400, "审核状态不能为空");
@@ -169,6 +179,7 @@ public class FinanceController {
      */
     @PostMapping("/lesson-accounts/{id}/adjust")
     @RequireRole({"SUPER_ADMIN", "FINANCE"})
+    @RequirePermission({"menu:lesson-account"})
     public Result<LessonFlow> adjustLessonAccount(@PathVariable Long id,
                                                   @Valid @RequestBody LessonAccountAdjustRequest request) {
         return Result.success(financeService.adjustLessons(id, request));
@@ -185,11 +196,18 @@ public class FinanceController {
 
     @PostMapping("/renewals")
     @RequireRole({"SUPER_ADMIN", "FINANCE"})
+    @RequirePermission({"menu:payment"})
     public Result<PaymentRecord> createRenewal(@Valid @RequestBody PaymentRecord record) {
         // Mass assignment protection: strip server-controlled fields
         record.setId(null);
         record.setCreateTime(null);
         record.setUpdateTime(null);
+        record.setVersion(null);
+        record.setPromotionId(null);
+        record.setOriginalAmount(null);
+        record.setDiscountAmount(null);
+        record.setBonusLessons(null);
+        record.setUnitPrice(null);
         record.setOperatorId(CurrentUserHolder.get().getUserId());
         record.setOperatorRole("FINANCE");
         if (record.getPayTime() == null) {
@@ -246,6 +264,7 @@ public class FinanceController {
 
     @PostMapping("/salary-rules")
     @RequireRole({"SUPER_ADMIN", "FINANCE"})
+    @RequirePermission({"menu:salary"})
     public Result<SalaryRule> createSalaryRule(@Valid @RequestBody SalaryRule rule) {
         // Mass assignment protection: strip server-controlled fields
         rule.setId(null);

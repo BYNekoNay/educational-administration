@@ -10,6 +10,7 @@ import com.pzhu.eduadmin.modules.lead.entity.LeadInfo;
 import com.pzhu.eduadmin.modules.lead.service.LeadService;
 import com.pzhu.eduadmin.security.CurrentUserHolder;
 import com.pzhu.eduadmin.security.RequireRole;
+import com.pzhu.eduadmin.security.RequirePermission;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -37,17 +38,20 @@ public class LeadController {
     }
 
     @PostMapping
+    @RequirePermission({"menu:lead-trial"})
     public Result<LeadInfo> create(@RequestBody LeadInfo lead) {
         Long operatorId = CurrentUserHolder.get() != null ? CurrentUserHolder.get().getUserId() : null;
         return Result.success(leadService.createLead(lead, operatorId));
     }
 
     @PutMapping("/{id}")
+    @RequirePermission({"menu:lead-trial"})
     public Result<LeadInfo> update(@PathVariable Long id, @RequestBody LeadInfo lead) {
         return Result.success(leadService.updateLead(id, lead));
     }
 
     @PutMapping("/{id}/close")
+    @RequirePermission({"menu:lead-trial"})
     public Result<LeadInfo> close(@PathVariable Long id) {
         Long operatorId = CurrentUserHolder.get() != null ? CurrentUserHolder.get().getUserId() : null;
         return Result.success(leadService.closeLead(id, operatorId));
@@ -59,6 +63,7 @@ public class LeadController {
     }
 
     @PostMapping("/{id}/follow-ups")
+    @RequirePermission({"menu:lead-trial"})
     public Result<LeadFollowUp> addFollowUp(@PathVariable Long id, @RequestBody LeadFollowUp followUp) {
         Long operatorId = CurrentUserHolder.get() != null ? CurrentUserHolder.get().getUserId() : null;
         return Result.success(leadService.addFollowUp(id, followUp, operatorId));
@@ -66,6 +71,7 @@ public class LeadController {
 
     /** 一键转正：创建正式学员（可选同步待审核报名），防并发重复转正 */
     @PostMapping("/{id}/convert")
+    @RequirePermission({"menu:lead-trial"})
     public Result<Map<String, Object>> convert(@PathVariable Long id,
                                                @Valid @RequestBody LeadConvertRequest request) {
         Long operatorId = CurrentUserHolder.get() != null ? CurrentUserHolder.get().getUserId() : null;

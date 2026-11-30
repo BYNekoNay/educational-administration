@@ -44,7 +44,7 @@ class AuditRejectRemarkGuardTest {
     @Test
     @DisplayName("报名驳回不填备注 — 400")
     void enrollmentRejectWithoutRemark() {
-        EnrollmentController controller = new EnrollmentController(null, null);
+        EnrollmentController controller = new EnrollmentController(null, null, null);
         assertThatThrownBy(() -> controller.audit(1L, 4, null))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("驳回时必须填写备注");
@@ -53,7 +53,7 @@ class AuditRejectRemarkGuardTest {
     @Test
     @DisplayName("报名驳回仅空白备注 — 400")
     void enrollmentRejectWithBlankRemark() {
-        EnrollmentController controller = new EnrollmentController(null, null);
+        EnrollmentController controller = new EnrollmentController(null, null, null);
         assertThatThrownBy(() -> controller.audit(1L, 4, "   "))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("驳回时必须填写备注");

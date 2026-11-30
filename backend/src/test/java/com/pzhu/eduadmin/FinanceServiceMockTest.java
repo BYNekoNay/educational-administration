@@ -18,8 +18,11 @@ import com.pzhu.eduadmin.modules.finance.dto.LessonAccountAdjustRequest;
 import com.pzhu.eduadmin.modules.finance.mapper.*;
 import com.pzhu.eduadmin.common.EntityNameResolver;
 import com.pzhu.eduadmin.modules.finance.service.FinanceServiceImpl;
+import com.pzhu.eduadmin.modules.finance.service.PricingService;
 import com.pzhu.eduadmin.modules.statistics.service.OperationLogService;
+import com.pzhu.eduadmin.modules.student.mapper.ParentStudentMapper;
 import com.pzhu.eduadmin.modules.student.mapper.StudentMapper;
+import com.pzhu.eduadmin.modules.statistics.service.StatisticsService;
 import com.pzhu.eduadmin.modules.user.mapper.UserMapper;
 import com.pzhu.eduadmin.security.CurrentUserHolder;
 import com.pzhu.eduadmin.security.LoginUser;
@@ -62,6 +65,12 @@ class FinanceServiceMockTest {
     @Mock private CourseMapper courseMapper;
     @Mock private StudentMapper studentMapper;
     @Mock private UserMapper userMapper;
+    @Mock private ParentStudentMapper parentStudentMapper;
+    @Mock private StatisticsService statisticsService;
+    @Mock private PricingService pricingService;
+    @Mock private CoursePackageMapper coursePackageMapper;
+    @Mock private PromotionMapper promotionMapper;
+    @Mock private PromotionRedemptionMapper promotionRedemptionMapper;
 
     @InjectMocks
     private FinanceServiceImpl financeService;
@@ -156,7 +165,7 @@ class FinanceServiceMockTest {
             doAnswer(inv -> { inv.getArgument(0, PaymentRecord.class).setId(101L); return 1; })
                     .when(paymentMapper).insert(any(PaymentRecord.class));
             when(accountMapper.selectOne(any())).thenReturn(existingAccount);
-            when(accountMapper.updateById(any(LessonAccount.class))).thenReturn(1);
+            when(accountMapper.update(any(), any())).thenReturn(1);
             doReturn(1).when(flowMapper).insert(any(LessonFlow.class));
             doReturn(1).when(enrollmentMapper).update(any(), any(LambdaUpdateWrapper.class));
             when(nameResolver.getStudentName(anyLong())).thenReturn("测试学员");
@@ -168,7 +177,7 @@ class FinanceServiceMockTest {
             assertThat(existingAccount.getRemainingLessons()).isEqualByComparingTo(new BigDecimal("20"));
 
             verify(accountMapper, never()).insert(any(LessonAccount.class));
-            verify(accountMapper).updateById(any(LessonAccount.class));
+            verify(accountMapper).update(any(), any());
         }
 
         @Test
@@ -397,7 +406,7 @@ class FinanceServiceMockTest {
             doAnswer(inv -> { inv.getArgument(0, PaymentRecord.class).setId(200L); return 1; })
                     .when(paymentMapper).insert(any(PaymentRecord.class));
             when(accountMapper.selectOne(any())).thenReturn(existingAccount);
-            when(accountMapper.updateById(any(LessonAccount.class))).thenReturn(1);
+            when(accountMapper.update(any(), any())).thenReturn(1);
             doReturn(1).when(flowMapper).insert(any(LessonFlow.class));
             doReturn(1).when(enrollmentMapper).update(any(), any(LambdaUpdateWrapper.class));
             when(nameResolver.getStudentName(anyLong())).thenReturn("测试学员");
@@ -450,7 +459,7 @@ class FinanceServiceMockTest {
             // Insert throws DuplicateKeyException (another thread created it first)
             doThrow(new DuplicateKeyException("Duplicate entry"))
                     .when(accountMapper).insert(any(LessonAccount.class));
-            when(accountMapper.updateById(any(LessonAccount.class))).thenReturn(1);
+            when(accountMapper.update(any(), any())).thenReturn(1);
             doReturn(1).when(flowMapper).insert(any(LessonFlow.class));
             when(nameResolver.getStudentName(anyLong())).thenReturn("测试学员");
 
@@ -461,7 +470,7 @@ class FinanceServiceMockTest {
             // Should have fallen through to update path: 15 + 10 = 25
             assertThat(existingAccount.getRemainingLessons()).isEqualByComparingTo(new BigDecimal("25"));
             assertThat(existingAccount.getTotalLessons()).isEqualByComparingTo(new BigDecimal("30"));
-            verify(accountMapper).updateById(any(LessonAccount.class));
+            verify(accountMapper).update(any(), any());
         }
     }
 
@@ -601,6 +610,8 @@ class FinanceServiceMockTest {
 
             assertThat(result).isNotNull();
             assertThat(result.getId()).isEqualTo(1L);
+            // V24：审核时间落库，作为收付实现制对账基准
+            assertThat(result.getAuditTime()).isNotNull();
             // Remaining: 10 - 5 = 5
             assertThat(account.getRemainingLessons()).isEqualByComparingTo(new BigDecimal("5"));
             verify(flowMapper).insert(any(LessonFlow.class));

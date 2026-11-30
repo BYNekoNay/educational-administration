@@ -58,8 +58,44 @@
             <el-option v-for="c in courseList" :key="c.id" :label="c.name" :value="c.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="课时数"><el-input-number v-model="form.lessonCount" :min="1" :precision="2" /></el-form-item>
-        <el-form-item label="金额"><el-input-number v-model="form.amount" :min="0.01" :precision="2" /></el-form-item>
+        <el-form-item label="课时包">
+          <el-select v-model="form.packageId" clearable placeholder="不使用课时包（按课时计价）"
+                     style="width:100%" @change="onPackageChange">
+            <el-option v-for="p in packageOptions" :key="p.id" :label="packageLabel(p)" :value="p.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="优惠码">
+          <el-input v-model="form.promotionCode" placeholder="选填，如 WELCOME50" clearable
+                    @change="requestPreview" />
+        </el-form-item>
+        <el-form-item label="课时数">
+          <el-input-number v-model="form.lessonCount" :min="1" :precision="2" :disabled="priced" />
+        </el-form-item>
+        <el-form-item label="金额">
+          <el-input-number v-model="form.amount" :min="0.01" :precision="2" :disabled="priced" />
+        </el-form-item>
+
+        <!-- 统一计价预览（V23）：套餐/优惠券任一存在时由后端算价 -->
+        <div v-if="priced" class="quote-panel" v-loading="quoteLoading">
+          <div v-if="quote" class="quote-rows">
+            <div class="quote-row"><span>课程原价</span><b>¥{{ fmtMoney(quote.originalAmount) }}</b></div>
+            <div class="quote-row" v-if="Number(quote.packageDiscount) > 0">
+              <span>套餐优惠（{{ quote.packageName || '课时包' }}）</span>
+              <b class="quote-minus">-¥{{ fmtMoney(quote.packageDiscount) }}</b>
+            </div>
+            <div class="quote-row" v-if="Number(quote.promotionDiscount) > 0">
+              <span>优惠券（{{ quote.promotionName || quote.promotionCode }}）</span>
+              <b class="quote-minus">-¥{{ fmtMoney(quote.promotionDiscount) }}</b>
+            </div>
+            <div class="quote-row" v-if="Number(quote.bonusLessons) > 0">
+              <span>赠送课时</span><b class="quote-gift">+{{ quote.bonusLessons }} 课时</b>
+            </div>
+            <div class="quote-row"><span>授予总课时</span><b>{{ quote.totalLessons }} 课时</b></div>
+            <div class="quote-row quote-payable"><span>应收实付</span><b>¥{{ fmtMoney(quote.payable) }}</b></div>
+          </div>
+          <div v-else class="quote-empty">{{ quoteLoading ? '计价中...' : '请选择课时包或输入优惠码后自动算价' }}</div>
+        </div>
+
         <el-form-item label="支付方式">
           <el-select v-model="form.payType"><el-option :value="2" label="模拟支付" /><el-option :value="1" label="现金" /><el-option :value="3" label="其他" /></el-select>
         </el-form-item>
@@ -91,7 +127,16 @@
             <tr><th>学员姓名</th><td>{{ receipt.studentName || '-' }}</td></tr>
             <tr><th>课程名称</th><td>{{ receipt.courseName || '-' }}</td></tr>
             <tr><th>缴费类型</th><td>{{ receipt.payCategoryText || '-' }}</td></tr>
-            <tr><th>购买课时</th><td>{{ receipt.lessonCount }} 课时</td></tr>
+            <tr><th>购买课时</th><td>{{ purchasedLessons }} 课时</td></tr>
+            <tr v-if="Number(receipt.bonusLessons) > 0"><th>赠送课时</th><td>{{ receipt.bonusLessons }} 课时</td></tr>
+            <tr v-if="receipt.originalAmount != null"><th>课程原价</th><td>¥{{ fmtMoney(receipt.originalAmount) }}</td></tr>
+            <tr v-if="Number(receipt.discountAmount) > 0 && receipt.packageName">
+              <th>课时包</th><td>{{ receipt.packageName }}</td>
+            </tr>
+            <tr v-if="Number(receipt.discountAmount) > 0">
+              <th>优惠合计</th><td class="rs-discount">-¥{{ fmtMoney(receipt.discountAmount) }}</td>
+            </tr>
+            <tr v-if="receipt.promotionName"><th>优惠券</th><td>{{ receipt.promotionName }}</td></tr>
             <tr><th>课时单价</th><td>¥{{ fmtMoney(receipt.unitPrice) }}</td></tr>
             <tr class="rs-amount-row"><th>实付金额</th><td class="rs-amount">¥{{ fmtMoney(receipt.amount) }}</td></tr>
             <tr><th>支付方式</th><td>{{ receipt.payTypeText || '-' }}</td></tr>
@@ -112,11 +157,15 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { showError } from '@/utils/error'
-import { paymentApi, financeOptionApi, lessonAccountApi } from '@/api/finance'
+import { paymentApi, financeOptionApi, lessonAccountApi, pricingApi } from '@/api/finance'
 import LessonAdjustDialog from './components/LessonAdjustDialog.vue'
-import type { Course, Enrollment, LessonAccount, PaymentReceipt, PaymentRecord, Student } from '@/types'
+import type {
+  Course, CoursePackageItem, Enrollment, LessonAccount, PaymentReceipt, PaymentRecord,
+  PricingQuote, Student,
+} from '@/types'
 
 const keyword = ref(''), sortField = ref(''), sortOrder = ref('')
 const loading = ref(false), saving = ref(false)
@@ -133,8 +182,83 @@ function onEnrollmentChange(id: number | null) {
   const e = enrollmentList.value.find((x: Enrollment) => x.id === id)
   form.studentId = e ? e.studentId : null
   form.courseId = e ? e.courseId : null
+  // 切换报名时清空套餐/优惠码与预览，避免把上一单的优惠带到新报名
+  form.packageId = null
+  form.promotionCode = ''
+  form.bizNo = newBizNo()
+  quote.value = null
+  packageOptions.value = []
+  if (form.courseId) loadPackages(form.courseId)
   // 原实现把课时/金额写死 24 / 2400，与所选课程无关；改为按课程单价联动
   applyCoursePricing(e?.courseId ?? null)
+}
+
+// ---- V23 套餐 / 优惠券 / 计价预览 ----
+const packageOptions = ref<CoursePackageItem[]>([])
+const quote = ref<PricingQuote | null>(null)
+const quoteLoading = ref(false)
+let quoteSeq = 0
+
+const priced = computed(() =>
+  form.packageId != null || !!(form.promotionCode && form.promotionCode.trim()))
+
+const purchasedLessons = computed(() => {
+  if (!receipt.value) return 0
+  return Math.max(0, Number(receipt.value.lessonCount || 0) - Number(receipt.value.bonusLessons || 0))
+})
+
+function packageLabel(p: CoursePackageItem) {
+  const gift = Number(p.giftLessons || 0)
+  return `${p.name || p.lessonCount + ' 课时包'} · ${p.lessonCount} 课时${gift > 0 ? ` + 赠 ${gift}` : ''} · ¥${Number(p.price).toFixed(2)}`
+}
+
+function newBizNo(): string {
+  const c = globalThis.crypto as Crypto | undefined
+  if (c && typeof c.randomUUID === 'function') return c.randomUUID()
+  return `biz-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`
+}
+
+async function loadPackages(courseId: number) {
+  try {
+    const res = await pricingApi.packages(courseId)
+    packageOptions.value = res.data || []
+  } catch { packageOptions.value = [] }
+}
+
+function onPackageChange() {
+  requestPreview()
+}
+
+async function requestPreview() {
+  if (!form.courseId) { quote.value = null; return }
+  if (!priced.value) { quote.value = null; return }
+  const seq = ++quoteSeq
+  quoteLoading.value = true
+  try {
+    const res = await pricingApi.preview({
+      courseId: form.courseId,
+      packageId: form.packageId ?? null,
+      promotionCode: form.promotionCode?.trim() || undefined,
+      // 选套餐后课时由套餐决定；未选套餐才传自定义课时
+      lessons: form.packageId != null ? undefined : Number(form.lessonCount) || undefined,
+      studentId: form.studentId ?? null,
+    })
+    if (seq === quoteSeq) {
+      quote.value = res.data || null
+      if (quote.value) {
+        form.lessonCount = Number(quote.value.totalLessons)
+        form.amount = Number(quote.value.payable)
+      }
+    }
+  } catch (e) {
+    if (seq === quoteSeq) {
+      quote.value = null
+      if (!priced.value) return
+      showError(e, '计价预览失败')
+    }
+  } finally {
+    if (seq === quoteSeq) quoteLoading.value = false
+  }
 }
 
 // 单价 = 课程总价 / 课程总课时；默认买 24 课时（不超过课程总课时）
@@ -151,7 +275,11 @@ function applyCoursePricing(courseId: number | null | undefined) {
   form.lessonCount = count
   form.amount = Math.round((price / total) * count * 100) / 100
 }
-const form = reactive<Partial<PaymentRecord>>({ enrollmentId: null, studentId: null, courseId: null, lessonCount: 24, amount: 2400, payType: 2, remark: '' })
+const form = reactive<Partial<PaymentRecord>>({
+  enrollmentId: null, studentId: null, courseId: null,
+  lessonCount: 24, amount: 2400, payType: 2, remark: '',
+  packageId: null, promotionCode: '', bizNo: newBizNo(),
+})
 
 // ---- 电子收据（V17）----
 const receiptVisible = ref(false)
@@ -211,6 +339,11 @@ function printReceipt() {
 // 用户手工改课时数时，金额跟着重算（仍可再手工改金额）。
 // 必须放在 form 定义之后：watch 的 getter 在 setup 阶段会立即执行一次
 watch(() => form.lessonCount, (n) => {
+  // 套餐/优惠券模式下金额由计价引擎决定，不再前端自算
+  if (priced.value) {
+    if (form.packageId == null) requestPreview()
+    return
+  }
   const c = courseList.value.find((x: Course) => x.id === form.courseId)
   const total = Number(c?.totalLessons || 0)
   const price = Number(c?.price || 0)
@@ -289,19 +422,36 @@ function showPaymentDialog() {
   form.amount = 2400
   form.payType = 2
   form.remark = ''
+  form.packageId = null
+  form.promotionCode = ''
+  form.bizNo = newBizNo()
+  quote.value = null
+  packageOptions.value = []
   if (studentList.value.length === 0) loadOptions()
   dialogVisible.value = true
 }
 
 async function handleCreatePayment() {
   if (form.enrollmentId == null) { ElMessage.warning('请选择报名记录'); return }
-  if (form.amount == null || Number(form.amount) <= 0) { ElMessage.warning('缴费金额必须大于零'); return }
+  if (priced.value) {
+    if (!quote.value) { ElMessage.warning('请先生成计价预览（检查课时包/优惠码）'); return }
+  } else if (form.amount == null || Number(form.amount) <= 0) {
+    ElMessage.warning('缴费金额必须大于零'); return
+  }
   saving.value = true
   try {
     await paymentApi.create({
-      enrollmentId: form.enrollmentId, studentId: form.studentId, courseId: form.courseId,
-      lessonCount: form.lessonCount, amount: form.amount, payType: form.payType,
-      payTime: formatLocalTime(new Date()), remark: form.remark
+      enrollmentId: form.enrollmentId,
+      studentId: form.studentId,
+      courseId: form.courseId,
+      lessonCount: priced.value ? quote.value!.totalLessons : form.lessonCount,
+      amount: priced.value ? quote.value!.payable : form.amount,
+      payType: form.payType,
+      payTime: formatLocalTime(new Date()),
+      remark: form.remark,
+      packageId: form.packageId ?? null,
+      promotionCode: form.promotionCode?.trim() || undefined,
+      bizNo: form.bizNo,
     })
     ElMessage.success('收费成功，已自动开通课时账户并写入流水')
     dialogVisible.value = false
@@ -312,7 +462,22 @@ async function handleCreatePayment() {
   } finally { saving.value = false }
 }
 
-onMounted(() => { loadData() })
+onMounted(async () => {
+  loadData()
+  // 报名列表「去收款」跳转：?enrollmentId=xx 自动打开收费弹窗并预填报名记录
+  const enrollmentId = Number(useRoute()?.query?.enrollmentId)
+  if (Number.isFinite(enrollmentId) && enrollmentId > 0) {
+    await loadOptions()
+    const target = enrollmentList.value.find((e: Enrollment) => e.id === enrollmentId)
+    if (!target) {
+      ElMessage.warning('未找到该报名记录（可能已缴费或状态已变更）')
+      return
+    }
+    showPaymentDialog()
+    form.enrollmentId = enrollmentId
+    onEnrollmentChange(enrollmentId)
+  }
+})
 </script>
 
 <style scoped>
@@ -345,6 +510,7 @@ onMounted(() => { loadData() })
 .rs-table th, .rs-table td { text-align: left; padding: 7px 16px; font-size: 13px; border-bottom: 1px solid #F0ECE8; }
 .rs-table th { width: 90px; color: #8C7E74; font-weight: 400; }
 .rs-amount { font-size: 22px; color: #D97706; font-weight: 700; }
+.rs-discount { color: #10B981; font-weight: 700; }
 .rs-stamp {
   margin: 8px 24px 0 0;
   text-align: right;
@@ -353,4 +519,21 @@ onMounted(() => { loadData() })
   font-weight: 700;
   transform: rotate(-12deg);
 }
+
+/* V23 计价预览 */
+.quote-panel {
+  margin: 0 0 16px 80px;
+  padding: 10px 12px;
+  background: #F0F9FF;
+  border: 1px solid #BAE6FD;
+  border-radius: 8px;
+}
+.quote-rows { display: flex; flex-direction: column; gap: 4px; }
+.quote-row { display: flex; justify-content: space-between; font-size: 13px; color: var(--neutral-500); }
+.quote-row b { color: var(--neutral-700); font-weight: 600; }
+.quote-minus { color: #10B981; }
+.quote-gift { color: #0E7490; }
+.quote-payable { padding-top: 6px; border-top: 1px dashed #BAE6FD; }
+.quote-payable b { color: #D97706; font-size: 18px; }
+.quote-empty { font-size: 13px; color: var(--neutral-400); }
 </style>

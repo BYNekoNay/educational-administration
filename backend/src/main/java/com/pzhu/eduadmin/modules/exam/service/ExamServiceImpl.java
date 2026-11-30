@@ -31,6 +31,7 @@ public class ExamServiceImpl implements ExamService {
     private final ExamLevelMapper examLevelMapper;
     private final ExamSignupMapper examSignupMapper;
     private final StudentMapper studentMapper;
+    private final com.pzhu.eduadmin.modules.file.service.FileAssetService fileAssetService;
 
     private static final Map<String, SFunction<ExamLevel, ?>> LEVEL_SORT_MAP = Map.of(
             "id", ExamLevel::getId,
@@ -287,6 +288,15 @@ public class ExamServiceImpl implements ExamService {
             throw new BusinessException(409, "该报名状态已变更，请刷新后重试");
         }
         ExamSignup result = examSignupMapper.selectById(signupId);
+        // E2：证书文件归属回填（下载时按 EXAM_CERTIFICATE + 报名归属鉴权）
+        if (result != null && result.getCertificateFileUrl() != null) {
+            try {
+                fileAssetService.bind(result.getCertificateFileUrl(),
+                        com.pzhu.eduadmin.modules.file.service.FileAssetService.BIZ_CERTIFICATE, signupId);
+            } catch (Exception ignored) {
+                // 归属回填失败不影响发证
+            }
+        }
         enrichSignupNames(List.of(result));
         return result;
     }

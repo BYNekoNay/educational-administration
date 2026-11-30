@@ -1,5 +1,6 @@
 import request from './request'
 import type {
+  CoursePackageItem,
   LessonAccount,
   LessonAdjustPayload,
   LessonFlow,
@@ -7,7 +8,12 @@ import type {
   PageParams,
   PaymentReceipt,
   PaymentRecord,
+  PricingQuote,
+  PromotionItem,
+  ReceivableAgingResult,
+  ReconciliationResult,
   RefundRecord,
+  RenewalConversionResult,
   SalaryAdjustment,
   SalaryBatchResult,
   SalaryRule,
@@ -28,6 +34,36 @@ export const financeOptionApi = {
   enrollments: () => request.get<Array<{
     id: number; studentId: number; courseId: number; status: number; studentName: string; courseName: string
   }>>('/finance/options/enrollments'),
+}
+
+/** 统一计价 + 阶梯课时包 + 优惠券（V23） */
+export const pricingApi = {
+  /** 计价预览：{ courseId, packageId?, promotionCode?, lessons?, studentId? } */
+  preview: (data: { courseId: number; packageId?: number | null; promotionCode?: string; lessons?: number; studentId?: number | null }) =>
+    request.post<PricingQuote>('/finance/pricing/preview', data),
+  packages: (courseId?: number) =>
+    request.get<CoursePackageItem[]>('/finance/packages', { params: courseId != null ? { courseId } : {} }),
+  createPackage: (data: Partial<CoursePackageItem>) =>
+    request.post<CoursePackageItem>('/finance/packages', data),
+  updatePackage: (id: number, data: Partial<CoursePackageItem>) =>
+    request.put<CoursePackageItem>(`/finance/packages/${id}`, data),
+  deletePackage: (id: number) => request.delete<void>(`/finance/packages/${id}`),
+  promotions: () => request.get<PromotionItem[]>('/finance/promotions'),
+  createPromotion: (data: Partial<PromotionItem>) =>
+    request.post<PromotionItem>('/finance/promotions', data),
+  updatePromotion: (id: number, data: Partial<PromotionItem>) =>
+    request.put<PromotionItem>(`/finance/promotions/${id}`, data),
+  togglePromotion: (id: number, status: number) =>
+    request.put<PromotionItem>(`/finance/promotions/${id}/status`, null, { params: { status } }),
+}
+
+/** 财务对账与续费转化（V24） */
+export const financeReportApi = {
+  reconciliation: (params: { mode?: string; date?: string; startDate?: string; endDate?: string }) =>
+    request.get<ReconciliationResult>('/finance/reports/reconciliation', { params }),
+  receivableAging: () => request.get<ReceivableAgingResult>('/finance/reports/receivable-aging'),
+  renewalConversion: (days: number) =>
+    request.get<RenewalConversionResult>('/finance/reports/renewal-conversion', { params: { days } }),
 }
 
 /** 收费管理 */

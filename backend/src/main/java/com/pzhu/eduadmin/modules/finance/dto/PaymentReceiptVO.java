@@ -34,10 +34,22 @@ public class PaymentReceiptVO {
     private String payCategoryText;
     /** 购买课时 */
     private BigDecimal lessonCount;
-    /** 本笔单价（实付金额 ÷ 购买课时） */
+    /** 本笔单价（实付金额 ÷ 授予总课时） */
     private BigDecimal unitPrice;
     /** 实付金额 */
     private BigDecimal amount;
+
+    // ---- 优惠明细（V23；旧缴费记录为空）----
+    /** 优惠前原价 */
+    private BigDecimal originalAmount;
+    /** 优惠合计（套餐 + 优惠券） */
+    private BigDecimal discountAmount;
+    /** 赠送课时 */
+    private BigDecimal bonusLessons;
+    /** 套餐名称 */
+    private String packageName;
+    /** 优惠券名称 */
+    private String promotionName;
     /** 支付方式文本（现金 / 模拟支付 / 其他） */
     private String payTypeText;
     /** 缴费时间 */

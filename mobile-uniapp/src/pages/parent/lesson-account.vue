@@ -87,22 +87,67 @@
         </view>
         <scroll-view scroll-y class="renew-body">
           <text class="renew-course">{{ renewTarget.courseName || ('课程 #' + renewTarget.courseId) }}</text>
-          <text class="renew-meta">单价 ¥{{ unitPrice(renewTarget) }}/课时 · 当前剩余 {{ renewTarget.remainingLessons }} 课时</text>
-          <text class="renew-label">选择课时档位</text>
+          <text class="renew-meta">当前剩余 {{ renewTarget.remainingLessons }} 课时</text>
+
+          <!-- 阶梯课时包（V23） -->
+          <text class="renew-label">选择课时包</text>
+          <view v-if="packages.length > 0" class="pkg-list">
+            <view
+              v-for="p in packages"
+              :key="p.id"
+              class="pkg-card"
+              :class="{ active: selectedPackageId === p.id }"
+              @click="pickPackage(p.id)"
+            >
+              <text class="pkg-name">{{ p.name || (p.lessonCount + ' 课时包') }}</text>
+              <text class="pkg-desc">
+                {{ p.lessonCount }} 课时<text v-if="Number(p.giftLessons) > 0"> + 赠 {{ p.giftLessons }}</text>
+              </text>
+              <text class="pkg-price">¥{{ Number(p.price).toFixed(2) }}</text>
+            </view>
+          </view>
+          <text v-else class="pkg-empty">该课程暂无课时包，按课时自由购买</text>
+
+          <text class="renew-label">选择课时档位（不使用课时包时生效）</text>
           <view class="chips">
             <text
               v-for="opt in quickLessons"
               :key="opt" class="chip"
-              :class="{ active: lessons === opt }"
-              @click="lessons = opt"
+              :class="{ active: selectedPackageId == null && lessons === opt }"
+              @click="pickLessons(opt)"
             >{{ opt }} 节</text>
           </view>
-          <input v-model.number="lessons" type="number" placeholder="或自定义课时数（1~200）" class="renew-input" />
+          <input v-model.number="lessons" type="number" placeholder="或自定义课时数（1~200）"
+                 class="renew-input" :disabled="selectedPackageId != null" @input="schedulePreview" />
+
+          <text class="renew-label">优惠码</text>
+          <input v-model="promoCode" placeholder="选填，如 WELCOME50" class="renew-input"
+                 @input="schedulePreview" />
+
+          <!-- 统一计价预览（V23）：彻底移除前端浮点自算 -->
+          <view class="quote-box">
+            <view v-if="quoteLoading" class="quote-loading">计价中...</view>
+            <template v-else-if="quote">
+              <view class="quote-row"><text>课程原价</text><text>¥{{ money(quote.originalAmount) }}</text></view>
+              <view class="quote-row" v-if="Number(quote.packageDiscount) > 0">
+                <text>套餐优惠</text><text class="quote-minus">-¥{{ money(quote.packageDiscount) }}</text>
+              </view>
+              <view class="quote-row" v-if="Number(quote.promotionDiscount) > 0">
+                <text>优惠券</text><text class="quote-minus">-¥{{ money(quote.promotionDiscount) }}</text>
+              </view>
+              <view class="quote-row" v-if="Number(quote.bonusLessons) > 0">
+                <text>赠送课时</text><text class="quote-gift">+{{ quote.bonusLessons }} 课时</text>
+              </view>
+              <view class="quote-row"><text>授予总课时</text><text>{{ quote.totalLessons }} 课时</text></view>
+            </template>
+            <view v-else class="quote-empty">请选择课时包/课时并确认优惠码</view>
+          </view>
+
           <view class="amount-row">
             <text class="amount-label">应付金额</text>
-            <text class="amount-value">¥{{ payable }}</text>
+            <text class="amount-value">¥{{ quote ? money(quote.payable) : '--' }}</text>
           </view>
-          <text class="amount-tip">金额按课程单价由机构统一核算，模拟支付不产生真实扣款</text>
+          <text class="amount-tip">金额由机构统一计价引擎核算，模拟支付不产生真实扣款</text>
         </scroll-view>
         <view class="renew-actions">
           <button class="btn-primary" :disabled="renewing" @click="doRenew">
@@ -137,7 +182,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { api, getCurrentStudentId } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
 import StudentSwitcher from '@/components/StudentSwitcher.vue'
@@ -199,36 +244,108 @@ function onStudentChange(id) {
   loadData()
 }
 
-// ---- 一键续费 ----
+// ---- 一键续费（V23：套餐 + 优惠码 + 服务端计价） ----
 const renewTarget = ref(null)
 const lessons = ref(20)
 const renewing = ref(false)
 const quickLessons = [10, 20, 40]
+const packages = ref([])
+const selectedPackageId = ref(null)
+const promoCode = ref('')
+const quote = ref(null)
+const quoteLoading = ref(false)
+let quoteSeq = 0
+let previewTimer = null
 
-function unitPrice(a) {
-  if (!a.coursePrice || !a.courseTotalLessons) return '--'
-  return (Number(a.coursePrice) / a.courseTotalLessons).toFixed(2)
+function money(v) {
+  if (v === null || v === undefined || v === '') return '--'
+  return Number(v).toFixed(2)
 }
 
-const payable = computed(() => {
-  const n = Number(lessons.value)
-  if (!renewTarget.value || !Number.isFinite(n) || n < 1 || n > 200) return '--'
-  const price = renewTarget.value.coursePrice
-  const total = renewTarget.value.courseTotalLessons
-  if (!price || !total) return '--'
-  return ((Number(price) / total) * n).toFixed(2)
-})
+function newBizNo() {
+  const c = globalThis.crypto
+  if (c && typeof c.randomUUID === 'function') return c.randomUUID()
+  return `biz-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`
+}
+
+async function loadPackages(a) {
+  try {
+    const r = await api({ url: `/api/finance/parent/courses/${a.courseId}/packages` })
+    packages.value = r.data || []
+  } catch (e) {
+    packages.value = []
+  }
+}
 
 function openRenew(a) {
   renewTarget.value = a
   lessons.value = 20
+  selectedPackageId.value = null
+  promoCode.value = ''
+  quote.value = null
+  loadPackages(a)
+  requestPreview()
 }
+
+function pickLessons(n) {
+  selectedPackageId.value = null
+  lessons.value = n
+  requestPreview()
+}
+
+function pickPackage(id) {
+  selectedPackageId.value = selectedPackageId.value === id ? null : id
+  requestPreview()
+}
+
+/** 输入防抖 250ms，避免逐字符打接口 */
+function schedulePreview() {
+  if (previewTimer) clearTimeout(previewTimer)
+  previewTimer = setTimeout(requestPreview, 250)
+}
+
+async function requestPreview() {
+  const a = renewTarget.value
+  if (!a) return
+  const n = Number(lessons.value)
+  if (selectedPackageId.value == null && (!Number.isFinite(n) || n < 1 || n > 200)) {
+    quote.value = null
+    return
+  }
+  const seq = ++quoteSeq
+  quoteLoading.value = true
+  try {
+    const r = await api({
+      url: '/api/finance/pricing/preview',
+      method: 'POST',
+      data: {
+        studentId: studentId.value,
+        courseId: a.courseId,
+        packageId: selectedPackageId.value,
+        promotionCode: promoCode.value.trim() || undefined,
+        lessons: selectedPackageId.value == null ? n : undefined,
+      },
+    })
+    if (seq === quoteSeq) quote.value = r.data || null
+  } catch (e) {
+    if (seq === quoteSeq) quote.value = null
+    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '计价失败'), icon: 'none' })
+  } finally {
+    if (seq === quoteSeq) quoteLoading.value = false
+  }
+}
+
+// 弹窗内切换学员时作废当前预览
+watch(studentId, () => { if (renewTarget.value) requestPreview() })
 
 async function doRenew() {
   const a = renewTarget.value
   if (!a) return
+  if (!quote.value) {
+    return uni.showToast({ title: '请先生成计价预览', icon: 'none' })
+  }
   const n = Number(lessons.value)
-  if (!Number.isFinite(n) || n < 1 || n > 200) {
+  if (selectedPackageId.value == null && (!Number.isFinite(n) || n < 1 || n > 200)) {
     return uni.showToast({ title: '课时数须为 1~200 的整数', icon: 'none' })
   }
   renewing.value = true
@@ -236,7 +353,15 @@ async function doRenew() {
     const r = await api({
       url: '/api/finance/parent/renewals',
       method: 'POST',
-      data: { studentId: studentId.value, courseId: a.courseId, lessons: n, payMethod: 'WECHAT' }
+      data: {
+        studentId: studentId.value,
+        courseId: a.courseId,
+        lessons: selectedPackageId.value == null ? n : undefined,
+        packageId: selectedPackageId.value,
+        promotionCode: promoCode.value.trim() || undefined,
+        bizNo: newBizNo(),
+        payMethod: 'WECHAT',
+      }
     })
     uni.showToast({ title: '续费成功', icon: 'success' })
     renewTarget.value = null
@@ -532,7 +657,46 @@ onMounted(loadData)
   border: 1rpx solid #E8E0DA;
   border-radius: 8rpx;
   font-size: 26rpx;
+  margin-bottom: 20rpx;
 }
+
+/* V23 课时包卡片 */
+.pkg-list { display: flex; flex-wrap: wrap; gap: 16rpx; margin-bottom: 20rpx; }
+.pkg-card {
+  flex: 1 1 30%;
+  min-width: 190rpx;
+  padding: 18rpx 16rpx;
+  background: #F5F0ED;
+  border: 2rpx solid transparent;
+  border-radius: 16rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+.pkg-card.active { background: #E0F5F9; border-color: #0E7490; }
+.pkg-name { font-size: 26rpx; font-weight: 600; color: #2D2A26; }
+.pkg-desc { font-size: 22rpx; color: #8C7E74; }
+.pkg-price { font-size: 28rpx; font-weight: 700; color: #D97706; }
+.pkg-empty { font-size: 24rpx; color: #C4B8AE; display: block; margin-bottom: 20rpx; }
+
+/* V23 计价明细 */
+.quote-box {
+  margin-top: 8rpx;
+  padding: 20rpx 24rpx;
+  background: #F0F9FF;
+  border: 1rpx solid #BAE6FD;
+  border-radius: 14rpx;
+}
+.quote-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 24rpx;
+  color: #4D4139;
+  padding: 6rpx 0;
+}
+.quote-minus { color: #10B981; font-weight: 600; }
+.quote-gift { color: #0E7490; font-weight: 600; }
+.quote-loading, .quote-empty { font-size: 24rpx; color: #8C7E74; }
 .amount-row {
   display: flex;
   justify-content: space-between;

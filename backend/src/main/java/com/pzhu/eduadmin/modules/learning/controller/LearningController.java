@@ -10,9 +10,13 @@ import com.pzhu.eduadmin.modules.course.mapper.ClassStudentMapper;
 import com.pzhu.eduadmin.modules.learning.dto.HomeworkReviewRequest;
 import com.pzhu.eduadmin.modules.learning.dto.HomeworkSubmitRequest;
 import com.pzhu.eduadmin.modules.learning.entity.Homework;
+import com.pzhu.eduadmin.modules.learning.entity.HomeworkSubmission;
 import com.pzhu.eduadmin.modules.learning.entity.LearningRecord;
+import com.pzhu.eduadmin.modules.learning.mapper.HomeworkSubmissionMapper;
 import com.pzhu.eduadmin.modules.learning.service.HomeworkSubmissionService;
 import com.pzhu.eduadmin.modules.learning.service.LearningService;
+import com.pzhu.eduadmin.modules.file.service.FileAssetService;
+import com.pzhu.eduadmin.modules.file.service.FileStorageService;
 import com.pzhu.eduadmin.modules.notification.service.ParentNotifyService;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
 import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
@@ -23,10 +27,21 @@ import com.pzhu.eduadmin.security.LoginUser;
 import com.pzhu.eduadmin.security.RequireRole;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 @RestController
 @RequestMapping("/api")
@@ -39,6 +54,9 @@ public class LearningController {
     private final ParentStudentMapper parentStudentMapper;
     private final ScheduleLessonMapper scheduleLessonMapper;
     private final ClassStudentMapper classStudentMapper;
+    private final HomeworkSubmissionMapper homeworkSubmissionMapper;
+    private final FileStorageService fileStorageService;
+    private final ObjectMapper objectMapper;
 
     // ---- 教务端 ----
 
@@ -256,6 +274,48 @@ public class LearningController {
             @PathVariable Long id, @Valid @RequestBody HomeworkSubmitRequest request) {
         Long parentUserId = CurrentUserHolder.get().getUserId();
         return Result.success(homeworkSubmissionService.submit(id, parentUserId, request));
+    }
+
+    @GetMapping("/parent/students/{studentId}/homework-submissions/{submissionId}/attachments/{index}")
+    @RequireRole("PARENT")
+    public ResponseEntity<Resource> childHomeworkAttachment(@PathVariable Long studentId,
+                                                            @PathVariable Long submissionId,
+                                                            @PathVariable Integer index) throws IOException {
+        Long parentUserId = CurrentUserHolder.get().getUserId();
+        checkParentBinding(parentUserId, studentId);
+        HomeworkSubmission submission = homeworkSubmissionMapper.selectById(submissionId);
+        if (submission == null || !studentId.equals(submission.getStudentId())) {
+            throw new BusinessException(403, "该作业提交不属于该学员");
+        }
+        List<String> urls = parseAttachments(submission.getAttachmentUrls());
+        if (index == null || index < 0 || index >= urls.size()) {
+            throw new BusinessException(400, "附件下标越界");
+        }
+        String storedName = FileAssetService.storedNameOf(urls.get(index));
+        if (storedName == null) {
+            throw new BusinessException(400, "附件路径非法");
+        }
+        // resolveForRead 内部会做 32 位 hex 文件名白名单 + 路径逃逸校验
+        Path path = fileStorageService.resolveForRead(storedName);
+        String contentType = Files.probeContentType(path);
+        MediaType mediaType = contentType == null ? MediaType.APPLICATION_OCTET_STREAM : MediaType.parseMediaType(contentType);
+        return ResponseEntity.ok()
+                .contentType(mediaType)
+                .header(HttpHeaders.CONTENT_DISPOSITION, "inline")
+                .header("X-Content-Type-Options", "nosniff")
+                .body(new FileSystemResource(path));
+    }
+
+    private List<String> parseAttachments(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            List<String> urls = objectMapper.readValue(json, new TypeReference<List<String>>() { });
+            return urls == null ? List.of() : urls;
+        } catch (Exception e) {
+            return List.of();
+        }
     }
 
     /**

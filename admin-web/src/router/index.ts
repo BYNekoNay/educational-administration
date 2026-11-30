@@ -62,6 +62,13 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '学员管理', permission: 'menu:student' }
       },
       {
+        // 学员 360° 详情：沿用学员管理权限码，不新增菜单项
+        path: 'edu/students/:id',
+        name: 'StudentDetail',
+        component: () => import('@/views/edu/StudentDetail.vue'),
+        meta: { title: '学员详情', permission: 'menu:student' }
+      },
+      {
         path: 'edu/courses',
         name: 'Courses',
         component: () => import('@/views/edu/CourseList.vue'),
@@ -128,6 +135,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '教师管理', permission: 'menu:teacher' }
       },
       {
+        path: 'edu/teacher-leaves',
+        name: 'TeacherLeaves',
+        component: () => import('@/views/edu/TeacherLeaveList.vue'),
+        meta: { title: '教师请假', permission: 'menu:teacher-leave' }
+      },
+      {
         // 强制改密落地页：不设 permission，任何登录用户都可达
         path: 'change-password',
         name: 'ChangePassword',
@@ -163,6 +176,18 @@ const routes: RouteRecordRaw[] = [
         name: 'Salaries',
         component: () => import('@/views/finance/SalaryList.vue'),
         meta: { title: '薪资管理', permission: 'menu:salary' }
+      },
+      {
+        path: 'finance/pricing',
+        name: 'Pricing',
+        component: () => import('@/views/finance/PricingManage.vue'),
+        meta: { title: '套餐与优惠', permission: 'menu:pricing' }
+      },
+      {
+        path: 'finance/reconciliation',
+        name: 'FinanceReconciliation',
+        component: () => import('@/views/finance/FinanceReconciliation.vue'),
+        meta: { title: '财务对账', permission: 'menu:finance-report' }
       }
     ]
   },

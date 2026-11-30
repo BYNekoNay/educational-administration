@@ -41,6 +41,7 @@ class ExamCertificateTest {
     @Mock private ExamLevelMapper examLevelMapper;
     @Mock private ExamSignupMapper examSignupMapper;
     @Mock private StudentMapper studentMapper;
+    @Mock private com.pzhu.eduadmin.modules.file.service.FileAssetService fileAssetService;
 
     private ExamServiceImpl service;
 
@@ -54,7 +55,7 @@ class ExamCertificateTest {
 
     @BeforeEach
     void setUp() {
-        service = new ExamServiceImpl(examLevelMapper, examSignupMapper, studentMapper);
+        service = new ExamServiceImpl(examLevelMapper, examSignupMapper, studentMapper, fileAssetService);
     }
 
     private ExamSignup signup(Integer status) {

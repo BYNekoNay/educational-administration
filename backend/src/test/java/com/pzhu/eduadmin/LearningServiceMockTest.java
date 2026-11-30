@@ -229,12 +229,10 @@ class LearningServiceMockTest {
         r2.setLessonId(10L);
         r2.setTeacherComment("良好");
 
-        // r1 已存在，r2 不存在
-        when(learningRecordMapper.selectCount(any(LambdaQueryWrapper.class)))
-                .thenReturn(1L)   // r1 exists
-                .thenReturn(0L);  // r2 doesn't exist
-        doAnswer(inv -> { inv.getArgument(0, LearningRecord.class).setId(200L); return 1; })
-                .when(learningRecordMapper).insert(any(LearningRecord.class));
+        // V24：改为一次 IN 查询已存在记录（r1 已存在，r2 不存在）
+        when(learningRecordMapper.selectList(any(LambdaQueryWrapper.class)))
+                .thenReturn(List.of(r1));
+        when(learningRecordMapper.batchInsert(any())).thenReturn(1);
 
         List<LearningRecord> result = learningService.batchCreateRecords(List.of(r1, r2));
 

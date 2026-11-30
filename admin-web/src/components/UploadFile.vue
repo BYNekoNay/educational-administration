@@ -8,6 +8,7 @@
       :accept="accept"
       :auto-upload="true"
       :http-request="customUpload"
+      :on-preview="handlePreview"
       :on-remove="handleRemove"
       :on-exceed="handleExceed"
     >
@@ -26,6 +27,7 @@ import { ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Upload } from '@element-plus/icons-vue'
 import request from '@/api/request'
+import { openProtectedFile } from '@/utils/protectedFile'
 
 const props = withDefaults(
   defineProps<{
@@ -101,6 +103,17 @@ async function customUpload(options: any) {
     options.onError(e)
   } finally {
     uploading.value = false
+  }
+}
+
+/** 文件列表点击：必须走 axios blob（带 Bearer），原生 <a href> 会被 /api/files 鉴权拒绝 */
+async function handlePreview(file: any) {
+  const url = file?.url || file?.response?.data?.url || file?.response?.url
+  if (!url) return
+  try {
+    await openProtectedFile(String(url))
+  } catch (e: any) {
+    ElMessage.error(e?.message || '文件打开失败')
   }
 }
 

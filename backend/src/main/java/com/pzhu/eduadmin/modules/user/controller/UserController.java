@@ -9,6 +9,7 @@ import com.pzhu.eduadmin.modules.user.dto.UpdateUserRequest;
 import com.pzhu.eduadmin.modules.user.entity.User;
 import com.pzhu.eduadmin.modules.user.service.UserService;
 import com.pzhu.eduadmin.security.RequireRole;
+import com.pzhu.eduadmin.security.RequirePermission;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -20,6 +21,7 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/admin/users")
 @RequiredArgsConstructor
 @RequireRole({"SUPER_ADMIN"})
+@RequirePermission({"menu:user"})
 public class UserController {
 
     private final UserService userService;

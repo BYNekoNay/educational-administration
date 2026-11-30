@@ -1,6 +1,7 @@
 import request from './request'
 import type {
   AdjustRequestVO,
+  AffectedLesson,
   Attendance,
   AutoScheduleRequest,
   ClassGroup,
@@ -13,6 +14,7 @@ import type {
   ExamSignup,
   LeadFollowUpItem,
   LeadInfoItem,
+  LeaveDispatchResult,
   LeaveRequest,
   MakeupItem,
   NotifyScope,
@@ -27,15 +29,38 @@ import type {
   Student,
   TeacherDetail,
   TeacherInfo,
+  TeacherLeaveItem,
   TeacherListItem,
   TrialBookingItem,
   UserInfo,
 } from '@/types'
 
+/** 学员 360° 画像（管理端详情页一次性聚合，字段与后端 Map 输出一致） */
+export interface StudentPortrait {
+  student: Student
+  parents: ParentBinding[]
+  classes: Array<{ classId: number; className: string; courseName: string; joinTime?: string }>
+  enrollments: Array<Record<string, any>>
+  lessonAccounts: Array<Record<string, any>>
+  lessonFlows: Array<Record<string, any>>
+  attendances: Array<Record<string, any>>
+  lessonInfo: Record<string, any>
+  leaves: Array<Record<string, any>>
+  makeups: Array<Record<string, any>>
+  exams: Array<Record<string, any>>
+  homeworks: Array<Record<string, any>>
+  learningRecords: Array<Record<string, any>>
+  /** 阶段成长报告（V21，含草稿与已发布） */
+  growthReports: Array<Record<string, any>>
+  statusLogs: Array<Record<string, any>>
+}
+
 /** 学员管理 */
 export const studentApi = {
   list: (params?: PageParams) => request.get<PageData<Student>>('/edu/students', { params }),
   getById: (id: number) => request.get<Student>(`/edu/students/${id}`),
+  /** 360° 画像：基本信息 + 家长 + 班级 + 报名/课时/考勤/请假/补课/考级/异动 */
+  portrait: (id: number) => request.get<StudentPortrait>(`/edu/students/${id}/portrait`),
   create: (data: Partial<Student>) => request.post<Student>('/edu/students', data),
   update: (id: number, data: Partial<Student>) => request.put<Student>(`/edu/students/${id}`, data),
   delete: (id: number) => request.delete<void>(`/edu/students/${id}`),
@@ -208,6 +233,9 @@ export const enrollmentApi = {
   delete: (id: number) => request.delete<void>(`/edu/enrollments/${id}`),
   audit: (id: number, data: { status: number; remark?: string }) =>
     request.put<Enrollment>(`/edu/enrollments/${id}/audit`, null, { params: { status: data.status, remark: data.remark } }),
+  /** 通过并收款（单事务：审核通过 + 缴费入账，失败整体回滚） */
+  approveAndPay: (id: number, data?: { amount?: number; lessonCount?: number; payType?: number; remark?: string }) =>
+    request.post<Record<string, any>>(`/edu/enrollments/${id}/approve-and-pay`, data ?? {}),
 }
 
 /** 调课管理 */
@@ -230,6 +258,23 @@ export const examApi = {
   /** 颁发/更换电子证书（V16）：{ certificateNo?, certificateFileUrl? }，状态置为已发证并通知家长 */
   issueCertificate: (id: number, data: { certificateNo?: string; certificateFileUrl?: string }) =>
     request.put<ExamSignup>(`/edu/exams/signups/${id}/certificate`, data),
+}
+
+/** 教师请假审批（V22） */
+export const teacherLeaveApi = {
+  page: (params?: PageParams & { status?: number; teacherId?: number }) =>
+    request.get<PageData<TeacherLeaveItem>>('/edu/teacher-leaves', { params }),
+  /** 审批弹窗数据：实时受影响课次 + 三级候选代课教师池 */
+  affectedLessons: (id: number) =>
+    request.get<AffectedLesson[]>(`/edu/teacher-leaves/${id}/affected-lessons`),
+  /** 审批并批量安排代课 */
+  approve: (id: number, data: { assignments: Array<{ lessonId: number; targetTeacherId: number }>; remark?: string }) =>
+    request.post<LeaveDispatchResult>(`/edu/teacher-leaves/${id}/approve`, data),
+  /** 部分已安排后继续补派 */
+  dispatch: (id: number, data: { assignments: Array<{ lessonId: number; targetTeacherId: number }>; remark?: string }) =>
+    request.post<LeaveDispatchResult>(`/edu/teacher-leaves/${id}/dispatch`, data),
+  reject: (id: number, remark?: string) =>
+    request.put<TeacherLeaveItem>(`/edu/teacher-leaves/${id}/reject`, null, { params: { remark } }),
 }
 
 /** 请假审核 */

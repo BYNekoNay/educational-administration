@@ -8,6 +8,7 @@ import com.pzhu.eduadmin.modules.lead.entity.TrialBooking;
 import com.pzhu.eduadmin.modules.lead.service.TrialService;
 import com.pzhu.eduadmin.security.CurrentUserHolder;
 import com.pzhu.eduadmin.security.RequireRole;
+import com.pzhu.eduadmin.security.RequirePermission;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -37,6 +38,7 @@ public class TrialController {
 
     @PostMapping("/edu/trials")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    @RequirePermission({"menu:lead-trial"})
     public Result<TrialBooking> create(@RequestBody TrialBooking booking) {
         Long operatorId = CurrentUserHolder.get() != null ? CurrentUserHolder.get().getUserId() : null;
         return Result.success(trialService.createTrial(booking, operatorId));
@@ -45,6 +47,7 @@ public class TrialController {
     /** 确认试听：0→1，可绑定排课课次；推进线索→2；通知家长 */
     @PutMapping("/edu/trials/{id}/confirm")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    @RequirePermission({"menu:lead-trial"})
     public Result<TrialBooking> confirm(@PathVariable Long id,
                                         @RequestParam(required = false) Long scheduleId) {
         Long operatorId = CurrentUserHolder.get() != null ? CurrentUserHolder.get().getUserId() : null;
@@ -54,6 +57,7 @@ public class TrialController {
     /** 试听签到：1→2，记录反馈与签到时间；推进线索→3 */
     @PutMapping("/edu/trials/{id}/check-in")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    @RequirePermission({"menu:lead-trial"})
     public Result<TrialBooking> checkIn(@PathVariable Long id,
                                         @RequestParam(required = false) String feedback) {
         Long operatorId = CurrentUserHolder.get() != null ? CurrentUserHolder.get().getUserId() : null;
@@ -62,6 +66,7 @@ public class TrialController {
 
     @PutMapping("/edu/trials/{id}/no-show")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    @RequirePermission({"menu:lead-trial"})
     public Result<TrialBooking> noShow(@PathVariable Long id) {
         Long operatorId = CurrentUserHolder.get() != null ? CurrentUserHolder.get().getUserId() : null;
         return Result.success(trialService.noShowTrial(id, operatorId));
@@ -69,6 +74,7 @@ public class TrialController {
 
     @PutMapping("/edu/trials/{id}/cancel")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    @RequirePermission({"menu:lead-trial"})
     public Result<TrialBooking> cancel(@PathVariable Long id) {
         Long operatorId = CurrentUserHolder.get() != null ? CurrentUserHolder.get().getUserId() : null;
         return Result.success(trialService.cancelTrial(id, operatorId));

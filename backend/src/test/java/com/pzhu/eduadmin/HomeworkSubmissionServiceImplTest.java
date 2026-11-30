@@ -58,6 +58,7 @@ class HomeworkSubmissionServiceImplTest {
     @Mock private ClassStudentMapper classStudentMapper;
     @Mock private ParentStudentMapper parentStudentMapper;
     @Mock private StudentMapper studentMapper;
+    @Mock private com.pzhu.eduadmin.modules.file.service.FileAssetService fileAssetService;
 
     private HomeworkSubmissionServiceImpl service;
 
@@ -76,7 +77,7 @@ class HomeworkSubmissionServiceImplTest {
     void setUp() {
         service = new HomeworkSubmissionServiceImpl(submissionMapper, homeworkMapper,
                 scheduleLessonMapper, classStudentMapper, parentStudentMapper,
-                studentMapper, new ObjectMapper());
+                studentMapper, new ObjectMapper(), fileAssetService);
 
         Homework homework = new Homework();
         homework.setId(1L);

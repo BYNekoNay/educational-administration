@@ -58,6 +58,7 @@ class ParentNotifyServiceTest {
     @Mock private ParentStudentMapper parentStudentMapper;
     @Mock private ScheduleLessonMapper scheduleLessonMapper;
     @Mock private ClassGroupMapper classGroupMapper;
+    @Mock private com.pzhu.eduadmin.modules.course.mapper.ClassStudentMapper classStudentMapper;
     @Mock private LessonAccountMapper lessonAccountMapper;
     @Mock private EntityNameResolver nameResolver;
 
@@ -66,7 +67,7 @@ class ParentNotifyServiceTest {
     @BeforeEach
     void setUp() {
         service = new ParentNotifyService(notificationService, parentStudentMapper,
-                scheduleLessonMapper, classGroupMapper, lessonAccountMapper, nameResolver);
+                scheduleLessonMapper, classGroupMapper, classStudentMapper, lessonAccountMapper, nameResolver);
         // 两个绑定家长 7 / 9
         lenient().when(parentStudentMapper.selectList(any())).thenReturn(List.of(
                 parentStudent(7L, 5L), parentStudent(9L, 5L)));
@@ -292,5 +293,93 @@ class ParentNotifyServiceTest {
         // 逐家长一份，dedupe key 各自带家长 id
         assertThat(keyCaptor.getAllValues())
                 .containsExactlyInAnyOrder("HOMEWORK_REVIEW:103:7", "HOMEWORK_REVIEW:103:9");
+    }
+
+    // ==================== 课堂瞬间 / 成长报告（V21） ====================
+
+    @Test
+    @DisplayName("课堂瞬间：通知该班在读学员的全部家长，dedupe 含瞬间 ID")
+    void notifyClassMoment_sendsToClassParents() {
+        com.pzhu.eduadmin.modules.learning.entity.ClassMoment moment =
+                new com.pzhu.eduadmin.modules.learning.entity.ClassMoment();
+        moment.setId(55L);
+        moment.setClassId(100L);
+        moment.setTeacherId(4L);
+        moment.setContent("今天完成秋色主题创作");
+        com.pzhu.eduadmin.modules.course.entity.ClassStudent cs = new com.pzhu.eduadmin.modules.course.entity.ClassStudent();
+        cs.setClassId(100L);
+        cs.setStudentId(5L);
+        cs.setStatus(1);
+        when(classStudentMapper.selectList(any())).thenReturn(List.of(cs));
+        when(nameResolver.getClassName(100L)).thenReturn("美术周末A班");
+
+        service.notifyClassMoment(moment);
+
+        verify(notificationService, times(2)).sendOnce(anyLong(), any(Notification.class),
+                org.mockito.ArgumentMatchers.startsWith("CLASS_MOMENT:55:"));
+        org.mockito.ArgumentCaptor<Notification> captor =
+                org.mockito.ArgumentCaptor.forClass(Notification.class);
+        verify(notificationService, atLeastOnce()).sendOnce(anyLong(), captor.capture(), anyString());
+        assertThat(captor.getAllValues().get(0).getContent()).contains("美术周末A班").contains("秋色");
+        assertThat(captor.getAllValues().get(0).getType()).isEqualTo("CLASS_MOMENT");
+    }
+
+    @Test
+    @DisplayName("成长报告发布：dedupe 含 reportId + version，重算后再次发布可再次提醒")
+    void notifyGrowthReportPublished_dedupeIncludesVersion() {
+        com.pzhu.eduadmin.modules.learning.entity.StudentGrowthReport report =
+                new com.pzhu.eduadmin.modules.learning.entity.StudentGrowthReport();
+        report.setId(77L);
+        report.setStudentId(5L);
+        report.setPeriodType(1);
+        report.setPeriodStart(java.time.LocalDate.of(2026, 9, 1));
+        report.setPeriodEnd(java.time.LocalDate.of(2026, 9, 30));
+        report.setVersion(3);
+        when(nameResolver.getStudentName(5L)).thenReturn("张小明");
+
+        service.notifyGrowthReportPublished(report);
+
+        verify(notificationService, times(2)).sendOnce(anyLong(), any(Notification.class),
+                org.mockito.ArgumentMatchers.startsWith("GROWTH_REPORT:77:V3:"));
+        org.mockito.ArgumentCaptor<Notification> captor =
+                org.mockito.ArgumentCaptor.forClass(Notification.class);
+        verify(notificationService, atLeastOnce()).sendOnce(anyLong(), captor.capture(), anyString());
+        assertThat(captor.getAllValues().get(0).getContent()).contains("张小明").contains("2026年9月");
+        assertThat(captor.getAllValues().get(0).getType()).isEqualTo("GROWTH_REPORT");
+    }
+
+    @Test
+    @DisplayName("代课通知：按班级在读学员家长发送，dedupe 含新课次与请假单")
+    void notifySubstitute_notifiesClassParentsWithDedupe() {
+        com.pzhu.eduadmin.modules.course.entity.ClassStudent cs =
+                new com.pzhu.eduadmin.modules.course.entity.ClassStudent();
+        cs.setStudentId(5L);
+        cs.setStatus(1);
+        when(classStudentMapper.selectList(any())).thenReturn(List.of(cs));
+        when(nameResolver.getClassName(3L)).thenReturn("美术周末A班");
+        when(nameResolver.getUserDisplayName(4L)).thenReturn("张老师");
+        when(nameResolver.getUserDisplayName(16L)).thenReturn("周老师");
+
+        ScheduleLesson oldLesson = new ScheduleLesson();
+        oldLesson.setId(10L);
+        oldLesson.setTeacherId(4L);
+        ScheduleLesson newLesson = new ScheduleLesson();
+        newLesson.setId(99L);
+        newLesson.setClassId(3L);
+        newLesson.setTeacherId(16L);
+        newLesson.setLessonDate(java.time.LocalDate.of(2026, 12, 5));
+        newLesson.setStartTime(java.time.LocalTime.of(9, 0));
+        newLesson.setEndTime(java.time.LocalTime.of(10, 30));
+
+        service.notifySubstitute(oldLesson, newLesson, 8L);
+
+        verify(notificationService, times(2)).sendOnce(anyLong(), any(Notification.class),
+                org.mockito.ArgumentMatchers.startsWith("SUBSTITUTE:99:L8:"));
+        org.mockito.ArgumentCaptor<Notification> captor =
+                org.mockito.ArgumentCaptor.forClass(Notification.class);
+        verify(notificationService, atLeastOnce()).sendOnce(anyLong(), captor.capture(), anyString());
+        assertThat(captor.getAllValues().get(0).getContent())
+                .contains("张老师").contains("周老师").contains("美术周末A班");
+        assertThat(captor.getAllValues().get(0).getType()).isEqualTo("LESSON_SUBSTITUTE");
     }
 }

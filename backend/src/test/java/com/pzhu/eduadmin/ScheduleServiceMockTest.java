@@ -607,7 +607,7 @@ class ScheduleServiceMockTest {
         assertThat(newLesson.getStatus()).isEqualTo(1);
         // 【P0 修复】调课（新旧教师相同）不得写入 sourceLessonId。
         // 该字段是薪资核算区分主讲课次与代课课次的唯一判据（SalaryServiceImpl 主讲 isNull /
-        // 代课 isNotNull，代课按 substitute_rate 默认 0.80 折算）。调课若写入，主讲课次会被
+        // 代课 isNotNull，代课按 substitute_rate 折算（DB 默认 1.00，机构可配置））。调课若写入，主讲课次会被
         // 误判为代课，教师该课次少结算 20%。
         // 与快捷调课路径保持一致：ScheduleQuickAdjustTest 同样断言调课不生成 sourceLessonId。
         assertThat(newLesson.getSourceLessonId()).isNull();

@@ -31,6 +31,9 @@ public class JwtInterceptor implements HandlerInterceptor {
     @Autowired
     private DownloadTicketService downloadTicketService;
 
+    @Autowired
+    private com.pzhu.eduadmin.modules.user.service.RoleService roleService;
+
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
         if (!(handler instanceof HandlerMethod handlerMethod)) {
@@ -138,6 +141,22 @@ public class JwtInterceptor implements HandlerInterceptor {
         if (requireRole != null && (dbRoleCode == null || Arrays.stream(requireRole.value()).noneMatch(dbRoleCode::equals))) {
             writeForbidden(response, "无权访问该接口");
             return false;
+        }
+
+        // 细粒度权限码（@RequirePermission）：与角色校验取交集，SUPER_ADMIN 直接放行。
+        // 必须在这里用 writeForbidden 写真实 HTTP 403 —— 若抛 BusinessException(403)，
+        // GlobalExceptionHandler 会包成 HTTP 200 + code=403，发布验收脚本的 HTTP 断言会失败。
+        RequirePermission requirePermission = ((HandlerMethod) handlerMethod).getMethodAnnotation(RequirePermission.class);
+        if (requirePermission == null) {
+            requirePermission = ((HandlerMethod) handlerMethod).getBeanType().getAnnotation(RequirePermission.class);
+        }
+        if (requirePermission != null && !"SUPER_ADMIN".equals(dbRoleCode)) {
+            java.util.Set<String> granted = new java.util.HashSet<>(roleService.getRolePermissions(dbRoleCode));
+            boolean allowed = Arrays.stream(requirePermission.value()).anyMatch(granted::contains);
+            if (!allowed) {
+                writeForbidden(response, "权限不足，请联系管理员");
+                return false;
+            }
         }
 
         // 强制改密拦截：密码非本人设置（管理员代设初始密码、或管理员重置过）时，

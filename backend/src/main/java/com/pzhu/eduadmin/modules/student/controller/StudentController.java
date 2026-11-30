@@ -13,11 +13,13 @@ import com.pzhu.eduadmin.modules.student.entity.ParentStudent;
 import com.pzhu.eduadmin.modules.student.entity.Student;
 import com.pzhu.eduadmin.modules.student.entity.StudentStatusLog;
 import com.pzhu.eduadmin.modules.student.service.StudentImportService;
+import com.pzhu.eduadmin.modules.student.service.StudentPortraitService;
 import com.pzhu.eduadmin.modules.student.service.StudentService;
 import com.pzhu.eduadmin.modules.notification.service.ParentNotifyService;
 import com.pzhu.eduadmin.modules.user.entity.User;
 import com.pzhu.eduadmin.security.CurrentUserHolder;
 import com.pzhu.eduadmin.security.RequireRole;
+import com.pzhu.eduadmin.security.RequirePermission;
 import jakarta.validation.Valid;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -33,9 +35,11 @@ import java.util.List;
 @RequestMapping("/api/edu/students")
 @RequiredArgsConstructor
 @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+@RequirePermission({"menu:student"})
 public class StudentController {
 
     private final StudentService studentService;
+    private final StudentPortraitService studentPortraitService;
     private final StudentImportService studentImportService;
     private final ParentNotifyService parentNotifyService;
 
@@ -93,6 +97,12 @@ public class StudentController {
         parentStudent.setCreateTime(null);
         studentService.bindParent(parentStudent);
         return Result.success();
+    }
+
+    /** 学员 360° 画像：基本信息 + 家长 + 在读班级 + 报名/课时/考勤/请假/补课/考级/异动 */
+    @GetMapping("/{id}/portrait")
+    public Result<java.util.Map<String, Object>> portrait(@PathVariable Long id) {
+        return Result.success(studentPortraitService.loadPortrait(id));
     }
 
     @GetMapping("/{id}/parents")

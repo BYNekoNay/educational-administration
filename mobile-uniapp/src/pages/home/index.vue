@@ -24,27 +24,38 @@
       </view>
     </view>
 
-    <!-- Menu list -->
-    <text class="section-header">{{ isParent ? '常用功能' : '教学工具' }}</text>
-    <view class="cell-group">
-      <view
-        class="cell"
-        v-for="item in menus"
-        :key="item.path"
-        @click="navTo(item.path)"
-      >
-        <view class="cell-icon" :style="{ background: item.bg }">
-          <view :class="['ic', 'ic-lg', item.icon]"></view>
-        </view>
-        <view class="cell-body">
-          <text class="cell-title">{{ item.label }}</text>
-          <text class="cell-desc">{{ item.desc }}</text>
-        </view>
-        <view class="cell-footer">
-          <view class="cell-arrow"></view>
-        </view>
+    <!-- 今日待办 / 未读聚合 -->
+    <view class="quick-card">
+      <view class="quick-card-head">
+        <text class="quick-card-title">待办与消息</text>
+        <text class="quick-card-badge" :class="{ 'is-zero': unreadCount === 0 }">{{ unreadText }}</text>
+      </view>
+      <view class="quick-card-actions">
+        <view class="quick-action" @click="navTo('/pages/messages/index')">消息中心</view>
+        <view v-if="isParent" class="quick-action" @click="navTo('/pages/parent/lesson-account')">课时账户</view>
+        <view v-if="isParent" class="quick-action" @click="navTo('/pages/parent/schedule')">孩子课表</view>
+        <view v-if="!isParent" class="quick-action" @click="navTo('/pages/teacher/attendance')">课堂考勤</view>
+        <view v-if="!isParent" class="quick-action" @click="navTo('/pages/teacher/leave-audit')">请假审批</view>
       </view>
     </view>
+
+    <!-- 分类宫格快捷入口 -->
+    <template v-for="group in menuGroups" :key="group.title">
+      <text class="section-header">{{ group.title }}</text>
+      <view class="quick-grid">
+        <view
+          v-for="item in group.items"
+          :key="item.path"
+          class="grid-item"
+          @click="navTo(item.path)"
+        >
+          <view class="grid-icon" :style="{ background: item.bg }">
+            <view :class="['ic', 'ic-lg', item.icon]"></view>
+          </view>
+          <text class="grid-label">{{ item.label }}</text>
+        </view>
+      </view>
+    </template>
 
     <!-- 退出登录 -->
     <view class="cell-group" style="margin-top: 24rpx">
@@ -77,32 +88,55 @@ const isParent = ref(true)
 const switcherKey = ref(0)
 // 绑定状态：为 0 时展示"去绑定孩子"引导卡
 const studentsCount = ref(getMyStudents().length)
+// 首页未读聚合卡片（与 tabBar 角标同源，复用 unread-count 的 formatBadge 规则）
+const unreadCount = ref(0)
+const unreadText = computed(() => unreadCount.value > 0 ? `${formatBadge(unreadCount.value)} 条未读` : '暂无未读')
 
 const parentMenus = [
-  { path: '/pages/parent/enrollment',         icon: 'ic-clipboard', label: '课程报名', desc: '浏览课程并报名', bg: '#E0F7FA' },
-  { path: '/pages/parent/trials',             icon: 'ic-check', label: '我的试听', desc: '试听预约进度与安排', bg: '#E8F5E9' },
-  { path: '/pages/parent/enrollment-history',  icon: 'ic-file', label: '报名记录', desc: '报名状态与审核进度', bg: '#FFF8E1' },
-  { path: '/pages/parent/payments',            icon: 'ic-wallet', label: '缴费记录', desc: '查看缴费历史', bg: '#E8F5E9' },
-  { path: '/pages/parent/learning',            icon: 'ic-book', label: '学情查看', desc: '考勤、作业与老师评语', bg: '#E0F2FE' },
-  { path: '/pages/parent/exam-certificates',   icon: 'ic-file', label: '考级与证书', desc: '考级成绩与电子证书', bg: '#EDE7F6' },
-  { path: '/pages/parent/lesson-account',      icon: 'ic-chart', label: '课时账户', desc: '余额与消费明细', bg: '#FCE4EC' },
-  { path: '/pages/parent/leave-request',       icon: 'ic-hand', label: '请假申请', desc: '提交请假并查看记录', bg: '#F3E5F5' },
-  { path: '/pages/parent/refund',               icon: 'ic-receipt', label: '退费申请', desc: '申请退费并查看记录', bg: '#FFEBEE' },
-  { path: '/pages/parent/notices',             icon: 'ic-bell', label: '消息中心', desc: '调课与公告提醒', bg: '#FFF3E0' },
-  { path: '/pages/parent/bind-student',         icon: 'ic-hand', label: '绑定学员', desc: '姓名+电话验证后关联孩子', bg: '#E0F2FE' },
+  { path: '/pages/parent/enrollment',         icon: 'ic-clipboard', label: '课程报名', desc: '浏览课程并报名', bg: '#E0F7FA', group: '报名与缴费' },
+  { path: '/pages/parent/trials',             icon: 'ic-check', label: '我的试听', desc: '试听预约进度与安排', bg: '#E8F5E9', group: '报名与缴费' },
+  { path: '/pages/parent/enrollment-history',  icon: 'ic-file', label: '报名记录', desc: '报名状态与审核进度', bg: '#FFF8E1', group: '报名与缴费' },
+  { path: '/pages/parent/payments',            icon: 'ic-wallet', label: '缴费记录', desc: '查看缴费历史', bg: '#E8F5E9', group: '报名与缴费' },
+  { path: '/pages/parent/lesson-account',      icon: 'ic-chart', label: '课时账户', desc: '余额与消费明细', bg: '#FCE4EC', group: '报名与缴费' },
+  { path: '/pages/parent/refund',               icon: 'ic-receipt', label: '退费申请', desc: '申请退费并查看记录', bg: '#FFEBEE', group: '报名与缴费' },
+  { path: '/pages/parent/learning',            icon: 'ic-book', label: '学情查看', desc: '考勤、作业与老师评语', bg: '#E0F2FE', group: '学习与成长' },
+  { path: '/pages/parent/class-moments',       icon: 'ic-book', label: '课堂瞬间', desc: '老师分享的课堂花絮', bg: '#E8F5E9', group: '学习与成长' },
+  { path: '/pages/parent/growth-report',       icon: 'ic-target', label: '成长报告', desc: '阶段统计与教师总评', bg: '#EDE7F6', group: '学习与成长' },
+  { path: '/pages/parent/exam-certificates',   icon: 'ic-file', label: '考级与证书', desc: '考级成绩与电子证书', bg: '#EDE7F6', group: '学习与成长' },
+  { path: '/pages/parent/leave-request',       icon: 'ic-hand', label: '请假申请', desc: '提交请假并查看记录', bg: '#F3E5F5', group: '学习与成长' },
+  { path: '/pages/parent/notices',             icon: 'ic-bell', label: '消息中心', desc: '调课与公告提醒', bg: '#FFF3E0', group: '学习与成长' },
+  { path: '/pages/parent/bind-student',         icon: 'ic-hand', label: '绑定学员', desc: '姓名+电话验证后关联孩子', bg: '#E0F2FE', group: '账号与设置' },
 ]
 
 const teacherMenus = [
-  { path: '/pages/teacher/attendance',    icon: 'ic-check', label: '课堂考勤', desc: '当日学员出勤', bg: '#E8F5E9' },
-  { path: '/pages/teacher/attendance-records', icon: 'ic-clipboard', label: '考勤记录', desc: '历史考勤查看', bg: '#F0FDF4' },
-  { path: '/pages/teacher/learning',      icon: 'ic-edit', label: '学情管理', desc: '作业与成长点评', bg: '#FFF3E0' },
-  { path: '/pages/teacher/adjust-request',icon: 'ic-refresh', label: '调课申请', desc: '申请调课与查看进度', bg: '#E0F7FA' },
-  { path: '/pages/teacher/statistics',    icon: 'ic-chart', label: '课时统计', desc: '本月授课数据', bg: '#F3E5F5' },
-  { path: '/pages/teacher/salary',        icon: 'ic-receipt', label: '我的课酬', desc: '按月查看课酬明细', bg: '#FFF8E1' },
-  { path: '/pages/teacher/leave-audit',   icon: 'ic-hand', label: '请假审批', desc: '本班学员请假处理', bg: '#F3E5F5' },
+  { path: '/pages/teacher/attendance',    icon: 'ic-check', label: '课堂考勤', desc: '当日学员出勤', bg: '#E8F5E9', group: '教学' },
+  { path: '/pages/teacher/attendance-records', icon: 'ic-clipboard', label: '考勤记录', desc: '历史考勤查看', bg: '#F0FDF4', group: '教学' },
+  { path: '/pages/teacher/learning',      icon: 'ic-edit', label: '学情管理', desc: '作业与成长点评', bg: '#FFF3E0', group: '教学' },
+  { path: '/pages/teacher/class-moment',  icon: 'ic-book', label: '课堂瞬间', desc: '发布课堂花絮给家长', bg: '#E8F5E9', group: '教学' },
+  { path: '/pages/teacher/growth-report', icon: 'ic-target', label: '成长报告', desc: '生成统计、写总评并发布', bg: '#EDE7F6', group: '教学' },
+  { path: '/pages/teacher/leave-audit',   icon: 'ic-hand', label: '请假审批', desc: '本班学员请假处理', bg: '#F3E5F5', group: '教学' },
+  { path: '/pages/teacher/adjust-request',icon: 'ic-refresh', label: '调课申请', desc: '申请调课与查看进度', bg: '#E0F7FA', group: '排课与统计' },
+  { path: '/pages/teacher/teacher-leave', icon: 'ic-hand', label: '教师请假', desc: '提交请假与代课安排进度', bg: '#FFF3E0', group: '排课与统计' },
+  { path: '/pages/teacher/statistics',    icon: 'ic-chart', label: '课时统计', desc: '本月授课数据', bg: '#F3E5F5', group: '排课与统计' },
+  { path: '/pages/teacher/salary',        icon: 'ic-receipt', label: '我的课酬', desc: '按月查看课酬明细', bg: '#FFF8E1', group: '薪资与账号' },
 ]
 
 const menus = computed(() => isParent.value ? parentMenus : teacherMenus)
+
+/** 按 group 分组的宫格数据（保留原菜单对象结构，不改变任何接口调用） */
+const menuGroups = computed(() => {
+  const groups = []
+  const index = new Map()
+  for (const item of menus.value) {
+    const title = item.group || '其他'
+    if (!index.has(title)) {
+      index.set(title, [])
+      groups.push({ title, items: index.get(title) })
+    }
+    index.get(title).push(item)
+  }
+  return groups
+})
 
 const avatarLetter = computed(() => {
   if (!userInfo.value) return isParent.value ? '家' : '师'
@@ -185,6 +219,7 @@ async function refreshUnreadBadge() {
   try {
     const res = await api({ url: '/api/notifications/unread-count' })
     const n = Number(res.data) || 0
+    unreadCount.value = n
     if (shouldShowBadge(n)) {
       uni.setTabBarBadge({ index: 2, text: formatBadge(n) })
     } else {
@@ -199,6 +234,65 @@ async function refreshUnreadBadge() {
 
 <style scoped>
 @import '@/styles/content.css';
+
+/* 待办与消息聚合卡片 */
+.quick-card {
+  margin: 16rpx 24rpx 8rpx;
+  padding: 24rpx;
+  background: #FFFFFF;
+  border-radius: 20rpx;
+  box-shadow: 0 4rpx 16rpx rgba(14, 116, 144, 0.08);
+}
+.quick-card-head { display: flex; align-items: center; justify-content: space-between; }
+.quick-card-title { font-size: 30rpx; font-weight: 600; color: #2C2A28; }
+.quick-card-badge {
+  font-size: 24rpx;
+  color: #FFFFFF;
+  background: #E11D48;
+  border-radius: 999rpx;
+  padding: 4rpx 16rpx;
+}
+.quick-card-badge.is-zero { background: #E5E7EB; color: #8C7E74; }
+.quick-card-actions { display: flex; gap: 16rpx; margin-top: 20rpx; flex-wrap: wrap; }
+.quick-action {
+  flex: 1 1 30%;
+  min-width: 180rpx;
+  text-align: center;
+  padding: 18rpx 8rpx;
+  font-size: 26rpx;
+  color: #0E7490;
+  background: #F0F9FF;
+  border-radius: 14rpx;
+}
+
+/* 分类宫格 */
+.quick-grid {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0 16rpx 8rpx;
+}
+.grid-item {
+  width: 25%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 18rpx 0;
+}
+.grid-icon {
+  width: 88rpx;
+  height: 88rpx;
+  border-radius: 24rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.grid-label {
+  margin-top: 10rpx;
+  font-size: 24rpx;
+  color: #2C2A28;
+  text-align: center;
+  line-height: 1.3;
+}
 
 .bind-guide {
   margin-top: 16rpx;

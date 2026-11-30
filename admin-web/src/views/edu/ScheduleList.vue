@@ -14,10 +14,16 @@
       <el-button type="primary" @click="handleSearch">搜索</el-button>
       <el-button @click="resetSearch">重置</el-button>
     </div>
-    <el-table :data="tableData" v-loading="loading" border stripe @sort-change="handleSortChange">
+    <el-table :data="tableData" v-loading="loading" border stripe @sort-change="handleSortChange"
+              :row-class-name="rowClassName">
       <el-table-column prop="id" label="ID" width="60" sortable="custom" />
       <el-table-column prop="className" label="班级" min-width="140" />
-      <el-table-column prop="teacherName" label="教师" min-width="80" />
+      <el-table-column prop="teacherName" label="教师" min-width="110">
+        <template #default="{ row }">
+          <span>{{ row.teacherName || '-' }}</span>
+          <el-tag v-if="row.sourceLessonId" size="small" type="success" style="margin-left:6px">代课</el-tag>
+        </template>
+      </el-table-column>
       <el-table-column prop="classroomName" label="教室" min-width="100" />
       <el-table-column prop="lessonDate" label="日期" width="110" sortable="custom" />
       <el-table-column prop="startTime" label="开始" width="100" sortable="custom">
@@ -26,12 +32,15 @@
       <el-table-column prop="endTime" label="结束" width="100">
         <template #default="{ row }">{{ row.endTime?.slice(0, 5) || '-' }}</template>
       </el-table-column>
-      <el-table-column prop="status" label="状态" width="90" sortable="custom">
+      <el-table-column prop="status" label="状态" width="120" sortable="custom">
         <template #default="{ row }">
           <el-tag v-if="row.status===1" type="warning">待上课</el-tag>
           <el-tag v-else-if="row.status===2" type="success">已完成</el-tag>
           <el-tag v-else-if="row.status===3" type="info">已取消</el-tag>
-          <el-tag v-else-if="row.status===4" type="danger">已调课</el-tag>
+          <template v-else-if="row.status===4">
+            <el-tag type="danger">已调课</el-tag>
+            <el-tag v-if="replacedLessonIds.has(row.id)" type="info" size="small" style="margin-left:4px">已代课替换</el-tag>
+          </template>
         </template>
       </el-table-column>
       <el-table-column label="操作" width="130" fixed="right">
@@ -174,7 +183,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { showError } from '@/utils/error'
 import { scheduleApi, classApi, teacherApi, classroomApi } from '@/api/edu'
@@ -184,6 +193,12 @@ import type { ClassGroup, Classroom, ScheduleLesson, TeacherInfo } from '@/types
 const loading = ref(false), saving = ref(false), batching = ref(false), autoScheduling = ref(false)
 const keyword = ref(''), sortField = ref(''), sortOrder = ref('')
 const tableData = ref<ScheduleLesson[]>([]), pageNum = ref(1), pageSize = ref(10), total = ref(0)
+/** 本页已被代课子课次指向的旧课次（status=4 默认弱化展示，避免与代课新课次混淆） */
+const replacedLessonIds = computed(() =>
+  new Set(tableData.value.filter(r => r.sourceLessonId != null).map(r => r.sourceLessonId as number)))
+function rowClassName({ row }: { row: ScheduleLesson }) {
+  return row.status === 4 && row.id != null && replacedLessonIds.value.has(row.id) ? 'replaced-row' : ''
+}
 const dialogVisible = ref(false), batchVisible = ref(false), autoVisible = ref(false), isEdit = ref(false)
 const importVisible = ref(false)
 const classList = ref<ClassGroup[]>([])
@@ -359,3 +374,13 @@ async function handleAutoSchedule() {
 
 onMounted(() => { loadOptions(); loadData() })
 </script>
+
+<style scoped>
+/* 已被代课新课次替换的旧课次：默认弱化，避免教务把 status=4 的旧课次当作有效排课 */
+:deep(.replaced-row) {
+  opacity: 0.55;
+}
+:deep(.replaced-row td) {
+  background: var(--neutral-50, #fafafa) !important;
+}
+</style>

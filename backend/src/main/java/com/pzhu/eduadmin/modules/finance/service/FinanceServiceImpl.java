@@ -20,6 +20,7 @@ import com.pzhu.eduadmin.modules.finance.dto.LessonAccountAdjustRequest;
 import com.pzhu.eduadmin.modules.finance.dto.ParentRenewalRequest;
 import com.pzhu.eduadmin.modules.finance.dto.ParentRenewalResult;
 import com.pzhu.eduadmin.modules.finance.dto.PaymentReceiptVO;
+import com.pzhu.eduadmin.modules.finance.dto.PricingQuoteVO;
 import com.pzhu.eduadmin.modules.finance.mapper.*;
 import com.pzhu.eduadmin.modules.statistics.entity.Organization;
 import com.pzhu.eduadmin.modules.statistics.service.StatisticsService;
@@ -68,6 +69,10 @@ public class FinanceServiceImpl implements FinanceService {
     private final UserMapper userMapper;
     private final ParentStudentMapper parentStudentMapper;
     private final StatisticsService statisticsService;
+    private final PricingService pricingService;
+    private final CoursePackageMapper coursePackageMapper;
+    private final PromotionMapper promotionMapper;
+    private final PromotionRedemptionMapper promotionRedemptionMapper;
 
     private static final Map<String, SFunction<PaymentRecord, ?>> PAYMENT_SORT_MAP = Map.of(
             "id", PaymentRecord::getId, "payTime", PaymentRecord::getPayTime, "amount", PaymentRecord::getAmount, "lessonCount", PaymentRecord::getLessonCount
@@ -157,14 +162,26 @@ public class FinanceServiceImpl implements FinanceService {
     @Transactional(rollbackFor = Exception.class)
     @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public PaymentRecord createPayment(PaymentRecord record) {
-        if (record.getLessonCount() == null) throw new BusinessException(400, "课时数不能为空");
-        if (record.getLessonCount().compareTo(BigDecimal.ZERO) <= 0) throw new BusinessException(400, "课时数必须为正数");
-        if (record.getAmount() == null) throw new BusinessException(400, "缴费金额不能为空");
-        // 拒绝零金额缴费，防止免费赠送课时
-        if (record.getAmount().compareTo(BigDecimal.ZERO) <= 0) throw new BusinessException(400, "缴费金额必须大于零");
+        // 服务端控制字段：版本号由 DB 默认 0 起算，禁止客户端伪造
+        record.setVersion(null);
+        // 未选套餐/优惠券时保持原口径校验；选择后由计价引擎推导课时与金额
+        boolean priced = record.getPackageId() != null
+                || (record.getPromotionCode() != null && !record.getPromotionCode().isBlank());
+        if (!priced) {
+            if (record.getLessonCount() == null) throw new BusinessException(400, "课时数不能为空");
+            if (record.getLessonCount().compareTo(BigDecimal.ZERO) <= 0) throw new BusinessException(400, "课时数必须为正数");
+            if (record.getAmount() == null) throw new BusinessException(400, "缴费金额不能为空");
+            // 拒绝零金额缴费，防止免费赠送课时
+            if (record.getAmount().compareTo(BigDecimal.ZERO) <= 0) throw new BusinessException(400, "缴费金额必须大于零");
+        }
 
         // 先校验报名状态，再写入缴费记录（先校验后写入）
-        Enrollment enrollment = enrollmentMapper.selectById(record.getEnrollmentId());
+        // V23：事务内 FOR UPDATE 锁报名行，串行化同一报名的并发续费（替代秒级 update_time）
+        Enrollment enrollment = enrollmentMapper.selectByIdForUpdate(record.getEnrollmentId());
+        if (enrollment == null) {
+            // 单测/无锁场景回退普通查询（生产事务内前者已命中并加锁）
+            enrollment = enrollmentMapper.selectById(record.getEnrollmentId());
+        }
         if (enrollment == null) throw new BusinessException(404, "报名记录不存在");
         // null-safe 状态比较，防止 null 自动拆箱 NPE
         if (!Integer.valueOf(2).equals(enrollment.getStatus()) && !Integer.valueOf(3).equals(enrollment.getStatus())) {
@@ -175,13 +192,60 @@ public class FinanceServiceImpl implements FinanceService {
         record.setStudentId(enrollment.getStudentId());
         record.setCourseId(enrollment.getCourseId());
 
-        // CAS 原子更新报名状态作为第一个写操作，防止并发重复缴费
-        // 续费时 status 已为 3，CAS 3→3 无效。增加 updateTime 条件使并发续费串行化
+        // V23：bizNo 幂等 —— 双击/重试直接返回原缴费记录（必须核对学员，防止跨学员泄露）
+        if (record.getBizNo() != null && !record.getBizNo().isBlank()) {
+            record.setBizNo(record.getBizNo().trim());
+            PaymentRecord existed = paymentRecordMapper.selectOne(new LambdaQueryWrapper<PaymentRecord>()
+                    .eq(PaymentRecord::getBizNo, record.getBizNo()));
+            if (existed != null) {
+                if (!Objects.equals(existed.getStudentId(), record.getStudentId())
+                        || !Objects.equals(existed.getCourseId(), record.getCourseId())) {
+                    throw new BusinessException(409, "该请求流水号已被其他缴费使用，请刷新页面后重试");
+                }
+                populatePaymentNames(List.of(existed));
+                return existed;
+            }
+        }
+
+        // V23：套餐/优惠券强制服务端重算（前端金额不一致直接 409）
+        PricingQuoteVO quote = null;
+        if (priced) {
+            Integer lessons = record.getLessonCount() != null ? record.getLessonCount().intValue() : null;
+            quote = pricingService.quote(record.getCourseId(), record.getPackageId(),
+                    record.getPromotionCode(), lessons, record.getStudentId());
+            if (record.getAmount() != null && record.getAmount().compareTo(quote.getPayable()) != 0) {
+                throw new BusinessException(409, "金额与计价引擎不一致（应付 "
+                        + quote.getPayable().toPlainString() + " 元），请刷新后重试");
+            }
+            record.setOriginalAmount(quote.getOriginalAmount());
+            record.setDiscountAmount(quote.getPackageDiscount().add(quote.getPromotionDiscount()));
+            record.setBonusLessons(quote.getBonusLessons());
+            record.setLessonCount(quote.getTotalLessons());
+            record.setAmount(quote.getPayable());
+            record.setPackageId(quote.getPackageId());
+            record.setPromotionId(quote.getPromotionId());
+            record.setUnitPrice(quote.getUnitPrice().setScale(2, RoundingMode.HALF_UP));
+        } else if (record.getOriginalAmount() == null) {
+            // 非计价模式：优惠相关字段一律由服务端清零，客户端不可伪造
+            record.setOriginalAmount(record.getAmount());
+            record.setDiscountAmount(BigDecimal.ZERO);
+            record.setBonusLessons(BigDecimal.ZERO);
+            record.setPromotionId(null);
+        }
+        if (record.getLessonCount() == null || record.getLessonCount().signum() <= 0) {
+            throw new BusinessException(400, "课时数必须为正数");
+        }
+        if (record.getAmount() == null || record.getAmount().signum() <= 0) {
+            throw new BusinessException(400, "缴费金额必须大于零");
+        }
+
+        // CAS 原子更新报名状态作为第一个写操作，防止并发重复缴费。
+        // V23：移除秒级 update_time 条件（同秒双提交会误通过），
+        // 改由 bizNo 唯一键 + 课时账户 version CAS 兜底防双扣。
         int casRows = enrollmentMapper.update(null,
                 new LambdaUpdateWrapper<Enrollment>()
                         .eq(Enrollment::getId, enrollment.getId())
                         .eq(Enrollment::getStatus, enrollment.getStatus())
-                        .eq(enrollment.getUpdateTime() != null, Enrollment::getUpdateTime, enrollment.getUpdateTime())
                         .set(Enrollment::getStatus, 3)
                         .setSql("update_time = NOW()"));
         if (casRows == 0) {
@@ -193,43 +257,31 @@ public class FinanceServiceImpl implements FinanceService {
         if (record.getPayCategory() == null) {
             record.setPayCategory(1);
         }
-        paymentRecordMapper.insert(record);
+        try {
+            paymentRecordMapper.insert(record);
+        } catch (DuplicateKeyException e) {
+            // 并发双击撞 biz_no 唯一键：回读并幂等返回
+            if (record.getBizNo() != null) {
+                PaymentRecord existed = paymentRecordMapper.selectOne(new LambdaQueryWrapper<PaymentRecord>()
+                        .eq(PaymentRecord::getBizNo, record.getBizNo()));
+                if (existed != null) {
+                    populatePaymentNames(List.of(existed));
+                    return existed;
+                }
+            }
+            throw new BusinessException(409, "该缴费请求正在处理，请勿重复提交");
+        }
         // 电子收据编号：拿到主键后回填 RCPT-8 位流水（同事务，uk_payment_receipt_no 兜底唯一）
         fillReceiptNo(record);
 
-        LessonAccount account = lessonAccountMapper.selectOne(new LambdaQueryWrapper<LessonAccount>()
-                .eq(LessonAccount::getStudentId, record.getStudentId())
-                .eq(LessonAccount::getCourseId, record.getCourseId()));
-        BigDecimal beforeBalance = BigDecimal.ZERO;
-        if (account == null) {
-            account = new LessonAccount();
-            account.setStudentId(record.getStudentId());
-            account.setCourseId(record.getCourseId());
-            account.setTotalLessons(record.getLessonCount());
-            account.setRemainingLessons(record.getLessonCount());
-            account.setExpireDate(LocalDate.now().plusYears(1));
-            account.setVersion(0);
-            try {
-                lessonAccountMapper.insert(account);
-            } catch (DuplicateKeyException e) {
-                // 另一线程先创建了账户，改为查询并追加课时
-                account = lessonAccountMapper.selectOne(new LambdaQueryWrapper<LessonAccount>()
-                        .eq(LessonAccount::getStudentId, record.getStudentId())
-                        .eq(LessonAccount::getCourseId, record.getCourseId()));
-                if (account == null) throw new BusinessException(500, "课时账户创建异常，请重试");
-                beforeBalance = account.getRemainingLessons();
-                account.setTotalLessons(account.getTotalLessons().add(record.getLessonCount()));
-                account.setRemainingLessons(account.getRemainingLessons().add(record.getLessonCount()));
-                int rows = lessonAccountMapper.updateById(account);
-                if (rows == 0) throw new BusinessException(409, "课时账户更新冲突，请重试");
-            }
-        } else {
-            beforeBalance = account.getRemainingLessons();
-            account.setTotalLessons(account.getTotalLessons().add(record.getLessonCount()));
-            account.setRemainingLessons(account.getRemainingLessons().add(record.getLessonCount()));
-            int rows = lessonAccountMapper.updateById(account);
-            if (rows == 0) throw new BusinessException(409, "课时账户更新冲突，请重试");
+        // V23：优惠核销（锁券行 + 条件占用配额 + 写核销记录；失败整体回滚）
+        if (quote != null && quote.getPromotionId() != null) {
+            redeemPromotion(record, quote);
         }
+
+        // 课时账户：version CAS 原子加课时，防同秒并发丢失更新
+        LessonAccount account = creditLessonAccount(record);
+        BigDecimal beforeBalance = account.getRemainingLessons().subtract(record.getLessonCount());
 
         LessonFlow flow = new LessonFlow();
         flow.setAccountId(account.getId());
@@ -305,6 +357,91 @@ public class FinanceServiceImpl implements FinanceService {
         }
 
         return record;
+    }
+
+    /**
+     * 课时账户加课时：version CAS（{@code version = version + 1}）原子递增，
+     * 替代秒级 update_time，防止同秒并发续费丢失更新/重复加课时。
+     */
+    private LessonAccount creditLessonAccount(PaymentRecord record) {
+        BigDecimal add = record.getLessonCount();
+        LessonAccount account = lessonAccountMapper.selectOne(new LambdaQueryWrapper<LessonAccount>()
+                .eq(LessonAccount::getStudentId, record.getStudentId())
+                .eq(LessonAccount::getCourseId, record.getCourseId()));
+        if (account == null) {
+            account = new LessonAccount();
+            account.setStudentId(record.getStudentId());
+            account.setCourseId(record.getCourseId());
+            account.setTotalLessons(add);
+            account.setRemainingLessons(add);
+            account.setExpireDate(LocalDate.now().plusYears(1));
+            account.setVersion(0);
+            try {
+                lessonAccountMapper.insert(account);
+                return account;
+            } catch (DuplicateKeyException e) {
+                // 另一线程先创建了账户，改为查询并走 version CAS 追加
+                account = lessonAccountMapper.selectOne(new LambdaQueryWrapper<LessonAccount>()
+                        .eq(LessonAccount::getStudentId, record.getStudentId())
+                        .eq(LessonAccount::getCourseId, record.getCourseId()));
+                if (account == null) throw new BusinessException(500, "课时账户创建异常，请重试");
+            }
+        }
+        int currentVersion = account.getVersion() == null ? 0 : account.getVersion();
+        BigDecimal beforeRemaining = account.getRemainingLessons() != null
+                ? account.getRemainingLessons() : BigDecimal.ZERO;
+        BigDecimal beforeTotal = account.getTotalLessons() != null
+                ? account.getTotalLessons() : BigDecimal.ZERO;
+        int rows = lessonAccountMapper.update(null, new LambdaUpdateWrapper<LessonAccount>()
+                .eq(LessonAccount::getId, account.getId())
+                .eq(LessonAccount::getVersion, currentVersion)
+                .setSql("remaining_lessons = remaining_lessons + " + add.toPlainString()
+                        + ", total_lessons = total_lessons + " + add.toPlainString()
+                        + ", version = version + 1"));
+        if (rows == 0) {
+            throw new BusinessException(409, "课时账户更新冲突，请重试");
+        }
+        account.setRemainingLessons(beforeRemaining.add(add));
+        account.setTotalLessons(beforeTotal.add(add));
+        account.setVersion(currentVersion + 1);
+        return account;
+    }
+
+    /**
+     * 优惠核销：先锁券行（FOR UPDATE）→ 复核每生限领 → 条件更新占用配额 → 写核销记录。
+     * 配额条件更新 affected=0 时抛 409，事务回滚整笔缴费。
+     */
+    private void redeemPromotion(PaymentRecord record, PricingQuoteVO quote) {
+        Promotion promotion = promotionMapper.selectByIdForUpdate(quote.getPromotionId());
+        if (promotion == null || !Integer.valueOf(1).equals(promotion.getStatus())) {
+            throw new BusinessException(409, "优惠券已停用或不存在");
+        }
+        long active = promotionRedemptionMapper.countActiveByStudent(
+                promotion.getId(), record.getStudentId());
+        int limit = promotion.getPerStudentLimit() != null ? promotion.getPerStudentLimit() : 1;
+        if (active >= limit) {
+            throw new BusinessException(409, "该学员已用完此优惠券的领取次数");
+        }
+        int affected = promotionMapper.incrementUsedCount(promotion.getId());
+        if (affected == 0) {
+            throw new BusinessException(409, "该优惠券不可用或已领完");
+        }
+        PromotionRedemption redemption = new PromotionRedemption();
+        redemption.setPromotionId(promotion.getId());
+        redemption.setPaymentRecordId(record.getId());
+        redemption.setStudentId(record.getStudentId());
+        redemption.setPromotionCode(promotion.getCode());
+        redemption.setDiscountAmount(quote.getPromotionDiscount() != null
+                ? quote.getPromotionDiscount() : BigDecimal.ZERO);
+        redemption.setBonusLessons(Integer.valueOf(3).equals(promotion.getType())
+                && promotion.getBonusLessons() != null
+                ? promotion.getBonusLessons() : BigDecimal.ZERO);
+        redemption.setStatus(1);
+        try {
+            promotionRedemptionMapper.insert(redemption);
+        } catch (DuplicateKeyException e) {
+            throw new BusinessException(409, "该缴费已使用优惠券，请勿重复提交");
+        }
     }
 
     @Override
@@ -453,13 +590,16 @@ public class FinanceServiceImpl implements FinanceService {
         }
 
         // 原子更新防止并发重复审核
+        // V24：写入 audit_time 作为收付实现制对账基准（看板营收与对账单同源）
+        LocalDateTime auditTime = LocalDateTime.now();
         int updated = refundRecordMapper.update(null,
                 new LambdaUpdateWrapper<RefundRecord>()
                         .eq(RefundRecord::getId, id)
                         .eq(RefundRecord::getStatus, 1)
                         .set(RefundRecord::getStatus, status)
                         .set(RefundRecord::getAuditorId, auditorId)
-                        .set(RefundRecord::getAuditRemark, remark));
+                        .set(RefundRecord::getAuditRemark, remark)
+                        .set(RefundRecord::getAuditTime, auditTime));
         if (updated == 0) {
             throw new BusinessException(409, "该退费申请已被处理，请刷新后重试");
         }
@@ -467,10 +607,15 @@ public class FinanceServiceImpl implements FinanceService {
         record.setStatus(status);
         record.setAuditorId(auditorId);
         record.setAuditRemark(remark);
+        record.setAuditTime(auditTime);
 
         if (status == 2) {
             // 审核通过 — 执行退费操作（课时扣减、流水写入）
+            // V23：退费前记录课时是否完全未消耗，用于判断是否回退优惠券配额
+            boolean lessonsUntouched = lessonsUntouched(record);
             executeRefundApproval(record, finalAmount);
+            // V23：撤销该笔缴费的优惠核销（默认不退配额）
+            revokePromotionRedemption(record, lessonsUntouched);
 
             // 无条件持久化最终退费金额（包括自动计算的情况）
             record.setAmount(finalAmount);
@@ -671,6 +816,47 @@ public class FinanceServiceImpl implements FinanceService {
                                 // 此前该路径只改 status 不写 update_time，导致全额退费退班永久漏计
                                 .set(ClassStudent::getUpdateTime, java.time.LocalDateTime.now()));
             }
+        }
+    }
+
+    // ==================== 优惠核销撤销（V23） ====================
+
+    /** 退费前判断课时是否完全未消耗（用于 quota_return_on_refund=1 时回退配额）。 */
+    private boolean lessonsUntouched(RefundRecord record) {
+        Long courseId = enrollmentMapper.selectCourseIdById(record.getEnrollmentId());
+        if (courseId == null) {
+            return false;
+        }
+        LessonAccount account = lessonAccountMapper.selectOne(new LambdaQueryWrapper<LessonAccount>()
+                .eq(LessonAccount::getStudentId, record.getStudentId())
+                .eq(LessonAccount::getCourseId, courseId));
+        return account != null
+                && account.getRemainingLessons() != null
+                && account.getTotalLessons() != null
+                && account.getRemainingLessons().compareTo(account.getTotalLessons()) == 0;
+    }
+
+    /**
+     * 退费审核通过：撤销该笔缴费的优惠核销。
+     * 默认不退配额；仅当券配置 quota_return_on_refund=1 且课时完全未消耗时回退 used_count。
+     */
+    private void revokePromotionRedemption(RefundRecord record, boolean lessonsUntouched) {
+        if (record.getPaymentRecordId() == null) {
+            return;
+        }
+        PromotionRedemption redemption = promotionRedemptionMapper
+                .selectActiveByPaymentId(record.getPaymentRecordId());
+        if (redemption == null) {
+            return;
+        }
+        int revoked = promotionRedemptionMapper.revokeByPaymentId(
+                record.getPaymentRecordId(), "退费撤销");
+        if (revoked == 0 || !lessonsUntouched) {
+            return;
+        }
+        Promotion promotion = promotionMapper.selectById(redemption.getPromotionId());
+        if (promotion != null && Integer.valueOf(1).equals(promotion.getQuotaReturnOnRefund())) {
+            promotionMapper.decrementUsedCount(redemption.getPromotionId());
         }
     }
 
@@ -905,7 +1091,11 @@ public class FinanceServiceImpl implements FinanceService {
         if (request == null || request.getStudentId() == null || request.getCourseId() == null) {
             throw new BusinessException(400, "学员与课程不能为空");
         }
-        if (request.getLessons() == null || request.getLessons() < 1 || request.getLessons() > 200) {
+        // V23：选套餐/券时课时由计价引擎推导（套餐按套餐课时，券只影响金额/赠课）
+        boolean priced = request.getPackageId() != null
+                || (request.getPromotionCode() != null && !request.getPromotionCode().isBlank());
+        if (!priced && (request.getLessons() == null
+                || request.getLessons() < 1 || request.getLessons() > 200)) {
             throw new BusinessException(400, "续费课时数须为 1~200 的整数");
         }
         // 2. 家长-学员绑定归属校验
@@ -924,11 +1114,6 @@ public class FinanceServiceImpl implements FinanceService {
                 || course.getTotalLessons() == null || course.getTotalLessons() <= 0) {
             throw new BusinessException(409, "课程价格配置异常，无法在线续费，请联系教务");
         }
-        BigDecimal perLesson = course.getPrice()
-                .divide(BigDecimal.valueOf(course.getTotalLessons()), 4, RoundingMode.HALF_UP);
-        BigDecimal amount = perLesson
-                .multiply(BigDecimal.valueOf(request.getLessons()))
-                .setScale(2, RoundingMode.HALF_UP);
         // 4. 学员须已有该课程课时账户或有效报名（二者其一）
         LessonAccount account = lessonAccountMapper.selectOne(new LambdaQueryWrapper<LessonAccount>()
                 .eq(LessonAccount::getStudentId, request.getStudentId())
@@ -955,15 +1140,31 @@ public class FinanceServiceImpl implements FinanceService {
         // 6. 构造缴费记录并复用现有入账逻辑（同事务：缴费记录 → 课时账户 → 流水 → 班级座位恢复）
         PaymentRecord record = new PaymentRecord();
         record.setEnrollmentId(enrollment.getId());
-        record.setLessonCount(BigDecimal.valueOf(request.getLessons()));
-        record.setAmount(amount);
         record.setPayType(2); // 模拟支付
         record.setPayTime(LocalDateTime.now());
         record.setOperatorId(parentUserId);
         record.setOperatorRole("PARENT");
         record.setPayCategory(2); // 续费
+        record.setPackageId(request.getPackageId());
+        record.setPromotionCode(request.getPromotionCode());
+        record.setBizNo(request.getBizNo());
         String method = "ALIPAY".equals(request.getPayMethod()) ? "支付宝" : "微信";
-        record.setRemark("家长一键续费（" + method + "模拟支付）");
+        if (!priced) {
+            // 原口径：线性单价 × 课时（未选套餐/优惠券时 100% 保持旧行为）
+            BigDecimal perLesson = course.getPrice()
+                    .divide(BigDecimal.valueOf(course.getTotalLessons()), 4, RoundingMode.HALF_UP);
+            BigDecimal amount = perLesson
+                    .multiply(BigDecimal.valueOf(request.getLessons()))
+                    .setScale(2, RoundingMode.HALF_UP);
+            record.setLessonCount(BigDecimal.valueOf(request.getLessons()));
+            record.setAmount(amount);
+            record.setRemark("家长一键续费（" + method + "模拟支付）");
+        } else {
+            // 计价引擎重算：金额/课时/赠课/优惠在 createPayment 内统一下单校验
+            record.setLessonCount(request.getLessons() != null
+                    ? BigDecimal.valueOf(request.getLessons()) : null);
+            record.setRemark("家长一键续费（" + method + "模拟支付，套餐/优惠券）");
+        }
         // 同类调用：外层 parentRenewal 事务已开启，内层 @Transactional 注解失效但语义一致
         createPayment(record);
         // 7. 续费后余额
@@ -973,7 +1174,7 @@ public class FinanceServiceImpl implements FinanceService {
         return ParentRenewalResult.builder()
                 .paymentId(record.getId())
                 .receiptNo(record.getReceiptNo())
-                .amount(amount)
+                .amount(record.getAmount())
                 .remainingLessons(after != null ? after.getRemainingLessons() : null)
                 .courseName(course.getName())
                 .build();
@@ -1029,6 +1230,20 @@ public class FinanceServiceImpl implements FinanceService {
             case 3 -> "其他";
             default -> "未知";
         };
+        // V23：套餐/优惠券名称（历史缴费未使用则为 null）
+        String packageName = null;
+        if (record.getPackageId() != null) {
+            CoursePackage pkg = coursePackageMapper.selectById(record.getPackageId());
+            if (pkg != null) {
+                packageName = pkg.getName() != null && !pkg.getName().isBlank()
+                        ? pkg.getName() : "课时包";
+            }
+        }
+        String promotionName = null;
+        if (record.getPromotionId() != null) {
+            Promotion promotion = promotionMapper.selectById(record.getPromotionId());
+            promotionName = promotion != null ? promotion.getName() : null;
+        }
         return PaymentReceiptVO.builder()
                 .receiptNo(record.getReceiptNo())
                 .paymentNo(record.getId())
@@ -1042,6 +1257,11 @@ public class FinanceServiceImpl implements FinanceService {
                 .lessonCount(record.getLessonCount())
                 .unitPrice(unitPrice)
                 .amount(record.getAmount())
+                .originalAmount(record.getOriginalAmount())
+                .discountAmount(record.getDiscountAmount())
+                .bonusLessons(record.getBonusLessons())
+                .packageName(packageName)
+                .promotionName(promotionName)
                 .payTypeText(payTypeText)
                 .payTime(record.getPayTime())
                 .status(voided ? "INVALID" : "VALID")

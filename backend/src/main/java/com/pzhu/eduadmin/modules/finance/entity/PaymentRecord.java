@@ -20,9 +20,35 @@ public class PaymentRecord {
 
     private Long courseId;
 
+    /** 授予总课时 = 购买课时 + 套餐赠课 + 活动赠课（财务不变量） */
     private BigDecimal lessonCount;
 
+    /** 实付金额（财务不变量） */
     private BigDecimal amount;
+
+    /** 优惠前原价（V23 计价快照） */
+    private BigDecimal originalAmount;
+
+    /** 优惠合计：套餐让利 + 优惠券抵扣（V23） */
+    private BigDecimal discountAmount;
+
+    /** 赠送课时快照（仅展示/审计，不从 lessonCount 剥离，V23） */
+    private BigDecimal bonusLessons;
+
+    /** 购买使用的阶梯课时包ID（V23） */
+    private Long packageId;
+
+    /** 使用的优惠券ID（V23） */
+    private Long promotionId;
+
+    /** 折后单价快照（V23） */
+    private BigDecimal unitPrice;
+
+    /** 客户端幂等键（V23，uk_payment_biz_no） */
+    private String bizNo;
+
+    /** 乐观锁版本号（V23，替代秒级 update_time） */
+    private Integer version;
 
     private Integer payType;
 
@@ -56,4 +82,8 @@ public class PaymentRecord {
 
     @TableField(exist = false)
     private String courseName;
+
+    /** 优惠码（入参/展示，不持久化；核销后以 promotion_id 为准） */
+    @TableField(exist = false)
+    private String promotionCode;
 }

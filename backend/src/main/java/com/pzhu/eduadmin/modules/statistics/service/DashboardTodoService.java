@@ -14,7 +14,9 @@ import com.pzhu.eduadmin.modules.lead.mapper.TrialBookingMapper;
 import com.pzhu.eduadmin.modules.risk.dto.RiskStudentVO;
 import com.pzhu.eduadmin.modules.risk.service.RiskWarningService;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest;
+import com.pzhu.eduadmin.modules.schedule.entity.TeacherLeave;
 import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleAdjustRequestMapper;
+import com.pzhu.eduadmin.modules.schedule.mapper.TeacherLeaveMapper;
 import com.pzhu.eduadmin.modules.user.entity.User;
 import com.pzhu.eduadmin.modules.user.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
@@ -53,6 +55,7 @@ public class DashboardTodoService {
     private final EnrollmentMapper enrollmentMapper;
     private final LeaveRequestMapper leaveRequestMapper;
     private final ScheduleAdjustRequestMapper scheduleAdjustRequestMapper;
+    private final TeacherLeaveMapper teacherLeaveMapper;
     private final RefundRecordMapper refundRecordMapper;
     private final RiskWarningService riskWarningService;
     private final EntityNameResolver nameResolver;
@@ -96,6 +99,9 @@ public class DashboardTodoService {
         long adjustCount = seeEdu ? safeCount("待审核调课", () ->
                 scheduleAdjustRequestMapper.selectCount(new LambdaQueryWrapper<ScheduleAdjustRequest>()
                         .eq(ScheduleAdjustRequest::getStatus, 1))) : 0;
+        long teacherLeaveCount = seeEdu ? safeCount("待审教师请假", () ->
+                teacherLeaveMapper.selectCount(new LambdaQueryWrapper<TeacherLeave>()
+                        .eq(TeacherLeave::getStatus, 1))) : 0;
         long refundCount = seeFinance ? safeCount("待审核退费", () ->
                 refundRecordMapper.selectCount(new LambdaQueryWrapper<RefundRecord>()
                         .eq(RefundRecord::getStatus, 1))) : 0;
@@ -112,6 +118,9 @@ public class DashboardTodoService {
                 "/edu/enrollments", Map.of("status", 1)));
         categories.add(new TodoCategory("leave", "待审批请假", leaveCount, seeEdu,
                 "/edu/attendances", Map.of("tab", "leaveAudit")));
+        // 教师请假（V22）：审批后需逐节指定代课教师，直达教师请假列表并预置待审筛选
+        categories.add(new TodoCategory("teacherLeave", "待审教师请假", teacherLeaveCount, seeEdu,
+                "/edu/teacher-leaves", Map.of("status", 1)));
         categories.add(new TodoCategory("adjust", "待审核调课", adjustCount, seeEdu,
                 "/edu/adjust-audit", Map.of()));
         categories.add(new TodoCategory("refund", "待审核退费", refundCount, seeFinance,
@@ -128,6 +137,7 @@ public class DashboardTodoService {
         if (seeEdu) {
             items.addAll(latestEnrollmentItems());
             items.addAll(latestLeaveItems());
+            items.addAll(latestTeacherLeaveItems());
             items.addAll(latestAdjustItems());
             items.addAll(latestTrialItems());
             items.addAll(topRiskItems(pendingHighRisk));
@@ -186,6 +196,30 @@ public class DashboardTodoService {
             return items;
         } catch (Exception e) {
             log.warn("待办摘要-请假 查询失败", e);
+            return List.of();
+        }
+    }
+
+    /** 待审教师请假摘要（V22）：请假教师 + 时间范围/原因，直达教师请假列表 */
+    private List<TodoItem> latestTeacherLeaveItems() {
+        try {
+            Page<TeacherLeave> page = teacherLeaveMapper.selectPage(
+                    new Page<>(1, PER_CATEGORY_ITEMS),
+                    new LambdaQueryWrapper<TeacherLeave>()
+                            .eq(TeacherLeave::getStatus, 1)
+                            .orderByDesc(TeacherLeave::getCreateTime));
+            List<TodoItem> items = new ArrayList<>();
+            for (TeacherLeave leave : page.getRecords()) {
+                items.add(new TodoItem("teacherLeave", leave.getId(),
+                        nameResolver.getUserDisplayName(leave.getTeacherId()) + " 提交教师请假",
+                        StringUtils.hasText(leave.getReason())
+                                ? truncate(leave.getReason(), 40)
+                                : "请假 " + leave.getStartDate() + " 至 " + leave.getEndDate(),
+                        leave.getCreateTime(), "/edu/teacher-leaves", Map.of("status", 1)));
+            }
+            return items;
+        } catch (Exception e) {
+            log.warn("待办摘要-教师请假 查询失败", e);
             return List.of();
         }
     }

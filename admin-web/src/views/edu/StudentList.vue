@@ -35,19 +35,14 @@
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="500" fixed="right">
+      <el-table-column label="操作" width="220" fixed="right">
         <template #default="{ row }">
-          <div style="display: flex; gap: 4px; white-space: nowrap; align-items: center">
-            <el-button size="small" @click="openDialog(row)">编辑</el-button>
-            <el-button size="small" @click="openBindDialog(row)">绑定家长</el-button>
-            <el-button size="small" type="warning" @click="openTransferDialog(row)">转班</el-button>
-            <!-- 停课/复课互斥按钮（V18） -->
-            <el-button v-if="row.status === 1" size="small" type="warning" @click="openSuspendDialog(row)">停课</el-button>
-            <el-button v-else-if="row.status === 2" size="small" type="success" @click="handleResume(row)">复课</el-button>
-            <el-button size="small" @click="openLogsDialog(row)">异动</el-button>
-            <el-button size="small" type="danger" @click="handleWithdraw(row)">退班</el-button>
-            <el-button size="small" type="danger" @click="handleDelete(row)">删除</el-button>
-          </div>
+          <StudentRowActions
+            :row="row"
+            @detail="openDetail(row)"
+            @edit="openDialog(row)"
+            @command="(cmd: string) => handleMore(cmd, row)"
+          />
         </template>
       </el-table-column>
     </el-table>
@@ -205,13 +200,32 @@
 
 <script setup lang="ts">
 import { ref, reactive, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { showError } from '@/utils/error'
 import { studentApi, classApi } from '@/api/edu'
 import ImportDialog from './components/ImportDialog.vue'
+import StudentRowActions from './components/StudentRowActions.vue'
 import type { ClassGroup, ParentBinding, Student, UserInfo } from '@/types'
 
 const loading = ref(false)
+const router = useRouter()
+
+/** 行内「详情」：跳转学员 360° 页（沿用 menu:student 权限） */
+function openDetail(row: Student) {
+  router.push(`/edu/students/${row.id}`)
+}
+
+/** 「更多」下拉统一分发，保持原有弹窗/确认逻辑不变 */
+function handleMore(command: string, row: Student) {
+  if (command === 'bind') openBindDialog(row)
+  else if (command === 'transfer') openTransferDialog(row)
+  else if (command === 'suspend') openSuspendDialog(row)
+  else if (command === 'resume') void handleResume(row)
+  else if (command === 'logs') openLogsDialog(row)
+  else if (command === 'withdraw') void handleWithdraw(row)
+  else if (command === 'delete') void handleDelete(row)
+}
 const saving = ref(false)
 const binding = ref(false)
 const transferring = ref(false)
@@ -445,3 +459,12 @@ async function handleWithdraw(row: Student) {
 
 onMounted(loadData)
 </script>
+
+<style scoped>
+.row-actions {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  white-space: nowrap;
+}
+</style>

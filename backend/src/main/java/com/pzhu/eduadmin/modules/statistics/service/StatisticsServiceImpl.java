@@ -38,6 +38,7 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -276,11 +277,22 @@ public class StatisticsServiceImpl implements StatisticsService {
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         // 扣减同期已审核通过的退费金额
+        // V24：改按 refund_record.audit_time（收付实现制）归属期间，与财务对账单 100% 同源；
+        // 历史已审但 audit_time 为空时回退 update_time，再回退 create_time。
+        LocalDateTime rangeStart = start.atStartOfDay();
+        LocalDateTime rangeEnd = end.plusDays(1).atStartOfDay();
         List<RefundRecord> refunds = refundRecordMapper.selectList(
                 new LambdaQueryWrapper<RefundRecord>()
                         .eq(RefundRecord::getStatus, 2)
-                        .ge(RefundRecord::getCreateTime, start.atStartOfDay())
-                        .lt(RefundRecord::getCreateTime, end.plusDays(1).atStartOfDay()));
+                        .and(w -> w
+                                .and(a -> a.ge(RefundRecord::getAuditTime, rangeStart)
+                                        .lt(RefundRecord::getAuditTime, rangeEnd))
+                                .or(b -> b.isNull(RefundRecord::getAuditTime)
+                                        .and(c -> c.ge(RefundRecord::getUpdateTime, rangeStart)
+                                                .lt(RefundRecord::getUpdateTime, rangeEnd)
+                                                .or(d -> d.isNull(RefundRecord::getUpdateTime)
+                                                        .ge(RefundRecord::getCreateTime, rangeStart)
+                                                        .lt(RefundRecord::getCreateTime, rangeEnd))))));
         BigDecimal totalRefund = refunds.stream()
                 .map(r -> r.getAmount() != null ? r.getAmount() : BigDecimal.ZERO)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);

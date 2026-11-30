@@ -75,6 +75,10 @@ class ParentRenewalAndReceiptTest {
     @Mock private UserMapper userMapper;
     @Mock private ParentStudentMapper parentStudentMapper;
     @Mock private StatisticsService statisticsService;
+    @Mock private com.pzhu.eduadmin.modules.finance.service.PricingService pricingService;
+    @Mock private com.pzhu.eduadmin.modules.finance.mapper.CoursePackageMapper coursePackageMapper;
+    @Mock private com.pzhu.eduadmin.modules.finance.mapper.PromotionMapper promotionMapper;
+    @Mock private com.pzhu.eduadmin.modules.finance.mapper.PromotionRedemptionMapper promotionRedemptionMapper;
 
     private FinanceServiceImpl service;
 
@@ -96,7 +100,8 @@ class ParentRenewalAndReceiptTest {
         service = new FinanceServiceImpl(paymentRecordMapper, refundRecordMapper,
                 lessonAccountMapper, lessonFlowMapper, enrollmentMapper, classGroupMapper,
                 classStudentMapper, courseMapper, operationLogService, nameResolver,
-                studentMapper, userMapper, parentStudentMapper, statisticsService);
+                studentMapper, userMapper, parentStudentMapper, statisticsService,
+                pricingService, coursePackageMapper, promotionMapper, promotionRedemptionMapper);
         // 绑定：家长 7 ↔ 学员 5
         lenient().when(parentStudentMapper.selectCount(any())).thenReturn(1L);
         // 课程：整包价 2400 元 / 24 课时 → 单价 100 元/课时
@@ -167,7 +172,7 @@ class ParentRenewalAndReceiptTest {
         LessonAccount after = account(new BigDecimal("13.00"));
         when(lessonAccountMapper.selectOne(any()))
                 .thenReturn(before).thenReturn(before).thenReturn(after);
-        when(lessonAccountMapper.updateById(any(LessonAccount.class))).thenReturn(1);
+        when(lessonAccountMapper.update(any(), any())).thenReturn(1);
 
         ParentRenewalResult result = service.parentRenewal(7L, request(10));
 

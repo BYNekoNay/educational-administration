@@ -56,16 +56,16 @@
 
     <!-- 视图 -->
     <div v-loading="loading" style="min-height:300px">
-      <MonthlyCalendar v-if="viewMode === 'month'" :lessons="lessons" :year="year" :month="month" />
+      <MonthlyCalendar v-if="viewMode === 'month'" :lessons="displayLessons" :year="year" :month="month" />
       <EditableWeekGrid
         v-else-if="viewMode === 'week' && editMode"
-        :lessons="lessons"
+        :lessons="displayLessons"
         :weekDays="weekDayLabels"
         :weekDates="weekDateStrs"
         :can-edit="true"
         @schedule-move="onScheduleMove"
       />
-      <WeeklyCalendar v-else-if="viewMode === 'week'" :lessons="lessons" :weekDays="weekDayLabels" :weekDates="weekDateStrs" />
+      <WeeklyCalendar v-else-if="viewMode === 'week'" :lessons="displayLessons" :weekDays="weekDayLabels" :weekDates="weekDateStrs" />
     </div>
 
     <!-- 拖拽调课确认弹窗 -->
@@ -127,6 +127,19 @@ onBeforeUnmount(() => {
 
 // 过滤
 const filters = reactive({ courseId: null as number | null, classId: null as number | null, teacherId: null as number | null, classroomId: null as number | null, status: null as number | null })
+
+/**
+ * V22 代课展示：
+ * - 已被代课新课次（sourceLessonId 指向）替换的 status=4 旧课次默认折叠，避免同一时段出现两张"有效"课卡；
+ * - 新课次教师名追加「（代课）」标签，与主讲区分。
+ */
+const replacedLessonIds = computed(() =>
+  new Set(lessons.value.filter(l => l.sourceLessonId != null).map(l => l.sourceLessonId as number)))
+const displayLessons = computed(() => lessons.value
+  .filter(l => !(l.status === 4 && l.id != null && replacedLessonIds.value.has(l.id)))
+  .map(l => l.sourceLessonId
+    ? { ...l, teacherName: `${l.teacherName || ''}（代课）` }
+    : l))
 
 // 选项列表
 const courseList = ref<Course[]>([])

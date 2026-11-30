@@ -23,6 +23,12 @@ public class ScheduleAdjustRequest {
 
     private LocalDateTime expectTime;
 
+    /** 指定代课教师；null=原教师调课（V22） */
+    private Long targetTeacherId;
+
+    /** 关联教师请假单ID（V22，教师请假批量代课生成的记录） */
+    private Long leaveId;
+
     /** 1=待审核, 2=已通过, 3=已驳回 */
     private Integer status;
 

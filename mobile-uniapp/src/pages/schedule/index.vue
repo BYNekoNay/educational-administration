@@ -23,6 +23,28 @@
     <view v-if="loading" class="empty-state"><text>加载中...</text></view>
 
     <template v-else>
+      <!-- 视图切换：列表 / 周网格（七列横向滚动，适配 375px 窄屏） -->
+      <view class="view-toggle">
+        <text class="view-tab" :class="{ active: viewMode === 'list' }" @click="viewMode = 'list'">列表</text>
+        <text class="view-tab" :class="{ active: viewMode === 'grid' }" @click="viewMode = 'grid'">周网格</text>
+      </view>
+
+      <scroll-view v-if="viewMode === 'grid'" scroll-x class="week-scroll">
+        <view class="week-grid">
+          <view v-for="d in weekDays" :key="d.date" class="week-col">
+            <text class="week-col-title">{{ d.label }}</text>
+            <text class="week-col-date">{{ d.date.slice(5) }}</text>
+            <view v-for="l in d.lessons" :key="l.id" class="week-card" @click="goSchedule">
+              <text class="week-card-time">{{ (l.startTime || '').slice(0, 5) }}</text>
+              <text class="week-card-name">{{ l.courseName || '课程' }}</text>
+              <text class="week-card-sub">{{ l.className || '' }}</text>
+            </view>
+            <text v-if="!d.lessons.length" class="week-empty">无课</text>
+          </view>
+        </view>
+      </scroll-view>
+
+      <template v-if="viewMode === 'list'">
       <!-- 今日概览 -->
       <view class="section-header">今日概览</view>
       <view class="cell-group">
@@ -75,6 +97,7 @@
           </view>
         </view>
       </view>
+      </template>
     </template>
   </view>
 </template>
@@ -92,6 +115,8 @@ const loading = ref(false)
 const studentId = ref(getCurrentStudentId())
 // 窗口内全部课次（今日 ~ 今日+7）
 const lessons = ref([])
+// 视图模式：list（今日+未来7天列表）/ grid（周一至周日网格）
+const viewMode = ref('list')
 
 function onStudentChange(id) {
   studentId.value = id
@@ -101,6 +126,16 @@ function onStudentChange(id) {
 
 const todayLessons = computed(() => lessons.value.filter(l => isToday(l.lessonDate)))
 const upcomingGroups = computed(() => groupLessonsByDate(lessons.value).filter(g => g.date !== todayPlusDays(0)))
+
+/** 周网格：复用 schedule-summary 的分组结果，只补 7 天空列，不改变其函数签名 */
+const weekDays = computed(() => {
+  const map = {}
+  groupLessonsByDate(lessons.value).forEach(g => { map[g.date] = g.lessons })
+  return Array.from({ length: 7 }, (_, i) => {
+    const date = todayPlusDays(i)
+    return { date, label: isToday(date) ? '今天' : weekday(date), lessons: map[date] || [] }
+  })
+})
 
 function weekday(d) {
   if (!d) return ''
@@ -290,4 +325,30 @@ onShow(() => { loadSchedule() })
   text-align: center;
   padding: 80rpx 0;
 }
+/* 视图切换与周网格 */
+.view-toggle { display: flex; gap: 12rpx; margin: 16rpx 24rpx 0; }
+.view-tab {
+  padding: 10rpx 28rpx;
+  font-size: 26rpx;
+  color: #8C7E74;
+  background: #F3F4F6;
+  border-radius: 999rpx;
+}
+.view-tab.active { color: #FFFFFF; background: #0E7490; }
+.week-scroll { width: 100%; margin-top: 16rpx; }
+.week-grid { display: flex; padding: 0 16rpx 24rpx; }
+.week-col { width: 200rpx; flex-shrink: 0; margin-right: 12rpx; }
+.week-col-title { display: block; font-size: 26rpx; font-weight: 600; color: #2C2A28; text-align: center; }
+.week-col-date { display: block; font-size: 22rpx; color: #8C7E74; text-align: center; margin-bottom: 8rpx; }
+.week-card {
+  background: #FFFFFF;
+  border-left: 6rpx solid #0E7490;
+  border-radius: 12rpx;
+  padding: 10rpx 12rpx;
+  margin-bottom: 10rpx;
+}
+.week-card-time { display: block; font-size: 22rpx; color: #0E7490; }
+.week-card-name { display: block; font-size: 24rpx; color: #2C2A28; }
+.week-card-sub { display: block; font-size: 20rpx; color: #8C7E74; }
+.week-empty { display: block; font-size: 22rpx; color: #C0C4CC; text-align: center; padding: 16rpx 0; }
 </style>

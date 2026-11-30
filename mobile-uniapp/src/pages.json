@@ -40,6 +40,8 @@
         { "path": "refund", "style": { "navigationBarTitleText": "退费申请" } },
         { "path": "notices", "style": { "navigationBarTitleText": "消息中心" } },
         { "path": "exam-certificates", "style": { "navigationBarTitleText": "考级与证书" } },
+        { "path": "class-moments", "style": { "navigationBarTitleText": "课堂瞬间" } },
+        { "path": "growth-report", "style": { "navigationBarTitleText": "成长报告" } },
         { "path": "receipt", "style": { "navigationBarTitleText": "电子收据" } },
         { "path": "trials", "style": { "navigationBarTitleText": "我的试听" } }
       ]
@@ -55,7 +57,10 @@
         { "path": "salary", "style": { "navigationBarTitleText": "我的课酬" } },
         { "path": "adjust-request", "style": { "navigationBarTitleText": "调课申请" } },
         { "path": "leave-audit", "style": { "navigationBarTitleText": "请假审批" } },
-        { "path": "homework-review", "style": { "navigationBarTitleText": "作业批改" } }
+        { "path": "homework-review", "style": { "navigationBarTitleText": "作业批改" } },
+        { "path": "class-moment", "style": { "navigationBarTitleText": "课堂瞬间" } },
+        { "path": "growth-report", "style": { "navigationBarTitleText": "成长报告" } },
+        { "path": "teacher-leave", "style": { "navigationBarTitleText": "教师请假" } }
       ]
     }
   ],

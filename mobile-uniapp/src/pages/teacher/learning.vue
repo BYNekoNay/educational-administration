@@ -196,7 +196,7 @@ function chooseAttachment() {
         attachmentUrl.value = await uploadFile(result.tempFilePaths[0])
         uni.showToast({ title: '附件上传成功', icon: 'success' })
       } catch (e) {
-        uni.showToast({ title: e.message || '附件上传失败', icon: 'none' })
+        if (!e || !e._handled) uni.showToast({ title: e.message || '附件上传失败', icon: 'none' })
       }
     }
   })

@@ -11,6 +11,7 @@ import com.pzhu.eduadmin.modules.statistics.service.StatisticsService;
 import com.pzhu.eduadmin.security.CurrentUserHolder;
 import com.pzhu.eduadmin.security.LoginUser;
 import com.pzhu.eduadmin.security.RequireRole;
+import com.pzhu.eduadmin.security.RequirePermission;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -40,6 +41,7 @@ public class StatisticsController {
 
     @PutMapping("/organization")
     @RequireRole({"SUPER_ADMIN"})
+    @RequirePermission({"menu:organization"})
     public Result<Organization> updateOrganization(@Valid @RequestBody Organization organization) {
         // Mass assignment protection: createTime/updateTime are server-controlled, prevent overwrite on update
         organization.setCreateTime(null);

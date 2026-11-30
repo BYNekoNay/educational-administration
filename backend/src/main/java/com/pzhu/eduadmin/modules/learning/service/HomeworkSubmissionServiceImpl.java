@@ -55,6 +55,7 @@ public class HomeworkSubmissionServiceImpl implements HomeworkSubmissionService 
     private final ParentStudentMapper parentStudentMapper;
     private final StudentMapper studentMapper;
     private final ObjectMapper objectMapper;
+    private final com.pzhu.eduadmin.modules.file.service.FileAssetService fileAssetService;
 
     private static final int STATUS_SUBMITTED = 1;
     private static final int STATUS_REVIEWED = 2;
@@ -113,13 +114,33 @@ public class HomeworkSubmissionServiceImpl implements HomeworkSubmissionService 
                 submissionMapper.insert(submission);
             } catch (org.springframework.dao.DuplicateKeyException e) {
                 // 并发重复提交竞态：按覆盖更新处理（与二次提交语义一致）
-                return overwritePending(homeworkId, request.getStudentId(), parentUserId,
+                HomeworkSubmission overwritten = overwritePending(homeworkId, request.getStudentId(), parentUserId,
                         hasContent ? request.getContent().trim() : null, attachmentJson, now);
+                bindAttachments(overwritten.getId(), request.getAttachmentUrls());
+                return overwritten;
             }
+            bindAttachments(submission.getId(), request.getAttachmentUrls());
             return submission;
         }
-        return overwritePending(homeworkId, request.getStudentId(), parentUserId,
+        HomeworkSubmission overwritten = overwritePending(homeworkId, request.getStudentId(), parentUserId,
                 hasContent ? request.getContent().trim() : null, attachmentJson, now);
+        bindAttachments(overwritten.getId(), request.getAttachmentUrls());
+        return overwritten;
+    }
+
+    /** E2：把提交附件回填绑定到本次提交，供文件下载时做归属鉴权 */
+    private void bindAttachments(Long submissionId, java.util.List<String> urls) {
+        if (submissionId == null || urls == null || urls.isEmpty()) {
+            return;
+        }
+        for (String url : urls) {
+            try {
+                fileAssetService.bind(url,
+                        com.pzhu.eduadmin.modules.file.service.FileAssetService.BIZ_HOMEWORK, submissionId);
+            } catch (Exception ignored) {
+                // 归属回填失败不影响提交本身；历史文件仍可按无归属规则处理
+            }
+        }
     }
 
     /** 覆盖待批改记录：更新内容/附件/提交时间（CAS 锁定 status=1 防与批改并发竞争）。 */

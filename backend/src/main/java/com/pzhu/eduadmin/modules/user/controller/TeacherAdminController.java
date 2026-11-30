@@ -8,6 +8,7 @@ import com.pzhu.eduadmin.modules.user.dto.TeacherDetailVO;
 import com.pzhu.eduadmin.modules.user.dto.TeacherListItemVO;
 import com.pzhu.eduadmin.modules.user.service.TeacherAdminService;
 import com.pzhu.eduadmin.security.RequireRole;
+import com.pzhu.eduadmin.security.RequirePermission;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -27,6 +28,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/edu/teachers")
 @RequiredArgsConstructor
 @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+@RequirePermission({"menu:teacher"})
 public class TeacherAdminController {
 
     private final TeacherAdminService teacherAdminService;

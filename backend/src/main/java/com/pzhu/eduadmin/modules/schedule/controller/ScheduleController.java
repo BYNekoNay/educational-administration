@@ -22,6 +22,7 @@ import com.pzhu.eduadmin.modules.user.service.UserService;
 import com.pzhu.eduadmin.security.CurrentUserHolder;
 import com.pzhu.eduadmin.security.LoginUser;
 import com.pzhu.eduadmin.security.RequireRole;
+import com.pzhu.eduadmin.security.RequirePermission;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -107,6 +108,7 @@ public class ScheduleController {
 
     @PostMapping("/schedules/check-conflict")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    @RequirePermission({"menu:schedule"})
     public Result<Map<String, Object>> checkConflict(@RequestBody ScheduleLesson lesson) {
         List<String> conflicts = scheduleService.checkConflict(lesson);
         return Result.success(Map.of("conflicts", conflicts, "hasConflict", !conflicts.isEmpty()));
@@ -114,6 +116,7 @@ public class ScheduleController {
 
     @PostMapping("/schedules/batch")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    @RequirePermission({"menu:schedule"})
     public Result<Void> batchCreate(@RequestBody List<ScheduleLesson> lessons) {
         if (lessons == null || lessons.isEmpty()) {
             throw new BusinessException(400, "排课列表不能为空");
@@ -137,12 +140,14 @@ public class ScheduleController {
 
     @PostMapping("/schedules/auto")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    @RequirePermission({"menu:schedule"})
     public Result<List<ScheduleLesson>> autoSchedule(@Valid @RequestBody AutoScheduleRequest request) {
         return Result.success(scheduleService.autoSchedule(request));
     }
 
     @PostMapping("/schedules")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    @RequirePermission({"menu:schedule"})
     public Result<ScheduleLesson> createLesson(@Valid @RequestBody ScheduleLesson lesson) {
         // Mass assignment protection: strip server-controlled fields
         lesson.setId(null);
@@ -163,6 +168,7 @@ public class ScheduleController {
 
     @PutMapping(value = {"/schedules/{id}", "/schedules/{id}/adjust"})
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    @RequirePermission({"menu:schedule"})
     public Result<ScheduleLesson> updateLesson(@PathVariable Long id, @RequestBody ScheduleLesson lesson) {
         lesson.setId(id);
         // Mass assignment protection: strip server-controlled fields
@@ -175,6 +181,7 @@ public class ScheduleController {
     /** P1 教务快速调课：直接更新原课次时间（免审批），成功后通知该班教师与学员家长 */
     @PostMapping("/schedules/{id}/quick-adjust")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    @RequirePermission({"menu:schedule"})
     public Result<ScheduleLesson> quickAdjust(@PathVariable Long id,
                                               @Valid @RequestBody QuickAdjustRequest request) {
         // 快速调课只接受 目标日期/起止时间/原因，天然无 mass-assignment 面；
@@ -191,6 +198,7 @@ public class ScheduleController {
 
     @DeleteMapping("/schedules/{id}")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    @RequirePermission({"menu:schedule"})
     public Result<Void> deleteLesson(@PathVariable Long id) {
         scheduleService.deleteLesson(id);
         return Result.success();
@@ -217,6 +225,7 @@ public class ScheduleController {
 
     @PostMapping("/classrooms")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    @RequirePermission({"menu:classroom"})
     public Result<Classroom> createClassroom(@Valid @RequestBody Classroom classroom) {
         // Mass assignment protection: strip server-controlled fields
         classroom.setId(null);
@@ -228,6 +237,7 @@ public class ScheduleController {
 
     @PutMapping("/classrooms/{id}")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    @RequirePermission({"menu:classroom"})
     public Result<Classroom> updateClassroom(@PathVariable Long id, @RequestBody Classroom classroom) {
         classroom.setId(id);
         // Mass assignment protection: strip server-controlled fields
@@ -239,6 +249,7 @@ public class ScheduleController {
 
     @DeleteMapping("/classrooms/{id}")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    @RequirePermission({"menu:classroom"})
     public Result<Void> deleteClassroom(@PathVariable Long id) {
         scheduleService.deleteClassroom(id);
         return Result.success();
@@ -254,6 +265,7 @@ public class ScheduleController {
 
     @PostMapping("/room-bookings")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    @RequirePermission({"menu:classroom"})
     public Result<RoomBooking> createRoomBooking(@RequestBody RoomBooking booking) {
         // Mass assignment protection: strip server-controlled fields
         booking.setId(null);
@@ -274,6 +286,7 @@ public class ScheduleController {
 
     @PostMapping("/schedule-adjust-requests")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN", "TEACHER"})
+    @RequirePermission({"menu:adjust"})
     public Result<ScheduleAdjustRequest> createAdjustRequest(@RequestBody ScheduleAdjustRequest request) {
         // Mass assignment protection: strip server-controlled fields
         request.setId(null);
@@ -284,11 +297,14 @@ public class ScheduleController {
         request.setAuditRemark(null);
         request.setApplicantId(CurrentUserHolder.get().getUserId());
         request.setStatus(1);
+        // leave_id 仅由教师请假批量代课服务写入，禁止客户端伪造来源
+        request.setLeaveId(null);
         return Result.success(scheduleService.createAdjustRequest(request));
     }
 
     @PutMapping("/schedule-adjust-requests/{id}/audit")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    @RequirePermission({"menu:adjust"})
     public Result<ScheduleAdjustRequest> auditAdjustRequest(@PathVariable Long id, @RequestParam Integer status, @RequestParam(required = false) String remark) {
         LoginUser loginUser = CurrentUserHolder.get();
         ScheduleAdjustRequest result = scheduleService.auditAdjustRequest(id, status, loginUser.getUserId(), remark);
@@ -317,6 +333,7 @@ public class ScheduleController {
 
     /** 排课批量导入：无冲突行落库，冲突/非法行返回行号与原因 */
     @PostMapping("/schedules/import")
+    @RequirePermission({"menu:schedule"})
     public Result<ImportResult> importSchedules(@RequestParam("file") MultipartFile file) {
         return Result.success(scheduleImportService.importSchedules(file));
     }

@@ -13,7 +13,9 @@ import com.pzhu.eduadmin.modules.finance.mapper.RefundRecordMapper;
 import com.pzhu.eduadmin.modules.risk.dto.RiskStudentVO;
 import com.pzhu.eduadmin.modules.risk.service.RiskWarningService;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest;
+import com.pzhu.eduadmin.modules.schedule.entity.TeacherLeave;
 import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleAdjustRequestMapper;
+import com.pzhu.eduadmin.modules.schedule.mapper.TeacherLeaveMapper;
 import com.pzhu.eduadmin.modules.statistics.service.DashboardTodoService;
 import com.pzhu.eduadmin.modules.user.entity.User;
 import com.pzhu.eduadmin.modules.user.mapper.UserMapper;
@@ -52,6 +54,7 @@ class DashboardTodoServiceTest {
     @Mock private EnrollmentMapper enrollmentMapper;
     @Mock private LeaveRequestMapper leaveRequestMapper;
     @Mock private ScheduleAdjustRequestMapper scheduleAdjustRequestMapper;
+    @Mock private TeacherLeaveMapper teacherLeaveMapper;
     @Mock private RefundRecordMapper refundRecordMapper;
     @Mock private RiskWarningService riskWarningService;
     @Mock private EntityNameResolver nameResolver;
@@ -67,17 +70,21 @@ class DashboardTodoServiceTest {
         TableInfoHelper.initTableInfo(asst, Enrollment.class);
         TableInfoHelper.initTableInfo(asst, LeaveRequest.class);
         TableInfoHelper.initTableInfo(asst, ScheduleAdjustRequest.class);
+        TableInfoHelper.initTableInfo(asst, TeacherLeave.class);
         TableInfoHelper.initTableInfo(asst, RefundRecord.class);
     }
 
     @BeforeEach
     void setUp() {
         service = new DashboardTodoService(enrollmentMapper, leaveRequestMapper,
-                scheduleAdjustRequestMapper, refundRecordMapper, riskWarningService,
-                nameResolver, userMapper, trialBookingMapper);
+                scheduleAdjustRequestMapper, teacherLeaveMapper, refundRecordMapper,
+                riskWarningService, nameResolver, userMapper, trialBookingMapper);
         lenient().when(enrollmentMapper.selectCount(any())).thenReturn(3L);
         lenient().when(leaveRequestMapper.selectCount(any())).thenReturn(2L);
         lenient().when(scheduleAdjustRequestMapper.selectCount(any())).thenReturn(1L);
+        lenient().when(teacherLeaveMapper.selectCount(any())).thenReturn(2L);
+        lenient().when(teacherLeaveMapper.selectPage(any(), any()))
+                .thenReturn(new Page<>());
         lenient().when(refundRecordMapper.selectCount(any())).thenReturn(4L);
         lenient().when(trialBookingMapper.selectCount(any())).thenReturn(0L);
         lenient().when(nameResolver.getStudentName(any())).thenReturn("张小明");
@@ -122,6 +129,8 @@ class DashboardTodoServiceTest {
         assertThat(byKey.get("enrollment").visible()).isTrue();
         assertThat(byKey.get("enrollment").count()).isEqualTo(3);
         assertThat(byKey.get("leave").visible()).isTrue();
+        assertThat(byKey.get("teacherLeave").visible()).isTrue();
+        assertThat(byKey.get("teacherLeave").count()).isEqualTo(2);
         assertThat(byKey.get("adjust").visible()).isTrue();
         assertThat(byKey.get("risk").count()).isEqualTo(1);
         assertThat(byKey.get("refund").visible()).isFalse();
@@ -290,6 +299,8 @@ class DashboardTodoServiceTest {
         assertThat(byKey.get("enrollment").query()).containsEntry("status", 1);
         assertThat(byKey.get("leave").route()).isEqualTo("/edu/attendances");
         assertThat(byKey.get("leave").query()).containsEntry("tab", "leaveAudit");
+        assertThat(byKey.get("teacherLeave").route()).isEqualTo("/edu/teacher-leaves");
+        assertThat(byKey.get("teacherLeave").query()).containsEntry("status", 1);
         assertThat(byKey.get("refund").route()).isEqualTo("/finance/refunds");
         assertThat(byKey.get("adjust").route()).isEqualTo("/edu/adjust-audit");
         assertThat(byKey.get("risk").route()).isNull();
@@ -307,5 +318,6 @@ class DashboardTodoServiceTest {
         assertThat(result.get("items")).asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.LIST)
                 .isEmpty();
         verify(enrollmentMapper, never()).selectCount(any());
+        verify(teacherLeaveMapper, never()).selectCount(any());
     }
 }

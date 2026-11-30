@@ -5,6 +5,7 @@ import com.pzhu.eduadmin.common.Result;
 import com.pzhu.eduadmin.modules.user.entity.Role;
 import com.pzhu.eduadmin.modules.user.service.RoleService;
 import com.pzhu.eduadmin.security.RequireRole;
+import com.pzhu.eduadmin.security.RequirePermission;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -18,6 +19,7 @@ import java.util.Map;
 @RequestMapping("/api/admin/roles")
 @RequiredArgsConstructor
 @RequireRole({"SUPER_ADMIN"})
+@RequirePermission({"menu:role"})
 public class RoleController {
 
     private final RoleService roleService;

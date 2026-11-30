@@ -80,6 +80,8 @@ public class ScheduleServiceImpl implements ScheduleService {
     private ClassroomService classroomService;
     @Autowired
     private AdjustRequestService adjustRequestService;
+    @Autowired
+    private SubstituteExecutor substituteExecutor;
 
     private ClassroomService classroomService() {
         if (classroomService == null) {
@@ -94,7 +96,7 @@ public class ScheduleServiceImpl implements ScheduleService {
             adjustRequestService = new AdjustRequestServiceImpl(
                     scheduleAdjustRequestMapper, scheduleLessonMapper, classGroupMapper, courseMapper,
                     periodMapper, userMapper, classroomMapper, attendanceService, operationLogService,
-                    scheduleConflictService, classroomService());
+                    scheduleConflictService, classroomService(), substituteExecutor);
         }
         return adjustRequestService;
     }

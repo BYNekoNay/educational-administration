@@ -31,6 +31,11 @@
         </view>
         <text class="att-panel-class">{{ currentLesson.courseName || '' }}{{ currentLesson.courseName && currentLesson.className ? ' · ' : '' }}{{ currentLesson.className || '' }}</text>
 
+        <!-- 一键全部到课：15 人点名从 15 次点击降为 1 次，再按需单人微调 -->
+        <view class="att-bulk">
+          <button class="btn-secondary bulk-btn" @click="markAllPresent">一键全部到课</button>
+        </view>
+
         <view v-if="students.length === 0" class="att-loading">学员加载中...</view>
         <scroll-view v-else scroll-y class="att-list" :style="{ maxHeight: '50vh' }">
           <view class="cell student-cell" v-for="s in students" :key="s.studentId">
@@ -77,6 +82,15 @@ function statusClass(i) {
   return ''
 }
 function setStatus(sid, idx) { statusMap.value = { ...statusMap.value, [sid]: idx + 1 } }
+
+/** 一键全部到课：批量写 status=1，仍可对个别学员用 picker 微调后统一提交 */
+function markAllPresent() {
+  if (!students.value.length) return
+  const map = { ...statusMap.value }
+  students.value.forEach(s => { map[s.studentId] = 1 })
+  statusMap.value = map
+  uni.showToast({ title: '已全部标记到课，可单独微调', icon: 'none' })
+}
 
 async function openAttendance(lesson) {
   currentLesson.value = lesson
@@ -241,4 +255,6 @@ onMounted(async () => {
 .att-actions {
   padding: 24rpx 32rpx 48rpx;
 }
+.att-bulk { padding: 8rpx 24rpx 12rpx; }
+.bulk-btn { width: 100%; }
 </style>

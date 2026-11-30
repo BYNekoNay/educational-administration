@@ -9,6 +9,7 @@ import com.pzhu.eduadmin.modules.course.entity.ClassStudent;
 import com.pzhu.eduadmin.modules.course.entity.Course;
 import com.pzhu.eduadmin.modules.course.service.CourseService;
 import com.pzhu.eduadmin.security.RequireRole;
+import com.pzhu.eduadmin.security.RequirePermission;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -39,6 +40,7 @@ public class CourseController {
     }
 
     @PostMapping("/courses")
+    @RequirePermission({"menu:course"})
     public Result<Course> createCourse(@Valid @RequestBody Course course) {
         // Mass assignment protection: strip server-controlled fields
         course.setId(null);
@@ -48,12 +50,14 @@ public class CourseController {
     }
 
     @PutMapping("/courses/{id}")
+    @RequirePermission({"menu:course"})
     public Result<Course> updateCourse(@PathVariable Long id, @Valid @RequestBody Course course) {
         course.setId(id);
         return Result.success(courseService.updateCourse(course));
     }
 
     @DeleteMapping("/courses/{id}")
+    @RequirePermission({"menu:course"})
     public Result<Void> deleteCourse(@PathVariable Long id) {
         courseService.deleteCourse(id);
         return Result.success();
@@ -79,6 +83,7 @@ public class CourseController {
     }
 
     @PostMapping("/classes")
+    @RequirePermission({"menu:class"})
     public Result<ClassGroup> createClassGroup(@Valid @RequestBody ClassGroup classGroup) {
         // Mass assignment protection: strip server-controlled fields
         classGroup.setId(null);
@@ -88,12 +93,14 @@ public class CourseController {
     }
 
     @PutMapping("/classes/{id}")
+    @RequirePermission({"menu:class"})
     public Result<ClassGroup> updateClassGroup(@PathVariable Long id, @RequestBody ClassGroup classGroup) {
         classGroup.setId(id);
         return Result.success(courseService.updateClassGroup(classGroup));
     }
 
     @DeleteMapping("/classes/{id}")
+    @RequirePermission({"menu:class"})
     public Result<Void> deleteClassGroup(@PathVariable Long id) {
         courseService.deleteClassGroup(id);
         return Result.success();
@@ -105,6 +112,7 @@ public class CourseController {
      * @return 被改派的未来课次数
      */
     @PutMapping("/classes/{id}/teacher")
+    @RequirePermission({"menu:class"})
     public Result<Integer> transferTeacher(@PathVariable Long id,
                                            @RequestBody java.util.Map<String, Long> body) {
         Long teacherId = body == null ? null : body.get("teacherId");
@@ -122,6 +130,7 @@ public class CourseController {
     }
 
     @PostMapping("/classes/{id}/students")
+    @RequirePermission({"menu:class"})
     public Result<Void> addStudentToClass(@PathVariable Long id, @RequestBody ClassStudent classStudent) {
         // Mass assignment protection: strip server-controlled fields
         classStudent.setId(null);
@@ -134,6 +143,7 @@ public class CourseController {
     }
 
     @DeleteMapping("/classes/{id}/students/{studentId}")
+    @RequirePermission({"menu:class"})
     public Result<Void> removeStudentFromClass(@PathVariable Long id, @PathVariable Long studentId) {
         courseService.removeStudentFromClass(id, studentId);
         return Result.success();

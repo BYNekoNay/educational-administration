@@ -20,6 +20,15 @@ public class AdjustRequestVO {
     private String auditRemark;
     private LocalDateTime createTime;
 
+    /** 指定代课教师ID（null=普通调课） */
+    private Long targetTeacherId;
+
+    /** 代课教师姓名（targetTeacherId 非空时填充） */
+    private String targetTeacherName;
+
+    /** 关联教师请假单ID（非空表示来源为教师请假批量代课） */
+    private Long leaveId;
+
     // ---- 课次关联字段 ----
     private LocalDate lessonDate;
     private LocalTime startTime;

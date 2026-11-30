@@ -13,6 +13,7 @@ import com.pzhu.eduadmin.modules.notification.service.ParentNotifyService;
 import com.pzhu.eduadmin.modules.student.entity.ParentStudent;
 import com.pzhu.eduadmin.modules.student.mapper.ParentStudentMapper;
 import com.pzhu.eduadmin.security.RequireRole;
+import com.pzhu.eduadmin.security.RequirePermission;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -50,6 +51,7 @@ public class ExamController {
     }
 
     @PostMapping("/levels")
+    @RequirePermission({"menu:exam"})
     public Result<ExamLevel> createExamLevel(@Valid @RequestBody ExamLevel examLevel) {
         // Mass assignment protection: strip server-controlled fields
         examLevel.setId(null);
@@ -62,6 +64,7 @@ public class ExamController {
     }
 
     @PutMapping("/levels/{id}")
+    @RequirePermission({"menu:exam"})
     public Result<ExamLevel> updateExamLevel(@PathVariable Long id, @RequestBody ExamLevel examLevel) {
         examLevel.setId(id);
         // 剥离服务端控制的审计字段，防止客户端覆盖 createTime/updateTime（与 create 保持一致）
@@ -78,6 +81,7 @@ public class ExamController {
     }
 
     @DeleteMapping("/levels/{id}")
+    @RequirePermission({"menu:exam"})
     public Result<Void> deleteExamLevel(@PathVariable Long id) {
         examService.deleteExamLevel(id);
         return Result.success();
@@ -90,6 +94,7 @@ public class ExamController {
     }
 
     @PostMapping("/signups")
+    @RequirePermission({"menu:exam"})
     public Result<ExamSignup> createExamSignup(@Valid @RequestBody ExamSignup signup) {
         ExamSignup result = examService.createExamSignup(signup);
         notifyParents(result);
@@ -120,6 +125,7 @@ public class ExamController {
     }
 
     @PutMapping("/signups/{id}")
+    @RequirePermission({"menu:exam"})
     public Result<ExamSignup> updateExamSignup(@PathVariable Long id, @RequestBody ExamSignup signup) {
         signup.setId(id);
         return Result.success(examService.updateExamSignup(signup));
@@ -131,6 +137,7 @@ public class ExamController {
      * 请求体：{ certificateNo?, certificateFileUrl? }
      */
     @PutMapping("/signups/{id}/certificate")
+    @RequirePermission({"menu:exam"})
     public Result<ExamSignup> issueCertificate(@PathVariable Long id,
                                                @RequestBody Map<String, String> body) {
         String certificateNo = body != null ? body.get("certificateNo") : null;

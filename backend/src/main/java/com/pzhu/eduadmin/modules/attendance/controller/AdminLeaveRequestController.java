@@ -10,12 +10,14 @@ import com.pzhu.eduadmin.modules.notification.service.ParentNotifyService;
 import com.pzhu.eduadmin.security.CurrentUserHolder;
 import com.pzhu.eduadmin.security.LoginUser;
 import com.pzhu.eduadmin.security.RequireRole;
+import com.pzhu.eduadmin.security.RequirePermission;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/api/edu")
 @RequiredArgsConstructor
+@RequirePermission({"menu:attendance"})
 public class AdminLeaveRequestController {
 
     private final LeaveRequestService leaveRequestService;

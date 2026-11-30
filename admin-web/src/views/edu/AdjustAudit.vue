@@ -32,6 +32,10 @@
               <span class="audit-sep">·</span>
               <span>{{ item.className || '-' }}</span>
               <span class="audit-teacher">{{ item.teacherName || '-' }}</span>
+              <el-tag v-if="item.leaveId" size="small" type="info">来源：教师请假</el-tag>
+              <el-tag v-else-if="item.targetTeacherId" size="small" type="success">
+                代课 → {{ item.targetTeacherName || '指定教师' }}
+              </el-tag>
             </div>
             <div class="audit-time">
               <span class="time-old">{{ item.lessonDate }} {{ item.startTime?.slice(0,5) }}-{{ item.endTime?.slice(0,5) }}</span>

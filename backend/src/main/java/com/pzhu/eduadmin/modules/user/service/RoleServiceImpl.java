@@ -18,6 +18,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 @Service
@@ -29,6 +32,9 @@ public class RoleServiceImpl implements RoleService {
     private final RolePermissionMapper rolePermissionMapper;
     private final OperationLogService operationLogService;
     private final UserMapper userMapper;
+
+    /** 角色 → 权限码集合的进程内缓存（初始化过的 final 字段不会被 Lombok 纳入构造器） */
+    private final Map<String, Set<String>> permissionCache = new ConcurrentHashMap<>();
 
     @Override
     public List<Role> listRoles() {
@@ -125,11 +131,22 @@ public class RoleServiceImpl implements RoleService {
 
     @Override
     public List<String> getRolePermissions(String roleCode) {
-        return rolePermissionMapper.selectList(
-                new LambdaQueryWrapper<RolePermission>().eq(RolePermission::getRoleCode, roleCode))
-                .stream()
-                .map(RolePermission::getPermissionCode)
-                .collect(Collectors.toList());
+        if (roleCode == null || roleCode.isBlank()) {
+            return List.of();
+        }
+        // 角色权限是高频只读数据（每个请求都要校验权限码），用进程内缓存避免逐请求查库。
+        // 变更入口唯一（updateRolePermissions），在那里显式失效即可保证"收回权限立即生效"。
+        Set<String> cached = permissionCache.get(roleCode);
+        if (cached == null) {
+            cached = rolePermissionMapper.selectList(
+                            new LambdaQueryWrapper<RolePermission>().eq(RolePermission::getRoleCode, roleCode))
+                    .stream()
+                    .map(RolePermission::getPermissionCode)
+                    .filter(java.util.Objects::nonNull)
+                    .collect(Collectors.toUnmodifiableSet());
+            permissionCache.put(roleCode, cached);
+        }
+        return List.copyOf(cached);
     }
 
     @Override
@@ -165,6 +182,9 @@ public class RoleServiceImpl implements RoleService {
             rp.setPermissionCode(code);
             rolePermissionMapper.insert(rp);
         }
+
+        // 权限缓存必须立即失效：否则"收回权限"后下一次请求仍会用旧缓存放行（越权窗口）
+        permissionCache.remove(roleCode);
 
         // 权限变更后递增该角色所有用户的 version，使旧 Token 失效
         userMapper.update(null, new LambdaUpdateWrapper<User>()

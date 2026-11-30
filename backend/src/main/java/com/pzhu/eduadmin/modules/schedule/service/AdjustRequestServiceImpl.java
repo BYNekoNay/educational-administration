@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.pzhu.eduadmin.common.BusinessException;
+import com.pzhu.eduadmin.common.CacheNames;
 import com.pzhu.eduadmin.modules.attendance.service.AttendanceService;
 import com.pzhu.eduadmin.modules.course.entity.ClassGroup;
 import com.pzhu.eduadmin.modules.course.entity.Course;
@@ -23,6 +24,7 @@ import com.pzhu.eduadmin.modules.user.entity.User;
 import com.pzhu.eduadmin.modules.user.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -52,6 +54,7 @@ public class AdjustRequestServiceImpl implements AdjustRequestService {
     private final OperationLogService operationLogService;
     private final ScheduleConflictService scheduleConflictService;
     private final ClassroomService classroomService;
+    private final SubstituteExecutor substituteExecutor;
 
     @Override
     public Page<AdjustRequestVO> pageAdjustRequests(int pageNum, int pageSize, Integer status) {
@@ -109,6 +112,9 @@ public class AdjustRequestServiceImpl implements AdjustRequestService {
 
         // 查教师名
         Set<Long> teacherIds = lessons.stream().map(ScheduleLesson::getTeacherId).collect(Collectors.toSet());
+        // 指定代课教师也需要回填姓名
+        page.getRecords().stream().map(ScheduleAdjustRequest::getTargetTeacherId)
+                .filter(java.util.Objects::nonNull).forEach(teacherIds::add);
         Map<Long, String> teacherNameMap = new HashMap<>();
         if (!teacherIds.isEmpty()) {
             List<User> teachers = userMapper.selectBatchIds(teacherIds);
@@ -133,6 +139,8 @@ public class AdjustRequestServiceImpl implements AdjustRequestService {
             vo.setStatus(req.getStatus());
             vo.setAuditRemark(req.getAuditRemark());
             vo.setCreateTime(req.getCreateTime());
+            vo.setTargetTeacherId(req.getTargetTeacherId());
+            vo.setLeaveId(req.getLeaveId());
 
             ScheduleLesson lesson = lessonMap.get(req.getLessonId());
             if (lesson != null) {
@@ -144,6 +152,9 @@ public class AdjustRequestServiceImpl implements AdjustRequestService {
                 vo.setPeriodName(periodNameMap.getOrDefault(lesson.getPeriodId(), ""));
                 vo.setTeacherName(teacherNameMap.getOrDefault(lesson.getTeacherId(), ""));
                 vo.setClassroomName(roomNameMap.getOrDefault(lesson.getClassroomId(), ""));
+                if (req.getTargetTeacherId() != null) {
+                    vo.setTargetTeacherName(teacherNameMap.getOrDefault(req.getTargetTeacherId(), ""));
+                }
 
                 ClassGroup cg = classMap.get(lesson.getClassId());
                 if (cg != null) {
@@ -186,17 +197,32 @@ public class AdjustRequestServiceImpl implements AdjustRequestService {
         if (pendingAdjustCount > 0) {
             throw new BusinessException(409, "该课次已有待审批的调课申请，请勿重复提交");
         }
-        // 期望上课时间必填：审核通过时要用它生成新课次（原校验在审核通过分支，
-        // 但缺 expectTime 的申请只能驳回不能通过，等于创建时就注定失败，必须在入口拦截）
-        if (request.getExpectTime() == null) {
+        // V22：指定代课教师时校验角色/启用状态，expectTime 可空（默认继承原课次日期与开始时间）；
+        // 未指定代课教师时保持原调课口径：期望时间必填（审核通过要用它生成新课次）。
+        if (request.getTargetTeacherId() != null) {
+            if (request.getTargetTeacherId().equals(lesson.getTeacherId())) {
+                throw new BusinessException(400, "代课教师不能与原课次教师相同");
+            }
+            User targetTeacher = userMapper.selectById(request.getTargetTeacherId());
+            if (targetTeacher == null || !"TEACHER".equals(targetTeacher.getRoleCode())) {
+                throw new BusinessException(404, "代课教师不存在");
+            }
+            if (!Integer.valueOf(1).equals(targetTeacher.getStatus())) {
+                throw new BusinessException(409, "代课教师已停用，无法指定");
+            }
+        } else if (request.getExpectTime() == null) {
             throw new BusinessException(400, "请选择期望上课时间");
         }
+        // leaveId 仅由教师请假批量代课服务写入，客户端不可指定
+        request.setLeaveId(null);
         scheduleAdjustRequestMapper.insert(request);
         return request;
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY},
+            allEntries = true)
     public ScheduleAdjustRequest auditAdjustRequest(Long id, Integer status, Long auditorId, String remark) {
         // 校验审核状态只接受 2（通过）或 3（驳回）
         if (status == null || (status != 2 && status != 3)) {
@@ -225,7 +251,14 @@ public class AdjustRequestServiceImpl implements AdjustRequestService {
         request.setAuditRemark(remark);
 
         // 审核通过：落地新课次
-        if (status == 2) {
+        // V22：指定了代课教师时走共享代课执行器（expectTime 可空，默认继承原课次日期与开始时间）；
+        // 未指定代课教师时保持原调课逻辑 100% 不变。
+        if (status == 2 && request.getTargetTeacherId() != null) {
+            ScheduleLesson oldLesson = scheduleLessonMapper.selectById(request.getLessonId());
+            if (oldLesson == null) throw new BusinessException(404, "原课次不存在或已删除，无法完成调课");
+            substituteExecutor.executeSubstitute(oldLesson, request.getTargetTeacherId(),
+                    request.getExpectTime(), auditorId, request.getLeaveId(), request.getApplicantId());
+        } else if (status == 2) {
             // 仅审核通过时需要期望时间（用于生成新课次）
             if (request.getExpectTime() == null) {
                 throw new BusinessException(400, "调课申请缺少期望时间，无法通过");
@@ -287,7 +320,7 @@ public class AdjustRequestServiceImpl implements AdjustRequestService {
             // 【P0 修复】仅在代课场景写入 sourceLessonId。
             // 薪资核算（SalaryServiceImpl）以 sourceLessonId 是否为空作为区分主讲与代课的
             // 唯一判据（主讲 isNull / 代课 isNotNull），代课金额按 lesson_unit_price ×
-            // substitute_rate（默认 0.80）折算。此前此处无条件写入，导致调课生成的替换课次
+            // substitute_rate 折算（DB 默认 1.00，机构可按需配置系数）。此前此处无条件写入，导致调课生成的替换课次
             // 被误判为代课，主讲教师该课次少结算 20%。
             // 未来若支持指定代课教师，只需在此处设置不同的 teacherId，本分支即自动生效。
             if (isSubstitute) {

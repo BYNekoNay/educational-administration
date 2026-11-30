@@ -220,7 +220,10 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
-import * as echarts from 'echarts'
+import * as echarts from 'echarts/core'
+import { LineChart, BarChart } from 'echarts/charts'
+import { GridComponent, TooltipComponent } from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
 import { dashboardApi, statisticsApi } from '@/api/auth'
 import { ElMessage } from 'element-plus'
 import { QuestionFilled } from '@element-plus/icons-vue'
@@ -229,6 +232,9 @@ import ExportButton from '@/components/ExportButton.vue'
 import RiskWarningPanel from './components/RiskWarningPanel.vue'
 import { useAuthStore } from '@/stores/auth'
 import type { AttendanceTrendPoint, DashboardCards, LeadFunnel, LessonTrendPoint, RevenueTrendPoint, TodoBoard, TodoCategory, TodoItem } from '@/types'
+
+// 按需注册：看板只用到折线图、柱状图与基础坐标系/提示框
+echarts.use([LineChart, BarChart, GridComponent, TooltipComponent, CanvasRenderer])
 
 const authStore = useAuthStore()
 const router = useRouter()
@@ -285,6 +291,9 @@ const TODO_FALLBACK_LABELS: Record<string, string> = {
 // 加载失败静默降级隐藏区块（老后端无此接口不阻塞看板）
 const funnel = ref<LeadFunnel | null>(null)
 const funnelVisible = computed(() => !!funnel.value)
+// 后端 /admin/statistics/lead-funnel 仅放行 SUPER_ADMIN / EDU_ADMIN，
+// FINANCE 请求必然 403。按角色门控请求，避免每次进看板都产生一次静默失败。
+const canSeeFunnel = computed(() => ['SUPER_ADMIN', 'EDU_ADMIN'].includes(authStore.roleCode))
 
 const funnelSourceText = computed(() => {
   const d = funnel.value?.sourceDistribution
@@ -298,6 +307,7 @@ const funnelSourceText = computed(() => {
 })
 
 async function loadFunnel() {
+  if (!canSeeFunnel.value) return
   try {
     const res = await dashboardApi.leadFunnel()
     funnel.value = res.data || null

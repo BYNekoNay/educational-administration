@@ -21,6 +21,13 @@ public interface EnrollmentMapper extends BaseMapper<Enrollment> {
     Long selectCourseIdById(@Param("id") Long id);
 
     /**
+     * 锁定报名行（V23）：缴费/续费事务内先 FOR UPDATE 串行化同一报名的并发下单，
+     * 替代原秒级 update_time 乐观锁（同一秒内的双提交 update_time 条件会同时通过）。
+     */
+    @Select("SELECT * FROM enrollment WHERE id = #{id} AND is_deleted = 0 FOR UPDATE")
+    Enrollment selectByIdForUpdate(@Param("id") Long id);
+
+    /**
      * 按 ID 批量查询报名记录，绕过逻辑删除过滤（is_deleted）。
      * 用于利润统计：已退班/已删除的报名仍需参与退费→课程映射，否则会高估课程利润。
      */

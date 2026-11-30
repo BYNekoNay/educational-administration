@@ -107,6 +107,18 @@ export interface PaymentRecord {
   courseId?: number | null
   lessonCount: number | null
   amount: number | null
+  /** 优惠前原价（V23） */
+  originalAmount?: number | null
+  /** 优惠合计（套餐 + 优惠券，V23） */
+  discountAmount?: number | null
+  /** 赠送课时（V23） */
+  bonusLessons?: number | null
+  packageId?: number | null
+  promotionId?: number | null
+  unitPrice?: number | null
+  bizNo?: string | null
+  /** 优惠码（下单入参，V23） */
+  promotionCode?: string | null
   payType?: number
   /** 电子收据编号（RCPT-8位流水，V17） */
   receiptNo?: string | null
@@ -634,9 +646,123 @@ export interface PaymentReceipt {
   lessonCount?: number
   unitPrice?: number | null
   amount?: number
+  /** 优惠前原价（V23） */
+  originalAmount?: number | null
+  /** 优惠合计（V23） */
+  discountAmount?: number | null
+  /** 赠送课时（V23） */
+  bonusLessons?: number | null
+  packageName?: string | null
+  promotionName?: string | null
   payTypeText?: string
   payTime?: string
   status?: 'VALID' | 'INVALID'
+}
+
+/** 阶梯课时包（V23） */
+export interface CoursePackageItem {
+  id?: number
+  courseId: number
+  courseName?: string
+  name?: string
+  lessonCount: number
+  price: number
+  giftLessons?: number
+  status?: number
+}
+
+/** 优惠券（V23） */
+export interface PromotionItem {
+  id?: number
+  code: string
+  name: string
+  /** 1=满减，2=折扣，3=赠课 */
+  type: number
+  discountAmount?: number | null
+  discountRate?: number | null
+  bonusLessons?: number | null
+  minAmount?: number
+  validFrom: string
+  validTo: string
+  totalQuota?: number | null
+  perStudentLimit?: number
+  usedCount?: number
+  quotaReturnOnRefund?: number
+  status?: number
+}
+
+/** 统一计价结果（V23） */
+export interface PricingQuote {
+  courseId: number
+  purchasedLessons: number
+  originalAmount: number
+  packageDiscount: number
+  promotionDiscount: number
+  bonusLessons: number
+  totalLessons: number
+  payable: number
+  unitPrice: number
+  packageId?: number | null
+  packageName?: string | null
+  promotionId?: number | null
+  promotionCode?: string | null
+  promotionName?: string | null
+}
+
+// ==================== 财务对账（V24） ====================
+
+export interface ReconciliationPayMethod {
+  payType: number
+  payMethod: string
+  count: number
+  amount: number
+  ratio: number
+}
+
+export interface ReconciliationDailyItem {
+  date: string
+  income: number
+  refund: number
+  net: number
+}
+
+export interface ReconciliationResult {
+  mode: string
+  startDate: string
+  endDate: string
+  grossPayment: number
+  totalDiscount: number
+  totalRefund: number
+  netRevenue: number
+  paymentCount: number
+  refundCount: number
+  redemptionCount: number
+  revokedRedemptionCount: number
+  payMethodBreakdown: ReconciliationPayMethod[]
+  dailyItems: ReconciliationDailyItem[]
+}
+
+export interface AgingBucket {
+  bucket: string
+  count: number
+  amount: number
+}
+
+export interface ReceivableAgingResult {
+  status: number
+  totalCount: number
+  totalAmount: number
+  buckets: AgingBucket[]
+}
+
+export interface RenewalConversionResult {
+  windowDays: number
+  reminderCount: number
+  remindedStudents: number
+  readStudents: number
+  convertedStudents: number
+  conversionRate: number
+  convertedAmount: number
 }
 
 /** 补课安排（V18，管理端分页/家长端列表/候选课次共用） */
@@ -791,10 +917,80 @@ export interface AdjustRequestVO {
   periodId?: number | null
   periodCount?: number
   periodName?: string
+  /** V22：指定代课教师（null=普通调课） */
+  targetTeacherId?: number | null
+  targetTeacherName?: string
+  /** V22：来源教师请假单ID（非空表示教师请假批量代课） */
+  leaveId?: number | null
 }
 
-/** 自动排课请求（后端 AutoScheduleRequest） */
-export interface AutoScheduleRequest {
+/** 教师请假单（V22） */
+export interface TeacherLeaveItem {
+  id?: number
+  teacherId: number
+  teacherName?: string
+  startDate: string
+  endDate: string
+  reason: string
+  /** 1=待审核，2=全部已安排，3=已驳回，4=部分已安排，5=已关闭 */
+  status: number
+  snapshotLessonIds?: string | null
+  totalLessonCount?: number
+  resolvedLessonCount?: number
+  auditorId?: number | null
+  auditRemark?: string | null
+  lastResolvedAt?: string | null
+  createTime?: string
+}
+
+/** 候选代课教师（三级池） */
+export interface CandidateTeacher {
+  teacherId: number
+  teacherName: string
+  /** 1=精确课程，2=同学科，3=兜底 */
+  tier: number
+  tierLabel: string
+  matchedCourseName?: string | null
+  conflicted?: boolean
+  conflictText?: string | null
+}
+
+/** 请假时段内受影响课次 */
+export interface AffectedLesson {
+  lessonId: number
+  classId: number
+  className?: string
+  courseId?: number
+  courseName?: string
+  lessonDate: string
+  startTime: string
+  endTime: string
+  periodName?: string
+  classroomName?: string
+  teacherId: number
+  teacherName?: string
+  pendingAdjust: boolean
+  candidates: CandidateTeacher[]
+}
+
+/** 批量代课三段式结果 */
+export interface LeaveDispatchResult {
+  resolvedCount: number
+  skippedCount: number
+  failedCount: number
+  status: number
+  totalLessonCount: number
+  resolvedLessonCount: number
+  details: Array<{
+    lessonId: number
+    result: 'RESOLVED' | 'SKIPPED' | 'FAILED'
+    message?: string
+    substituteLessonId?: number | null
+    targetTeacherId?: number | null
+  }>
+}
+
+/** 自动排课请求（后端 AutoScheduleRequest） */export interface AutoScheduleRequest {
   classId: number
   teacherId: number
   classroomId?: number | null

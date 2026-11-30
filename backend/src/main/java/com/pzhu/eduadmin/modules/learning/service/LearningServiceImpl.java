@@ -34,6 +34,7 @@ public class LearningServiceImpl implements LearningService {
     private final AttendanceMapper attendanceMapper;
     private final ScheduleLessonMapper scheduleLessonMapper;
     private final ClassStudentMapper classStudentMapper;
+    private final com.pzhu.eduadmin.modules.file.service.FileAssetService fileAssetService;
 
     @Override
     public Page<Homework> pageHomeworks(int pageNum, int pageSize) {
@@ -45,6 +46,13 @@ public class LearningServiceImpl implements LearningService {
     public Homework createHomework(Homework homework) {
         if (homework.getLessonId() == null) throw new BusinessException(400, "课次ID不能为空");
         homeworkMapper.insert(homework);
+        // E2：教师布置的作业附件绑定到作业本身，否则家长不是上传人、会被文件鉴权拒绝
+        try {
+            fileAssetService.bind(homework.getAttachmentUrl(),
+                    com.pzhu.eduadmin.modules.file.service.FileAssetService.BIZ_HOMEWORK_ASSIGN, homework.getId());
+        } catch (Exception ignored) {
+            // 归属回填失败不影响布置作业
+        }
         return homework;
     }
 
@@ -122,23 +130,62 @@ public class LearningServiceImpl implements LearningService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public List<LearningRecord> batchCreateRecords(List<LearningRecord> records) {
+        if (records == null || records.isEmpty()) {
+            return new ArrayList<>();
+        }
         List<LearningRecord> result = new ArrayList<>();
+        List<LearningRecord> withLesson = new ArrayList<>();
+        List<LearningRecord> withoutLesson = new ArrayList<>();
+        Set<String> inputKeys = new java.util.HashSet<>();
         for (LearningRecord r : records) {
             if (r.getStudentId() == null) {
                 throw new BusinessException(400, "学情记录中学员ID不能为空");
             }
-            // 同一课次同一学员去重
-            Long exists = learningRecordMapper.selectCount(
-                    new LambdaQueryWrapper<LearningRecord>()
-                            .eq(LearningRecord::getLessonId, r.getLessonId())
-                            .eq(LearningRecord::getStudentId, r.getStudentId()));
-            if (exists == 0) {
-                try {
-                    learningRecordMapper.insert(r);
-                    result.add(r);
-                } catch (DuplicateKeyException e) {
-                    // 并发插入冲突，跳过该条记录
+            if (r.getLessonId() == null) {
+                withoutLesson.add(r);
+                continue;
+            }
+            // 批内去重：同一课次同一学员只保留第一条
+            if (inputKeys.add(r.getLessonId() + ":" + r.getStudentId())) {
+                withLesson.add(r);
+            }
+        }
+        // 一次 IN 查询已存在记录（此前逐条 selectCount + insert，15 人班 30 次往返）
+        Set<String> existingKeys = new java.util.HashSet<>();
+        if (!withLesson.isEmpty()) {
+            Set<Long> lessonIds = withLesson.stream().map(LearningRecord::getLessonId).collect(Collectors.toSet());
+            Set<Long> studentIds = withLesson.stream().map(LearningRecord::getStudentId).collect(Collectors.toSet());
+            learningRecordMapper.selectList(new LambdaQueryWrapper<LearningRecord>()
+                            .in(LearningRecord::getLessonId, lessonIds)
+                            .in(LearningRecord::getStudentId, studentIds))
+                    .forEach(r -> existingKeys.add(r.getLessonId() + ":" + r.getStudentId()));
+        }
+        List<LearningRecord> toInsert = withLesson.stream()
+                .filter(r -> !existingKeys.contains(r.getLessonId() + ":" + r.getStudentId()))
+                .toList();
+        if (!toInsert.isEmpty()) {
+            try {
+                learningRecordMapper.batchInsert(toInsert);
+                result.addAll(toInsert);
+            } catch (DuplicateKeyException e) {
+                // 并发插入冲突：逐条兜底，最大化保留可写入记录
+                for (LearningRecord r : toInsert) {
+                    try {
+                        learningRecordMapper.insert(r);
+                        result.add(r);
+                    } catch (DuplicateKeyException ignored) {
+                        // 已被并发写入，跳过
+                    }
                 }
+            }
+        }
+        // lessonId 为空的记录无法参与批量去重，保持原逐条写入语义
+        for (LearningRecord r : withoutLesson) {
+            try {
+                learningRecordMapper.insert(r);
+                result.add(r);
+            } catch (DuplicateKeyException ignored) {
+                // 并发插入冲突，跳过该条记录
             }
         }
         return result;

@@ -4,12 +4,15 @@ import com.pzhu.eduadmin.common.BusinessException;
 import com.pzhu.eduadmin.common.PageQuery;
 import com.pzhu.eduadmin.common.PageResult;
 import com.pzhu.eduadmin.common.Result;
+import com.pzhu.eduadmin.modules.enrollment.dto.ApproveAndPayRequest;
 import com.pzhu.eduadmin.modules.enrollment.entity.Enrollment;
+import com.pzhu.eduadmin.modules.enrollment.service.EnrollmentPaymentFacade;
 import com.pzhu.eduadmin.modules.enrollment.service.EnrollmentService;
 import com.pzhu.eduadmin.modules.notification.service.ParentNotifyService;
 import com.pzhu.eduadmin.security.CurrentUserHolder;
 import com.pzhu.eduadmin.security.LoginUser;
 import com.pzhu.eduadmin.security.RequireRole;
+import com.pzhu.eduadmin.security.RequirePermission;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -17,9 +20,11 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/edu/enrollments")
 @RequiredArgsConstructor
+@RequirePermission({"menu:enrollment"})
 public class EnrollmentController {
 
     private final EnrollmentService enrollmentService;
+    private final EnrollmentPaymentFacade enrollmentPaymentFacade;
     private final ParentNotifyService parentNotifyService;
 
     @GetMapping
@@ -38,6 +43,21 @@ public class EnrollmentController {
             throw new BusinessException(404, "报名记录不存在");
         }
         return Result.success(e);
+    }
+
+    /**
+     * 通过并收款（一步式办理）。
+     *
+     * <p>由 {@link EnrollmentPaymentFacade} 在单事务内完成「审核通过 + 收款入账」：
+     * 任一步失败整体回滚到待审核，不会留下 status=2 的半成品挂单。
+     * status=3 时幂等返回最近一笔缴费（alreadyPaid=true）。</p>
+     */
+    @PostMapping("/{id}/approve-and-pay")
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    public Result<java.util.Map<String, Object>> approveAndPay(
+            @PathVariable Long id,
+            @RequestBody(required = false) @Valid ApproveAndPayRequest request) {
+        return Result.success(enrollmentPaymentFacade.approveAndPay(id, request));
     }
 
     @PostMapping

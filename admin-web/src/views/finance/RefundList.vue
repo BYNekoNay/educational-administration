@@ -99,6 +99,15 @@
         <el-form-item label="退费金额">
           <el-input-number v-model="auditAmount" :min="0" :precision="2" style="width: 100%" />
         </el-form-item>
+        <!-- V23：该报名加权实收单价与已享优惠，辅助财务判断折后退费上限 -->
+        <div v-if="auditSummary" class="audit-summary">
+          <p>该报名加权实收单价：<b>¥{{ auditSummary.unitPrice }}</b> / 课时</p>
+          <p>
+            已享优惠合计：<b class="discount">¥{{ auditSummary.discount }}</b>
+            <span v-if="auditSummary.bonus > 0">，赠送课时：<b>{{ auditSummary.bonus }}</b></span>
+          </p>
+          <p class="summary-tip">退费按折后实收金额与剩余课时计算，不会按课程原价多退。</p>
+        </div>
         <p style="color:#909399;font-size:13px;margin-top:8px">通过后将自动回退课时、写入流水并联动退班</p>
       </el-form>
       <template #footer>
@@ -147,6 +156,23 @@ async function loadOptions() {
 }
 
 const auditVisible = ref(false), auditRow = ref<RefundRecord | null>(null), auditAmount = ref(0)
+
+/** 该报名加权实收单价 = 累计实付 / 累计授予课时（含赠课），以及累计已享优惠与赠课 */
+const auditSummary = computed(() => {
+  const row = auditRow.value
+  if (!row || !row.enrollmentId) return null
+  const payments = paymentList.value.filter((p: PaymentRecord) => p.enrollmentId === row.enrollmentId)
+  if (!payments.length) return null
+  const totalAmount = payments.reduce((s, p) => s + Number(p.amount || 0), 0)
+  const totalLessons = payments.reduce((s, p) => s + Number(p.lessonCount || 0), 0)
+  const discount = payments.reduce((s, p) => s + Number(p.discountAmount || 0), 0)
+  const bonus = payments.reduce((s, p) => s + Number(p.bonusLessons || 0), 0)
+  return {
+    unitPrice: totalLessons > 0 ? (totalAmount / totalLessons).toFixed(2) : '--',
+    discount: discount.toFixed(2),
+    bonus,
+  }
+})
 
 async function loadData() {
   loading.value = true
@@ -203,6 +229,8 @@ async function handleAudit(row: RefundRecord, status: number) {
     } catch { return /* 用户取消 */ }
     try { await doAudit(row.id!, 3, 0, remark) } catch (e) { showError(e, '操作失败') }
   } else {
+    // 审核弹窗需要展示该报名的加权实收单价与已享优惠，确保缴费记录已加载
+    if (paymentList.value.length === 0) await loadOptions()
     auditRow.value = row; auditAmount.value = row.amount || 0; auditVisible.value = true
   }
 }
@@ -260,4 +288,17 @@ onMounted(() => {
   font-weight: 600;
   line-height: 1.2;
 }
+.audit-summary {
+  margin: 4px 0 8px;
+  padding: 10px 12px;
+  background: #F0F9FF;
+  border: 1px solid #BAE6FD;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--neutral-500);
+}
+.audit-summary p { margin: 2px 0; line-height: 1.6; }
+.audit-summary b { color: var(--neutral-700); }
+.audit-summary .discount { color: #10B981; }
+.audit-summary .summary-tip { color: var(--neutral-400); font-size: 12px; }
 </style>

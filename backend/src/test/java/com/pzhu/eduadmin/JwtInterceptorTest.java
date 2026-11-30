@@ -4,8 +4,11 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.pzhu.eduadmin.modules.user.entity.User;
 import com.pzhu.eduadmin.modules.user.mapper.UserMapper;
+import com.pzhu.eduadmin.modules.user.service.RoleService;
+import com.pzhu.eduadmin.security.CurrentUserHolder;
 import com.pzhu.eduadmin.security.JwtInterceptor;
 import com.pzhu.eduadmin.security.JwtUtil;
+import com.pzhu.eduadmin.security.RequirePermission;
 import com.pzhu.eduadmin.security.RequireRole;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.ExpiredJwtException;
@@ -19,20 +22,25 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
 import org.springframework.web.method.HandlerMethod;
 
 import java.io.PrintWriter;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
 @DisplayName("JWT 拦截器单元测试")
 class JwtInterceptorTest {
 
     @Mock private JwtUtil jwtUtil;
     @Mock private UserMapper userMapper;
+    @Mock private RoleService roleService;
 
     @InjectMocks
     private JwtInterceptor jwtInterceptor;
@@ -50,7 +58,11 @@ class JwtInterceptorTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        CurrentUserHolder.clear();
         lenient().when(response.getWriter()).thenReturn(writer);
+        // HandlerMethod 在真实 Spring 中 beanType 恒非空；测试里统一桩成 Object，
+        // 供 @RequireRole / @RequirePermission 的类级注解回退查找返回 null
+        lenient().when(handlerMethod.getBeanType()).thenReturn((Class) Object.class);
     }
 
     @Test
@@ -197,6 +209,84 @@ class JwtInterceptorTest {
     }
 
     @Test
+    @DisplayName("RequirePermission — SUPER_ADMIN 直接放行，不查权限码")
+    void requirePermission_SuperAdminBypass() throws Exception {
+        mockValidToken("1", "admin", "SUPER_ADMIN", 0);
+        User u = new User();
+        u.setVersion(0);
+        u.setStatus(1);
+        u.setRoleCode("SUPER_ADMIN");
+        when(userMapper.selectOne(any())).thenReturn(u);
+        when(handlerMethod.getMethodAnnotation(RequirePermission.class))
+                .thenReturn(createRequirePermission("menu:user"));
+
+        boolean result = jwtInterceptor.preHandle(request, response, handlerMethod);
+
+        assertThat(result).isTrue();
+        verify(roleService, never()).getRolePermissions(anyString());
+    }
+
+    @Test
+    @DisplayName("RequirePermission — 命中已授予权限码放行")
+    void requirePermission_Granted() throws Exception {
+        mockValidToken("2", "teacher1", "TEACHER", 0);
+        User u = new User();
+        u.setVersion(0);
+        u.setStatus(1);
+        u.setRoleCode("TEACHER");
+        when(userMapper.selectOne(any())).thenReturn(u);
+        when(handlerMethod.getMethodAnnotation(RequirePermission.class))
+                .thenReturn(createRequirePermission("menu:student", "menu:course"));
+        when(roleService.getRolePermissions("TEACHER")).thenReturn(List.of("menu:student"));
+
+        boolean result = jwtInterceptor.preHandle(request, response, handlerMethod);
+
+        assertThat(result).isTrue();
+        verify(roleService).getRolePermissions("TEACHER");
+    }
+
+    @Test
+    @DisplayName("RequirePermission — 缺少权限码返回真实 HTTP 403 且不注入当前用户")
+    void requirePermission_DeniedReturnsReal403() throws Exception {
+        mockValidToken("4", "finance", "FINANCE", 0);
+        User u = new User();
+        u.setVersion(0);
+        u.setStatus(1);
+        u.setRoleCode("FINANCE");
+        when(userMapper.selectOne(any())).thenReturn(u);
+        when(handlerMethod.getMethodAnnotation(RequirePermission.class))
+                .thenReturn(createRequirePermission("menu:user"));
+        when(roleService.getRolePermissions("FINANCE")).thenReturn(List.of("menu:payment"));
+
+        java.io.StringWriter sw = new java.io.StringWriter();
+        when(response.getWriter()).thenReturn(new PrintWriter(sw));
+
+        boolean result = jwtInterceptor.preHandle(request, response, handlerMethod);
+
+        assertThat(result).isFalse();
+        verify(response).setStatus(403);
+        assertThat(sw.toString()).contains("\"code\":403").contains("权限不足");
+        // 权限校验必须在 CurrentUserHolder.set() 之前完成，避免 ThreadLocal 泄漏
+        assertThat(CurrentUserHolder.get()).isNull();
+    }
+
+    @Test
+    @DisplayName("无 RequirePermission 注解 — 跳过权限码校验")
+    void requirePermission_NoAnnotationSkip() throws Exception {
+        mockValidToken("2", "teacher1", "TEACHER", 0);
+        User u = new User();
+        u.setVersion(0);
+        u.setStatus(1);
+        u.setRoleCode("TEACHER");
+        when(userMapper.selectOne(any())).thenReturn(u);
+
+        boolean result = jwtInterceptor.preHandle(request, response, handlerMethod);
+
+        assertThat(result).isTrue();
+        verify(roleService, never()).getRolePermissions(anyString());
+    }
+
+    @Test
     @DisplayName("afterCompletion 清除 CurrentUserHolder")
     void afterCompletion() throws Exception {
         jwtInterceptor.afterCompletion(request, response, handlerMethod, null);
@@ -290,6 +380,13 @@ class JwtInterceptorTest {
     private RequireRole createRequireRole(String... values) {
         return new RequireRole() {
             @Override public Class<? extends java.lang.annotation.Annotation> annotationType() { return RequireRole.class; }
+            @Override public String[] value() { return values; }
+        };
+    }
+
+    private RequirePermission createRequirePermission(String... values) {
+        return new RequirePermission() {
+            @Override public Class<? extends java.lang.annotation.Annotation> annotationType() { return RequirePermission.class; }
             @Override public String[] value() { return values; }
         };
     }

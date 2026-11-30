@@ -66,6 +66,25 @@ class StatisticsServiceTest {
         TableInfoHelper.initTableInfo(asst, ClassGroup.class);
         TableInfoHelper.initTableInfo(asst, Organization.class);
         TableInfoHelper.initTableInfo(asst, Enrollment.class);
+        TableInfoHelper.initTableInfo(asst, PaymentRecord.class);
+        TableInfoHelper.initTableInfo(asst, RefundRecord.class);
+    }
+
+    @Test
+    @DisplayName("看板营收：退费按 audit_time 归属（收付实现制，与对账单同源）")
+    void revenueUsesAuditTime() {
+        when(paymentRecordMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of());
+        when(refundRecordMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of());
+
+        BigDecimal revenue = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                statisticsService, "sumPaymentRevenue",
+                java.time.LocalDate.of(2026, 11, 1), java.time.LocalDate.of(2026, 11, 30));
+
+        assertThat(revenue).isEqualByComparingTo(BigDecimal.ZERO);
+        org.mockito.ArgumentCaptor<LambdaQueryWrapper<RefundRecord>> captor =
+                org.mockito.ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+        verify(refundRecordMapper).selectList(captor.capture());
+        assertThat(captor.getValue().getSqlSegment()).contains("audit_time");
     }
 
     @Test

@@ -35,6 +35,9 @@ public class RefundRecord {
     /** 审核备注（驳回原因 / 通过附言），V14 新增 */
     private String auditRemark;
 
+    /** 退费审核时间（收付实现制对账基准，V24） */
+    private LocalDateTime auditTime;
+
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createTime;
 

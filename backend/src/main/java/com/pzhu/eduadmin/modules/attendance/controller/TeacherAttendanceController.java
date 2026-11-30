@@ -113,6 +113,8 @@ public class TeacherAttendanceController {
         request.setLessonId(lessonId);
         request.setApplicantId(CurrentUserHolder.get().getUserId());
         request.setStatus(1);
+        // leave_id 仅由教师请假批量代课服务写入，禁止客户端伪造来源
+        request.setLeaveId(null);
         return Result.success(scheduleService.createAdjustRequest(request));
     }
 

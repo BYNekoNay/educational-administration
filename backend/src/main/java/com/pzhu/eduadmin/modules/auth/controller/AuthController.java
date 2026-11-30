@@ -38,6 +38,7 @@ public class AuthController {
             "/api/export/payments", java.util.Set.of("SUPER_ADMIN", "FINANCE"),
             "/api/export/lesson-flows", java.util.Set.of("SUPER_ADMIN", "FINANCE"),
             "/api/export/salaries", java.util.Set.of("SUPER_ADMIN", "FINANCE"),
+            "/api/export/reconciliation", java.util.Set.of("SUPER_ADMIN", "FINANCE"),
             "/api/export/risk-students", java.util.Set.of("SUPER_ADMIN", "EDU_ADMIN", "FINANCE"));
 
     @PostMapping("/login")

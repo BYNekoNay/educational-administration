@@ -121,14 +121,24 @@ export function uploadFile(filePath) {
           return
         }
         if (res.statusCode < 200 || res.statusCode >= 300) {
-          const err = new Error(getErrorMessage({ statusCode: res.statusCode }, '上传失败'))
+          const msg = getErrorMessage({ statusCode: res.statusCode }, '上传失败')
+          // 与业务错误一致：统一在此提示并标记已处理，调用页 catch 不再重复弹窗
+          uni.showToast({ title: msg, icon: 'none' })
+          const err = new Error(msg)
           err._handled = true
           reject(err)
           return
         }
         try {
           const data = typeof res.data === 'string' ? JSON.parse(res.data) : res.data
-          if (data.code !== 0) throw new Error(data.message || '上传失败')
+          if (data.code !== 0) {
+            const msg = data.message || '上传失败'
+            // 统一在此提示并标记已处理，调用页 catch 不再重复弹窗
+            uni.showToast({ title: msg, icon: 'none' })
+            const err = new Error(msg)
+            err._handled = true
+            throw err
+          }
           resolve(data.data.url)
         } catch (error) {
           reject(error)
@@ -148,11 +158,27 @@ export function downloadProtectedFile(url) {
       url: BASE_URL + protectedUrl,
       header: { Authorization: token ? `Bearer ${token}` : '' },
       success(result) {
+        const headers = result.header || {}
+        const contentType = String(headers['content-type'] || headers['Content-Type'] || '')
+        // 后端业务异常是 HTTP 200 + JSON（GlobalExceptionHandler 不设状态码），
+        // 若直接当文件 resolve，会把错误 JSON 塞给 <image> 导致静默裂图。
+        if (result.statusCode === 200 && contentType.includes('application/json')) {
+          uni.showToast({ title: '附件无权访问', icon: 'none' })
+          const err = new Error('附件无权访问')
+          err._handled = true
+          reject(err)
+          return
+        }
         if (result.statusCode === 200) {
           resolve(result.tempFilePath)
         } else if (result.statusCode === 401) {
           handleUnauthorized()
           const err = new Error('登录已过期')
+          err._handled = true
+          reject(err)
+        } else if (result.statusCode === 403) {
+          uni.showToast({ title: '无权访问该附件', icon: 'none' })
+          const err = new Error('无权访问该附件')
           err._handled = true
           reject(err)
         } else {

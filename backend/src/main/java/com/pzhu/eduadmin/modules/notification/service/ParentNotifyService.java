@@ -10,8 +10,11 @@ import com.pzhu.eduadmin.modules.finance.entity.PaymentRecord;
 import com.pzhu.eduadmin.modules.finance.entity.RefundRecord;
 import com.pzhu.eduadmin.modules.finance.mapper.LessonAccountMapper;
 import com.pzhu.eduadmin.modules.course.mapper.ClassGroupMapper;
+import com.pzhu.eduadmin.modules.course.mapper.ClassStudentMapper;
 import com.pzhu.eduadmin.modules.exam.entity.ExamSignup;
+import com.pzhu.eduadmin.modules.learning.entity.ClassMoment;
 import com.pzhu.eduadmin.modules.learning.entity.HomeworkSubmission;
+import com.pzhu.eduadmin.modules.learning.entity.StudentGrowthReport;
 import com.pzhu.eduadmin.modules.lead.entity.TrialBooking;
 import com.pzhu.eduadmin.modules.student.dto.MakeupVO;
 import com.pzhu.eduadmin.modules.student.entity.StudentStatusLog;
@@ -51,6 +54,7 @@ public class ParentNotifyService {
     private final ParentStudentMapper parentStudentMapper;
     private final ScheduleLessonMapper scheduleLessonMapper;
     private final ClassGroupMapper classGroupMapper;
+    private final ClassStudentMapper classStudentMapper;
     private final LessonAccountMapper lessonAccountMapper;
     private final EntityNameResolver nameResolver;
 
@@ -159,6 +163,37 @@ public class ParentNotifyService {
             log.warn("报名审核通知发送失败, enrollmentId={}, status={}",
                     enrollment == null ? null : enrollment.getId(),
                     enrollment == null ? null : enrollment.getStatus(), e);
+        }
+    }
+
+    // ==================== 3b. 报名通过并收款 ====================
+
+    /**
+     * 「通过并收款」完成后通知家长。
+     *
+     * <p>与 {@link #notifyEnrollmentAudit} 的"请在 24 小时内完成缴费"文案严格区分：
+     * 本场景款项已入账，再发催缴文案会误导家长。dedupeKey 不含日期，
+     * 同一报名只投递一次。</p>
+     */
+    public void notifyEnrollmentPaid(Enrollment enrollment, PaymentRecord payment) {
+        if (enrollment == null || enrollment.getId() == null || payment == null) {
+            return;
+        }
+        try {
+            String courseName = nameResolver.getCourseName(enrollment.getCourseId());
+            String lessonCount = payment.getLessonCount() != null
+                    ? payment.getLessonCount().stripTrailingZeros().toPlainString() : "0";
+            String amount = payment.getAmount() != null ? payment.getAmount().toPlainString() : "0";
+            String content = "您报名的课程「" + courseName + "」已完成报名与缴费，共 "
+                    + lessonCount + " 课时，实付 ¥" + amount + "。";
+            List<Long> recipients = enrollment.getParentUserId() != null
+                    ? List.of(enrollment.getParentUserId())
+                    : boundParentIds(enrollment.getStudentId());
+            notifyParents(recipients, "ENROLLMENT_PAID", "报名缴费完成", content,
+                    enrollment.getId(), "ENROLL_PAID:" + enrollment.getId() + ":");
+        } catch (Exception e) {
+            log.warn("报名缴费完成通知发送失败, enrollmentId={}",
+                    enrollment == null ? null : enrollment.getId(), e);
         }
     }
 
@@ -393,6 +428,110 @@ public class ParentNotifyService {
         }
     }
 
+    // ==================== 4f. 课堂瞬间（V21） ====================
+
+    /**
+     * 教师发布课堂瞬间后，通知该班级在读学员的全部绑定家长。
+     * dedupeKey 以瞬间 ID 幂等：同一瞬间即使客户端重试/重复提交也只投递一次。
+     */
+    public void notifyClassMoment(ClassMoment moment) {
+        if (moment == null || moment.getId() == null || moment.getClassId() == null) {
+            return;
+        }
+        try {
+            String className = moment.getClassName() != null && !moment.getClassName().isBlank()
+                    ? moment.getClassName() : nameResolver.getClassName(moment.getClassId());
+            List<Long> studentIds = classStudentMapper.selectList(
+                            new LambdaQueryWrapper<com.pzhu.eduadmin.modules.course.entity.ClassStudent>()
+                                    .eq(com.pzhu.eduadmin.modules.course.entity.ClassStudent::getClassId,
+                                            moment.getClassId())
+                                    .eq(com.pzhu.eduadmin.modules.course.entity.ClassStudent::getStatus, 1))
+                    .stream()
+                    .map(com.pzhu.eduadmin.modules.course.entity.ClassStudent::getStudentId)
+                    .filter(java.util.Objects::nonNull)
+                    .distinct()
+                    .toList();
+            List<Long> parentIds = studentIds.isEmpty() ? List.of()
+                    : parentStudentMapper.selectList(new LambdaQueryWrapper<ParentStudent>()
+                                    .in(ParentStudent::getStudentId, studentIds))
+                            .stream()
+                            .map(ParentStudent::getParentUserId)
+                            .filter(java.util.Objects::nonNull)
+                            .distinct()
+                            .toList();
+            String excerpt = moment.getContent() != null && moment.getContent().length() > 40
+                    ? moment.getContent().substring(0, 40) + "…" : moment.getContent();
+            String content = "老师发布了「" + className + "」的新课堂瞬间"
+                    + (excerpt != null && !excerpt.isBlank() ? "：" + excerpt : "")
+                    + "，可前往「课堂瞬间」查看。";
+            notifyParents(parentIds, "CLASS_MOMENT", "新课堂瞬间", content,
+                    moment.getId(), "CLASS_MOMENT:" + moment.getId() + ":");
+        } catch (Exception e) {
+            log.warn("课堂瞬间通知发送失败, momentId={}", moment == null ? null : moment.getId(), e);
+        }
+    }
+
+    // ==================== 4g. 阶段成长报告发布（V21） ====================
+
+    /**
+     * 成长报告发布后通知绑定家长。
+     * dedupeKey 含 reportId + version：重算后再次发布可再次提醒，同版本重复发布不重复打扰。
+     */
+    public void notifyGrowthReportPublished(StudentGrowthReport report) {
+        if (report == null || report.getId() == null || report.getStudentId() == null) {
+            return;
+        }
+        try {
+            String studentName = nameResolver.getStudentName(report.getStudentId());
+            String periodText;
+            if (Integer.valueOf(2).equals(report.getPeriodType())) {
+                periodText = report.getPeriodStart() + " 至 " + report.getPeriodEnd();
+            } else if (report.getPeriodStart() != null) {
+                periodText = report.getPeriodStart().getYear() + "年"
+                        + report.getPeriodStart().getMonthValue() + "月";
+            } else {
+                periodText = "本周期";
+            }
+            String content = "学员「" + studentName + "」的 " + periodText
+                    + " 阶段成长报告已发布，可在「成长报告」中查看出勤、课时、考级与作业统计及教师总评。";
+            int version = report.getVersion() != null ? report.getVersion() : 1;
+            notifyParents(boundParentIds(report.getStudentId()), "GROWTH_REPORT",
+                    "成长报告已发布", content, report.getId(),
+                    "GROWTH_REPORT:" + report.getId() + ":V" + version + ":");
+        } catch (Exception e) {
+            log.warn("成长报告发布通知发送失败, reportId={}", report == null ? null : report.getId(), e);
+        }
+    }
+
+    // ==================== 4h. 代课教师变更（V22） ====================
+
+    /**
+     * 代课安排（单节课指定代课教师 / 教师请假批量代课）后，通知受影响班级在读学员家长。
+     * dedupeKey 以新课次 ID + 请假单 ID 幂等：同一次代课重放不重复打扰。
+     */
+    public void notifySubstitute(ScheduleLesson oldLesson, ScheduleLesson newLesson, Long leaveId) {
+        if (oldLesson == null || newLesson == null || newLesson.getId() == null
+                || newLesson.getClassId() == null) {
+            return;
+        }
+        try {
+            String className = nameResolver.getClassName(newLesson.getClassId());
+            String oldTeacherName = nameResolver.getUserDisplayName(oldLesson.getTeacherId());
+            String newTeacherName = nameResolver.getUserDisplayName(newLesson.getTeacherId());
+            String time = newLesson.getLessonDate() + " "
+                    + (newLesson.getStartTime() != null ? newLesson.getStartTime() : "")
+                    + "-" + (newLesson.getEndTime() != null ? newLesson.getEndTime() : "");
+            String content = "「" + className + "」" + time + " 的课程教师由「" + oldTeacherName
+                    + "」变更为「" + newTeacherName + "」，课程时间不变，请提醒孩子按时到课。";
+            notifyParents(boundParentIdsOfClass(newLesson.getClassId()), "LESSON_SUBSTITUTE",
+                    "课程教师变更通知", content, newLesson.getId(),
+                    "SUBSTITUTE:" + newLesson.getId() + ":L" + (leaveId != null ? leaveId : 0) + ":");
+        } catch (Exception e) {
+            log.warn("代课教师变更通知发送失败, lessonId={}",
+                    newLesson == null ? null : newLesson.getId(), e);
+        }
+    }
+
     // ==================== 4. 退费审核 ====================
 
     /** 退费审核（通过/驳回）后，通知学员绑定的全部家长。内容：退费金额、审核结果、审核备注。 */
@@ -422,6 +561,32 @@ public class ParentNotifyService {
     }
 
     // ==================== 内部工具 ====================
+
+    /** 班级在读学员绑定的全部家长 userId（去重）。 */
+    private List<Long> boundParentIdsOfClass(Long classId) {
+        if (classId == null) {
+            return Collections.emptyList();
+        }
+        List<Long> studentIds = classStudentMapper.selectList(
+                        new LambdaQueryWrapper<com.pzhu.eduadmin.modules.course.entity.ClassStudent>()
+                                .eq(com.pzhu.eduadmin.modules.course.entity.ClassStudent::getClassId, classId)
+                                .eq(com.pzhu.eduadmin.modules.course.entity.ClassStudent::getStatus, 1))
+                .stream()
+                .map(com.pzhu.eduadmin.modules.course.entity.ClassStudent::getStudentId)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList();
+        if (studentIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return parentStudentMapper.selectList(new LambdaQueryWrapper<ParentStudent>()
+                        .in(ParentStudent::getStudentId, studentIds))
+                .stream()
+                .map(ParentStudent::getParentUserId)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList();
+    }
 
     /** 学员绑定的全部家长 userId（去重）。 */
     private List<Long> boundParentIds(Long studentId) {
