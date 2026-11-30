@@ -50,10 +50,14 @@ the deployment `.env`. Database and uploads are not changed.
 
 - `PUBLIC_BASE_URL`: externally reachable origin, without a trailing path.
 - `EXPECTED_IMAGE_TAG`: immutable Git commit SHA or approved release tag.
-- `EXPECTED_SCHEMA_VERSION`: current repository migration version (`14`). Keep
-  this in step with the newest file in
-  `backend/src/main/resources/db/migration` — adding a migration without bumping
-  the expected version makes the gate fail with "Expected Flyway version …, got …".
+- `EXPECTED_SCHEMA_VERSION`: repository schema version. It is **resolved
+  automatically** from the newest `backend/src/main/resources/db/migration/V*.sql`
+  using numeric sorting (`sort -n`, so V19 wins over V9). The GitHub workflow
+  resolves it in the "Resolve expected schema version" step and passes it through
+  `$GITHUB_OUTPUT`; `release-production.sh` falls back to the same scan when run
+  from the repository. Current value: `19`. If the migration directory is not
+  present (a release host that only receives `deploy/`), the variable must be
+  passed explicitly — the gate aborts rather than guessing a version.
 - `SMOKE_PASSWORD_FILE` and optional role-specific smoke usernames consumed by
   `acceptance_test.sh`; the workflow creates a mode-600 file from the protected
   GitHub Environment secret.

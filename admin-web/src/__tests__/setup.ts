@@ -2,18 +2,24 @@ import { vi } from 'vitest'
 import { config } from '@vue/test-utils'
 import { ElLink, ElDivider, ElTag, ElLoading } from 'element-plus'
 
-// ---- Mock echarts (avoids jsdom canvas errors) ----
+// ---- Mock echarts（按需引入版：core/charts/components/renderers 四个入口都要打桩）----
+// 业务代码使用 echarts/core + 显式 use()，只 mock 'echarts' 不再命中；
+// charts/components/renderers 仅导出注册对象，mock 成空对象即可避免加载 zrender 实现。
 const echartsMock = {
   init: () => ({
     setOption: vi.fn(),
     resize: vi.fn(),
     dispose: vi.fn(),
   }),
+  use: vi.fn(),
 }
-vi.mock('echarts', () => ({
+vi.mock('echarts/core', () => ({
   default: echartsMock,
   ...echartsMock,
 }))
+vi.mock('echarts/charts', () => ({ LineChart: {}, BarChart: {} }))
+vi.mock('echarts/components', () => ({ GridComponent: {}, TooltipComponent: {} }))
+vi.mock('echarts/renderers', () => ({ CanvasRenderer: {} }))
 
 // ---- Mock ElementPlus ElMessage / ElMessageBox ----
 vi.mock('element-plus', async () => {

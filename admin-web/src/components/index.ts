@@ -4,7 +4,6 @@ export { default as DataTable } from './DataTable.vue'
 export { default as FormDialog } from './FormDialog.vue'
 export { default as ScheduleCalendar } from './ScheduleCalendar.vue'
 export { default as UploadFile } from './UploadFile.vue'
-export { default as ChartPanel } from './ChartPanel.vue'
 export { default as ExportButton } from './ExportButton.vue'
 
 export * from './types'

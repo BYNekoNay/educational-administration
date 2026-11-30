@@ -29,15 +29,12 @@ env:
   BACKEND_IMAGE: ${{ secrets.ACR_REGISTRY }}/${{ secrets.ACR_NAMESPACE }}/educational-administration-backend
   WEB_IMAGE: ${{ secrets.ACR_REGISTRY }}/${{ secrets.ACR_NAMESPACE }}/educational-administration-web
   IMAGE_TAG: ${{ inputs.image_tag || github.sha }}
-  # Repository migrations currently terminate at V9 (V9 adds the M1/M2/M3
-  # performance indexes); mirrors the default in
-  # deploy/scripts/release-production.sh. Used to populate TARGET_SCHEMA_VERSION
-  # in the rollback snapshot.
-  EXPECTED_SCHEMA_VERSION: "9"
+  # EXPECTED_SCHEMA_VERSION 不再写死：由 deploy job 的
+  # "Resolve expected schema version" step 扫描迁移目录后经 $GITHUB_OUTPUT 透传。
 
 jobs:
   test:
-    name: Run backend and admin-web tests
+    name: Run backend, admin-web and mobile tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -59,6 +56,15 @@ jobs:
       - name: Admin-web tests (vitest run)
         working-directory: admin-web
         run: npm ci && npm test
+      - name: Set up Node.js (mobile)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: mobile-uniapp/package-lock.json
+      - name: Mobile tests (vitest run)
+        working-directory: mobile-uniapp
+        run: npm ci && npx vitest run
 
   publish-images:
     name: Build and publish images
@@ -92,6 +98,21 @@ jobs:
     environment: ${{ inputs.environment }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Resolve expected schema version
+        id: schema
+        # 与 release-production.sh 同一套规则：sed 提版本号 + sort -n 数值排序。
+        # 必须用 sort -n：字典序会把 V9 排在 V19 之后，导致门禁拿旧版本号。
+        run: |
+          set -euo pipefail
+          version="$(ls backend/src/main/resources/db/migration/V*.sql \
+            | sed -E 's#.*/V([0-9]+)__.*#\1#' \
+            | sort -n | tail -1)"
+          if [[ ! "$version" =~ ^[0-9]+$ ]]; then
+            echo "::error::Cannot resolve schema version from backend/src/main/resources/db/migration"
+            exit 1
+          fi
+          echo "Resolved EXPECTED_SCHEMA_VERSION=$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Configure SSH
         env:
           DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
@@ -148,6 +169,7 @@ jobs:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          EXPECTED_SCHEMA_VERSION: ${{ steps.schema.outputs.version }}
         run: |
           snapshot_output="$RUNNER_TEMP/release-snapshot-output.txt"
           ssh "$DEPLOY_USER@$DEPLOY_HOST" \
@@ -275,6 +297,7 @@ jobs:
           DEPLOY_SITE_ADDRESS: ${{ secrets.DEPLOY_SITE_ADDRESS }}
           DEPLOY_SMOKE_SCHEME: ${{ secrets.DEPLOY_SMOKE_SCHEME }}
           DEPLOY_SMOKE_PASSWORD: ${{ secrets.DEPLOY_SMOKE_PASSWORD }}
+          EXPECTED_SCHEMA_VERSION: ${{ steps.schema.outputs.version }}
         run: |
           set -euo pipefail
           # B3: an empty smoke password is rejected before any deployment action

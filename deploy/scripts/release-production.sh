@@ -9,7 +9,7 @@ COMPOSE_FILE="${COMPOSE_FILE:-$DEPLOY_DIR/docker-compose.yml}"
 ENV_FILE="${ENV_FILE:-$DEPLOY_DIR/.env}"
 PUBLIC_BASE_URL="${PUBLIC_BASE_URL:?PUBLIC_BASE_URL is required}"
 EXPECTED_IMAGE_TAG="${EXPECTED_IMAGE_TAG:?EXPECTED_IMAGE_TAG is required}"
-EXPECTED_SCHEMA_VERSION="${EXPECTED_SCHEMA_VERSION:-19}"
+EXPECTED_SCHEMA_VERSION="${EXPECTED_SCHEMA_VERSION:-}"
 EVIDENCE_ROOT="${RELEASE_EVIDENCE_DIR:-$DEPLOY_DIR/release-evidence}"
 INVARIANTS_SQL="${INVARIANTS_SQL:-$DEPLOY_DIR/verify_high_value_invariants.sql}"
 ACCEPTANCE_SCRIPT="${ACCEPTANCE_SCRIPT:-$DEPLOY_DIR/acceptance_test.sh}"
@@ -72,9 +72,37 @@ collect_evidence() {
 }
 trap 'collect_evidence $?' ERR
 
-for command_name in docker curl grep awk sed date mkdir chmod seq sleep tr tee bash; do
+for command_name in docker curl grep awk sed sort tail date mkdir chmod seq sleep tr tee bash; do
   command -v "$command_name" >/dev/null 2>&1 || die "Required command is unavailable: $command_name"
 done
+
+# 版本号默认值从迁移目录动态解析：必须用 sort -n 做数值排序，
+# 否则字典序会把 V9 排在 V19 之后（取到过期版本，门禁必然失败）。
+# 远端发布机只上传 deploy/ 与 sql/，通常没有 backend/ 源码，
+# 因此找不到迁移目录时要求显式传入 EXPECTED_SCHEMA_VERSION（CI 会传入解析结果）。
+resolve_schema_version() {
+  local dir version
+  local -a files
+  for dir in \
+    "$SCRIPT_DIR/../../backend/src/main/resources/db/migration" \
+    "$DEPLOY_DIR/../backend/src/main/resources/db/migration" \
+    "$DEPLOY_DIR/migration"; do
+    [[ -d "$dir" ]] || continue
+    files=("$dir"/V*.sql)
+    [[ -e "${files[0]}" ]] || continue
+    version="$(printf '%s\n' "${files[@]}" | sed -E 's#.*/V([0-9]+)__.*#\1#' | sort -n | tail -1)"
+    if [[ -n "$version" ]]; then
+      printf '%s\n' "$version"
+      return 0
+    fi
+  done
+  return 1
+}
+
+if [[ -z "$EXPECTED_SCHEMA_VERSION" ]]; then
+  EXPECTED_SCHEMA_VERSION="$(resolve_schema_version)" \
+    || die "EXPECTED_SCHEMA_VERSION is required: backend migration directory not found; pass it explicitly"
+fi
 docker compose version >/dev/null 2>&1 || die "Docker Compose v2 is required"
 [[ -f "$COMPOSE_FILE" && ! -L "$COMPOSE_FILE" ]] || die "Compose file is missing or unsafe: $COMPOSE_FILE"
 [[ -f "$ENV_FILE" && ! -L "$ENV_FILE" ]] || die "Compose dotenv file is missing or unsafe: $ENV_FILE"
