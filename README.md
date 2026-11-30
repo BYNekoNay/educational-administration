@@ -109,7 +109,7 @@ npm run build:h5
 
 ## 数据库
 
-共 **50 张表**，覆盖 9 个业务模块；Flyway 迁移 **V6~V24**（基线 V5，发布门禁 `EXPECTED_SCHEMA_VERSION=24`）：
+共 **52 张表**，覆盖 9 个业务模块；Flyway 迁移 **V6~V27**（基线 V5，发布门禁 `EXPECTED_SCHEMA_VERSION=27`）：
 
 | 模块 | 核心表 |
 |------|--------|
@@ -121,7 +121,7 @@ npm run build:h5
 | 课时流水 | lesson_account, lesson_flow |
 | 财务薪资 | payment_record, refund_record, teacher_course, salary_rule, teacher_salary, salary_adjustment, course_package, promotion, promotion_redemption |
 | 考级通知 | exam_level, exam_signup, notice, notification |
-| 运营管理 | statistics_snapshot, student_risk_followup, operation_log, organization, file_asset |
+| 运营管理 | statistics_snapshot, student_risk_followup, student_risk_followup_log, operation_log, organization, sys_config, file_asset |
 
 > ⚠️ 结构变更双轨制：`sql/schema.sql` 与 Flyway 迁移、集成测试 `schema-h2.sql`、发布门禁 `EXPECTED_SCHEMA_VERSION` 四处必须同步，详见 `docs/10-数据库规范.md`。
 
@@ -135,7 +135,7 @@ mvn test
 ```
 
 - 测试框架：JUnit 5 + Mockito + AssertJ
-- 测试数量：**732 个**，0 失败。构成：单元测试（含 Excel 批量导入 9 例、潜客线索与试听 17 例、学员停复课/转班/补课 18 例、家长续费与电子收据 11 例、作业提交批改/证书 44 例、教师请假与批量代课 14 例、统一计价与优惠核销 21 例、财务对账/账龄/续费转化/流式导出 11 例等）+ 20 个 H2 真实数据库集成测试（报名缴费链路、考勤扣课时、退费回冲与唯一约束、智能排课、课时人工调整幂等、家长自助绑定）
+- 测试数量：**762 个**，0 失败。构成：单元测试（含 Excel 批量导入 9 例、潜客线索与试听 17 例、学员停复课/转班/补课 18 例、家长续费与电子收据 11 例、作业提交批改/证书 44 例、教师请假与批量代课 14 例、统一计价与优惠核销 21 例、财务对账/账龄/续费转化/流式导出 11 例、系统参数/登录审计/日志对象反查 9 例等）+ 20 个 H2 真实数据库集成测试（报名缴费链路、考勤扣课时、退费回冲与唯一约束、智能排课、课时人工调整幂等、家长自助绑定）
 - Service 层覆盖率：100%（核心业务 Service 均有专属测试）
 
 ### 前端测试（管理后台）
@@ -146,7 +146,7 @@ npx vitest --run
 ```
 
 - 测试框架：Vitest + @vue/test-utils
-- 测试数量：26 文件 124 测试，0 失败
+- 测试数量：26 文件 126 测试，0 失败
 
 ### 移动端测试（mobile-uniapp）
 
@@ -156,7 +156,7 @@ npx vitest run
 ```
 
 - 测试框架：Vitest
-- 测试数量：5 文件 33 测试（报名快照决策逻辑 + 课表摘要/请假状态/未读角标纯函数），0 失败
+- 测试数量：6 文件 38 测试（报名快照决策逻辑 + 课表摘要/请假状态/未读角标/图片批次纯函数），0 失败
 
 ### 验收测试
 
@@ -208,7 +208,7 @@ educational-administration/
 
 - **版本号**：v1.3.0（交付收口 2026-11-30）
 - **环境**：JDK 17 | MySQL 8.0 | Node.js 22 | Maven 3.9
-- **测试统计**：后端 **732** 通过 | 管理端 126 通过 | 移动端 38 通过
+- **测试统计**：后端 **762** 通过 | 管理端 126 通过 | 移动端 38 通过
 - **生产化能力**（v1.1.0 新增）：Flyway 版本化迁移（V6/V7）、加密备份/恢复/演练、发布门禁 + 镜像回退、业务可观测性（actuator/Prometheus/关联 ID/JSON 日志）、H5 报名决策快照（If-Match 一致性）、上传内容校验（Content-Type + 魔数）、CI 测试门禁 + 登录冒烟、生产配置启动校验
 - **v1.2.0 新增**：Flyway V8（流失预警跟进表）、排课可视化拖拽快速调课（原生 DnD + CAS 防并发覆盖）、流失预警五因子引擎 + 学员级待办清单（跟进闭环/Excel 导出）、SSE 长连加固（心跳/nginx 流式）+ 通知外发通道抽象、运营看板按角色隔离
 - **v1.3.0 新增**（移动端补齐）：教师端学员请假审批（本班待审列表 → 通过/驳回+备注，教务兜底不变）、课表主 Tab 真实化（今日+未来 7 天紧凑摘要，家长/教师角色自适应）、教师课表富信息（课程/班级/教室名/时间/状态，按日分组+今日高亮）、消息未读角标（tabBar 红点 + 未读 N 条）、家长学情上下文（考勤行展示"班级 日期 时间"替代裸课次 ID）；后端 `/api/teacher/lessons` 补 classroomName 回填
@@ -248,6 +248,18 @@ educational-administration/
   - **防 OOM 月度导出**：`GET /api/export/reconciliation` 复用一次性下载票据直链，`SXSSFWorkbook` + 临时文件 + `Content-Length` 流式回写，先 count 超 50,000 行直接 400，finally 删除临时文件（不二次拷贝到内存）
   - **N+1 顺修**：学情批量写入改为一次 IN 查询已存在记录 + 自定义批量 INSERT（15 人班由 30 次往返降为 2 次），并发撞键逐条兜底
   - **管理端**：新增「财务对账」页（日结/月结切换、核心指标卡、支付方式/按日明细、应收账龄与续费转化 Tab、月度对账单直链导出）；`notification` 增加 `(type, related_id, create_time)` 复合索引支撑续费转化查询
+- **2026-11-30 Phase A 断层收口（V25，数据库保持 50 表）**：
+  - **教室预约**：新增取消预约与状态/日期筛选，取消后释放时段；**排课时段引用保护**（被课次引用的时段禁止删除/改期）
+  - **教师公告与通知**：教师可发布班级公告；通知中心新增「全部已读」；调课审核写入 `ADJUST_AUDIT` 通知类型；H5 通知支持点击直达对应业务页
+  - **教师插班补课**：教师端独立补课签到（`completed_by` 记录执行人），补课完成写 `MAKEUP_COMPLETED` 通知并防重复签到
+- **2026-11-30 教学成果中心 + 潜客回访待办 + 风险跟进流水（V26，数据库 50 → 51 表）**：
+  - **教学成果中心**（`TeachingHub`）：按班级/周期聚合课堂瞬间、成长报告、作业批改与考级成果，管理端「教学成果中心」页与教师端投稿入口打通
+  - **潜客到期回访待办**：`lead_info.next_follow_time` 到期自动进入待办工作台，支持一键回访登记并自动推进线索阶段
+  - **风险跟进流水**（`student_risk_followup_log`）：每次跟进记录归因、动作与结果，形成学员风险完整时间线；管理端风险面板新增归因与历史抽屉
+- **2026-11-30 系统业务参数可配 + 登录与全业务审计 + 操作日志对象反查（V27，数据库 51 → 52 表）**：
+  - **系统业务参数**（`sys_config`）：报名留位 24h、课时账户默认 1 年、低课时阈值 3 节、到期提醒 7 天、上课提醒 120/30 分钟共 6 项参数在线可配（`GET /api/admin/configs`、`PUT /api/admin/configs/{key}`，仅超管可改），后端以 `ConcurrentHashMap` 缓存并精确刷新，5 处业务硬编码全部改为读配置且默认值保持一致
+  - **登录与全业务审计**：`operation_log` 新增 `operator_name` 快照与 `idx_target(target_type,target_id)`；登录成功/失败均落审计（失败记录尝试账号且 `operatorId=0`，异常原样重抛）；补齐线索转正、试听确认/签到、考级发证、成长报告发布等写操作日志盲区
+  - **操作日志对象反查**：`GET /api/admin/statistics/operation-logs` 支持 `targetType` + `targetId` 过滤，按业务对象回看完整时间线并优先展示操作人快照；管理端「操作日志」新增业务对象筛选与列展示，「机构配置」升级为「机构信息 / 系统业务参数」双 Tab
 - **已知限制**：模拟支付/模拟短信（非真实网关与短信服务），移动端以 H5 形态交付（微信小程序/App 为规划中能力，未纳入本次交付验证），JWT 密钥必须通过 `JWT_SECRET` 环境变量外部注入（`application.yml` 中的开发默认值仅供本地使用，生产由 `ProductionConfigurationValidator` 启动校验拒绝弱配置），Redis 用于分布式缓存与登录失败计数（Redis 不可用时两者均自动降级，缓存回落真实查询、失败计数回落进程内），生产 DB 密码/JWT/CORS 由 `ProductionConfigurationValidator` 启动校验
 
 ## 许可证
