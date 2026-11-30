@@ -1209,3 +1209,102 @@ VALUES
   (25, 25, 3,  10, 16.00, 1920.00, 2, '2026-09-08 09:30:00', 3,  'FINANCE', '续费-素描',     '2026-09-08 09:30:00', '2026-09-08 09:30:00', 0),
   (26, 26, 1,  7,  20.00, 2800.00, 2, '2026-09-15 09:30:00', 14, 'FINANCE', '续费-创意美术', '2026-09-15 09:30:00', '2026-09-15 09:30:00', 0),
   (27, 27, 4,  5,  20.00, 2000.00, 2, '2026-09-22 09:30:00', 15, 'FINANCE', '续费-硬笔书法', '2026-09-22 09:30:00', '2026-09-22 09:30:00', 0);
+
+-- ------------------------------------------------------------
+-- 31. 作业提交与批改（演示，V16 homework_submission）
+--     homework 1=lesson1(美术A班) 3=lesson2(钢琴B班) 5=lesson3(舞蹈C班)
+--     6=lesson4(书法D班) 8=lesson5(水彩E班)；学员取该班在班学员，
+--     parent_user_id / reviewer_teacher_id 与 parent_student、homework.teacher_id 对齐
+-- ------------------------------------------------------------
+
+INSERT INTO `homework_submission`
+  (homework_id, student_id, parent_user_id, content, attachment_urls, status, score, teacher_comment, reviewer_teacher_id, submitted_at, reviewed_at)
+VALUES
+  (1, 1, 7,  '完成静物临摹，附作品照片。', '["/api/files/a1b2c3d4e5f60718293a4b5c6d7e8f01.jpg"]', 2, 'A',  '构图饱满，明暗关系准确，注意陶罐高光的处理。', 4,  '2026-07-13 19:30:00', '2026-07-14 10:00:00'),
+  (3, 2, 8,  '已练习拜厄35-37条并录音打卡。', '["/api/files/b2c3d4e5f60718293a4b5c6d7e8f012a.jpg"]', 1, NULL, NULL, NULL, '2026-07-15 20:00:00', NULL),
+  (6, 4, 19, '基本笔画四页已完成拍照上传。', '["/api/files/c3d4e5f60718293a4b5c6d7e8f012abc.jpg"]', 2, 'B+', '起笔收笔到位，捺画出锋还需加强。', 16, '2026-07-16 18:40:00', '2026-07-17 09:20:00'),
+  (8, 5, 20, '三种渐变色练习完成。', NULL, 1, NULL, NULL, NULL, '2026-07-18 19:00:00', NULL);
+
+-- ------------------------------------------------------------
+-- 32. 考级发证演示（V16 certificate_issued_at：回填 3 条已发证报名的文件与发证时间）
+-- ------------------------------------------------------------
+
+UPDATE `exam_signup` SET certificate_file_url = '/api/files/d4e5f60718293a4b5c6d7e8f012abcd4.pdf', certificate_issued_at = '2026-08-10 10:00:00' WHERE certificate_no = 'MZ2026-YJ-001';
+UPDATE `exam_signup` SET certificate_file_url = '/api/files/e5f60718293a4b5c6d7e8f012abcde5f.pdf', certificate_issued_at = '2026-08-10 10:05:00' WHERE certificate_no = 'MZ2026-YJ-002';
+UPDATE `exam_signup` SET certificate_file_url = '/api/files/f60718293a4b5c6d7e8f012abcdef06a.pdf', certificate_issued_at = '2026-08-12 14:00:00' WHERE certificate_no = 'WD2026-CJ-001';
+
+-- ------------------------------------------------------------
+-- 33. 电子收据编号回填（V17：receipt_no = RCPT-8位流水；remark 以"续费"开头归类为续费）
+-- ------------------------------------------------------------
+
+UPDATE `payment_record`
+SET receipt_no = CONCAT('RCPT-', LPAD(id, 8, '0')),
+    pay_category = IF(remark LIKE '续费%', 2, 1)
+WHERE receipt_no IS NULL;
+
+-- ------------------------------------------------------------
+-- 34. 学员异动与补课演示（V18：停复课/转班日志 + 已批准请假 + 补课安排）
+--     student 12（刘子轩）演示为停课中（status=2）；补课演示引用其已批准请假
+-- ------------------------------------------------------------
+
+-- 34.1 演示学员 12 置为停课中
+UPDATE `student` SET status = 2, suspended_at = '2026-09-01 10:00:00' WHERE id = 12;
+
+-- 34.2 已批准的请假记录（学员 12，关联课次 10 主持J班）
+INSERT INTO `leave_request` (student_id, parent_user_id, lesson_date, schedule_id, reason, status, audit_user_id, audit_remark)
+VALUES (12, 7, '2026-07-24', 10, '生病请假，望安排补课', 2, 2, '情况属实，同意并安排补课');
+
+-- 34.3 学员异动日志（停课→复课→转班各一条）
+INSERT INTO `student_status_log`
+  (student_id, change_type, from_status, to_status, from_class_id, to_class_id, suspend_start_date, suspend_end_date, extended_days, reason, operator_id, created_at)
+VALUES
+  (12, 1, 1, 2, NULL, NULL, '2026-09-01', NULL, NULL, '出国旅行一个半月，申请停课', 2, '2026-09-01 10:00:00'),
+  (12, 2, 2, 1, NULL, NULL, '2026-09-01', '2026-10-20', 45, '回国复课，课时有效期顺延45天', 2, '2026-10-20 14:30:00'),
+  (11, 3, 1, 1, 11, 1, NULL, NULL, NULL, '素描提高班时间冲突，同课程转至美术启蒙班', 2, '2026-10-25 09:00:00');
+
+-- 34.4 补课安排（1 条待补课 + 1 条已完成；请假 id 取上面单条自增 = 1）
+INSERT INTO `makeup_lesson`
+  (leave_request_id, student_id, course_id, original_schedule_id, target_schedule_id, status, remark, operator_id, completed_at)
+VALUES
+  (1, 12, 7, 10, 25, 0, '插班至主持J班后续课次补课', 2, NULL),
+  (1, 12, 7, 10, 10, 1, '已于原班次日现场补课（演示）', 2, '2026-07-24 18:00:00');
+
+-- ------------------------------------------------------------
+-- 35. 潜客线索与试听（V19：5 条线索覆盖漏斗各阶段 + 跟进记录 + 3 条试听预约）
+--     漏斗演示：总线索 5 → 已约试听 2 → 已试听 2 → 已转化 1
+-- ------------------------------------------------------------
+
+-- 35.1 权限码与菜单授权（幂等，与 V19 迁移一致）
+INSERT INTO `permission` (permission_code, path, type) VALUES ('menu:lead-trial', '/edu/lead-trial', 1);
+INSERT INTO `role_permission` (role_code, permission_code) VALUES
+  ('SUPER_ADMIN', 'menu:lead-trial'),
+  ('EDU_ADMIN',   'menu:lead-trial');
+INSERT INTO `sys_menu` (id, parent_id, menu_name, icon, path, permission_code, sort_order) VALUES
+  (32, 3, '潜客与试听', 'UserFilled', '/edu/lead-trial', 'menu:lead-trial', 12);
+
+-- 35.2 潜客线索（5 条覆盖 0/1/2/3/4 阶段）
+INSERT INTO `lead_info`
+  (id, student_name, parent_name, parent_phone, age_or_grade, interested_course_id, source_channel, status, advisor_user_id, next_follow_up_at, remark, created_at)
+VALUES
+  (1, '林小满', '林先生', '13911112222', '5岁',  1, 3, 0, 2, '2026-11-05 10:00:00', '周末带孩子路过门店咨询', '2026-11-01 09:00:00'),
+  (2, '何雨桐', '何女士', '13822223333', '7岁',  3, 1, 1, 2, '2026-11-08 15:00:00', 'H5 表单留资，首次电话已沟通', '2026-11-02 14:00:00'),
+  (3, '周子墨', '周先生', '13733334444', '8岁',  6, 2, 2, 2, '2026-11-10 09:30:00', '老生家长转介绍，已约周末试听', '2026-11-03 11:00:00'),
+  (4, '陈知夏', '陈女士', '13644445555', '6岁',  1, 3, 3, 2, NULL, '已到店试听美术课，反馈积极', '2026-11-04 10:00:00'),
+  (5, '吴一帆', '吴女士', '13555566666', '9岁',  6, 4, 4, 2, NULL, '试听满意并已报名缴费，线索已转化', '2026-11-05 16:00:00');
+
+UPDATE `lead_info` SET converted_student_id = 5 WHERE id = 5;
+
+-- 35.3 跟进记录
+INSERT INTO `lead_follow_up` (lead_id, operator_id, follow_method, content, next_follow_up_at, created_at)
+VALUES
+  (2, 2, 1, '电话沟通孩子舞蹈基础与学习目标，家长对启蒙班感兴趣', '2026-11-08 15:00:00', '2026-11-02 15:00:00'),
+  (3, 2, 2, '微信发送课程介绍与周末试听安排，家长确认周六上午到店', '2026-11-10 09:30:00', '2026-11-04 10:00:00'),
+  (4, 2, 3, '到店试听美术启蒙课，孩子参与度高，家长询问价格后表示考虑', NULL, '2026-11-06 16:00:00');
+
+-- 35.4 试听预约（0 待确认 / 1 已确认 / 2 已到店）
+INSERT INTO `trial_booking`
+  (id, lead_id, parent_user_id, student_name, parent_name, parent_phone, course_id, schedule_id, preferred_date, status, operator_id, checked_in_at, created_at)
+VALUES
+  (1, 2, NULL, '何雨桐', '何女士', '13822223333', 3, 16, '2026-11-09', 1, 2, NULL, '2026-11-05 10:00:00'),
+  (2, 3, NULL, '周子墨', '周先生', '13733334444', 6, 28, '2026-11-10', 2, 2, '2026-11-10 09:40:00', '2026-11-06 09:00:00'),
+  (3, NULL, 7, '刘小小', '刘女士', '13900000001', 1, NULL, '2026-11-15', 0, NULL, NULL, '2026-11-20 20:00:00');

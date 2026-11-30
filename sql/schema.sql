@@ -97,11 +97,88 @@ CREATE TABLE `student` (
   birthday DATE,
   school VARCHAR(100),
   contact_phone VARCHAR(20),
-  status TINYINT NOT NULL DEFAULT 1,
+  status TINYINT NOT NULL DEFAULT 1 COMMENT '1-在读，2-停课，4-已退班',
+  suspended_at DATETIME COMMENT '停课时间（status=2 时有值）',
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   is_deleted TINYINT NOT NULL DEFAULT 0
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='学员档案';
+
+DROP TABLE IF EXISTS `student_status_log`;
+CREATE TABLE `student_status_log` (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  student_id BIGINT NOT NULL COMMENT '学员ID',
+  change_type TINYINT NOT NULL COMMENT '1-停课，2-复课，3-转班',
+  from_status TINYINT COMMENT '变更前学员状态',
+  to_status TINYINT COMMENT '变更后学员状态',
+  from_class_id BIGINT COMMENT '转班：原班级',
+  to_class_id BIGINT COMMENT '转班：目标班级',
+  suspend_start_date DATE COMMENT '停课开始日期',
+  suspend_end_date DATE COMMENT '停课结束日期（复课日）',
+  extended_days INT COMMENT '复课课时有效期顺延天数',
+  reason VARCHAR(255) COMMENT '异动原因',
+  operator_id BIGINT COMMENT '操作人',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_student_created (student_id, created_at),
+  INDEX idx_change_type (change_type)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='学员异动日志';
+
+DROP TABLE IF EXISTS `lead_info`;
+CREATE TABLE `lead_info` (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  student_name VARCHAR(50) NOT NULL COMMENT '潜客学员姓名',
+  parent_name VARCHAR(50) COMMENT '家长姓名',
+  parent_phone VARCHAR(20) NOT NULL COMMENT '联系电话',
+  age_or_grade VARCHAR(30) COMMENT '年龄或年级',
+  interested_course_id BIGINT COMMENT '意向课程',
+  source_channel TINYINT NOT NULL DEFAULT 4 COMMENT '1-线上H5，2-老生转介绍，3-自然进店，4-其他',
+  status TINYINT NOT NULL DEFAULT 0 COMMENT '0-新线索，1-跟进中，2-已约试听，3-已试听，4-已转化，5-已关闭',
+  advisor_user_id BIGINT COMMENT '负责顾问（课程顾问/教务）',
+  next_follow_up_at DATETIME COMMENT '下次跟进时间',
+  converted_student_id BIGINT COMMENT '转化后正式学员ID',
+  converted_enrollment_id BIGINT COMMENT '转化后报名记录ID',
+  remark VARCHAR(255),
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_status (status),
+  INDEX idx_parent_phone (parent_phone),
+  INDEX idx_advisor (advisor_user_id),
+  INDEX idx_source_channel (source_channel)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='潜客线索';
+
+DROP TABLE IF EXISTS `lead_follow_up`;
+CREATE TABLE `lead_follow_up` (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  lead_id BIGINT NOT NULL COMMENT '线索ID',
+  operator_id BIGINT COMMENT '跟进人',
+  follow_method TINYINT NOT NULL DEFAULT 1 COMMENT '1-电话，2-微信，3-到店，4-其他',
+  content VARCHAR(500) NOT NULL COMMENT '跟进内容',
+  next_follow_up_at DATETIME COMMENT '下次跟进时间',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_lead_id (lead_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='线索跟进记录';
+
+DROP TABLE IF EXISTS `trial_booking`;
+CREATE TABLE `trial_booking` (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  lead_id BIGINT COMMENT '关联潜客线索（家长H5提交时自动创建/关联）',
+  parent_user_id BIGINT COMMENT '家长H5提交时记录，可空（管理端代约）',
+  student_name VARCHAR(50) NOT NULL COMMENT '试听学员姓名',
+  parent_name VARCHAR(50) COMMENT '家长姓名',
+  parent_phone VARCHAR(20) NOT NULL COMMENT '联系电话',
+  course_id BIGINT NOT NULL COMMENT '试听课程',
+  schedule_id BIGINT COMMENT '教务确认时关联的排课课次，可空',
+  preferred_date DATE COMMENT '期望试听日期',
+  status TINYINT NOT NULL DEFAULT 0 COMMENT '0-待确认，1-已确认，2-已到店试听，3-爽约，4-已取消',
+  feedback VARCHAR(255) COMMENT '试听反馈',
+  operator_id BIGINT COMMENT '教务操作人',
+  checked_in_at DATETIME COMMENT '到店签到时间',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_lead_id (lead_id),
+  INDEX idx_parent_user_id (parent_user_id),
+  INDEX idx_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='试听预约';
 
 DROP TABLE IF EXISTS `parent_student`;
 CREATE TABLE `parent_student` (
@@ -302,6 +379,25 @@ CREATE TABLE `leave_request` (
   INDEX idx_status (status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='请假申请';
 
+DROP TABLE IF EXISTS `makeup_lesson`;
+CREATE TABLE `makeup_lesson` (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  leave_request_id BIGINT NOT NULL COMMENT '关联已批准的请假记录',
+  student_id BIGINT NOT NULL COMMENT '学员ID',
+  course_id BIGINT NOT NULL COMMENT '课程ID',
+  original_schedule_id BIGINT COMMENT '原请假课次（可空：请假未关联具体课次）',
+  target_schedule_id BIGINT NOT NULL COMMENT '插班补课的目标课次',
+  status TINYINT NOT NULL DEFAULT 0 COMMENT '0-已预约待补课，1-已完成补课，2-已取消',
+  remark VARCHAR(255),
+  operator_id BIGINT COMMENT '安排人',
+  completed_at DATETIME COMMENT '补课完成时间',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_leave_active (leave_request_id, status),
+  INDEX idx_student_status (student_id, status),
+  INDEX idx_target_schedule (target_schedule_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='补课安排';
+
 DROP TABLE IF EXISTS `homework`;
 CREATE TABLE `homework` (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
@@ -314,6 +410,29 @@ CREATE TABLE `homework` (
   is_deleted TINYINT NOT NULL DEFAULT 0,
   INDEX idx_lesson_id (lesson_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='课堂作业';
+
+DROP TABLE IF EXISTS `homework_submission`;
+CREATE TABLE `homework_submission` (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  homework_id BIGINT NOT NULL COMMENT '作业ID',
+  student_id BIGINT NOT NULL COMMENT '学员ID',
+  parent_user_id BIGINT NOT NULL COMMENT '提交家长用户ID',
+  content VARCHAR(1000) COMMENT '提交内容',
+  attachment_urls VARCHAR(2000) COMMENT '附件路径 JSON 数组（复用 /api/files/upload）',
+  status TINYINT NOT NULL DEFAULT 1 COMMENT '1-已提交待批改，2-已批改（0-未提交不落库，以无记录表达）',
+  score VARCHAR(20) COMMENT '评分或等级（95 / A / B+）',
+  teacher_comment VARCHAR(500) COMMENT '教师批改评语',
+  reviewer_teacher_id BIGINT COMMENT '批改教师用户ID',
+  submitted_at DATETIME COMMENT '最近提交时间',
+  reviewed_at DATETIME COMMENT '批改时间',
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  UNIQUE KEY uk_homework_student (homework_id, student_id),
+  INDEX idx_student_status (student_id, status),
+  INDEX idx_homework_status (homework_id, status),
+  INDEX idx_reviewer (reviewer_teacher_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='作业提交与批改';
 
 DROP TABLE IF EXISTS `learning_record`;
 CREATE TABLE `learning_record` (
@@ -384,6 +503,8 @@ CREATE TABLE `payment_record` (
   lesson_count DECIMAL(6,2) NOT NULL,
   amount DECIMAL(10,2) NOT NULL,
   pay_type TINYINT NOT NULL COMMENT '1-现金，2-模拟支付，3-其他',
+  receipt_no VARCHAR(64) COMMENT '电子收据编号（RCPT-8位流水）',
+  pay_category TINYINT NOT NULL DEFAULT 1 COMMENT '1-新报，2-续费',
   pay_time DATETIME NOT NULL,
   operator_id BIGINT,
   operator_role VARCHAR(30),
@@ -391,6 +512,7 @@ CREATE TABLE `payment_record` (
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   is_deleted TINYINT NOT NULL DEFAULT 0,
+  UNIQUE KEY uk_payment_receipt_no (receipt_no),
   INDEX idx_pay_time (pay_time),
   INDEX idx_student_id (student_id),
   INDEX idx_enrollment_id (enrollment_id),
@@ -506,6 +628,7 @@ CREATE TABLE `exam_signup` (
   score DECIMAL(6,2),
   certificate_no VARCHAR(60),
   certificate_file_url VARCHAR(255),
+  certificate_issued_at DATETIME COMMENT '发证时间',
   status TINYINT NOT NULL DEFAULT 1 COMMENT '1-已报名，2-已考试，3-已发证',
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

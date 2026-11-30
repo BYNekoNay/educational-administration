@@ -33,6 +33,7 @@ CREATE TABLE student (
   school VARCHAR(100),
   contact_phone VARCHAR(20),
   status TINYINT NOT NULL DEFAULT 1,
+  suspended_at DATETIME,
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   is_deleted TINYINT NOT NULL DEFAULT 0
@@ -197,13 +198,16 @@ CREATE TABLE payment_record (
   lesson_count DECIMAL(6,2) NOT NULL,
   amount DECIMAL(10,2) NOT NULL,
   pay_type TINYINT NOT NULL,
+  receipt_no VARCHAR(64),
+  pay_category TINYINT NOT NULL DEFAULT 1,
   pay_time DATETIME NOT NULL,
   operator_id BIGINT,
   operator_role VARCHAR(30),
   remark VARCHAR(255),
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  is_deleted TINYINT NOT NULL DEFAULT 0
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT uk_payment_receipt_no UNIQUE (receipt_no)
 );
 
 -- pending_enrollment_id：与生产库一致的计算列，保证"同一报名仅一条待审核退费"
@@ -286,3 +290,101 @@ CREATE TABLE notification (
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT uk_notification_dedupe UNIQUE (dedupe_key)
 );
+
+
+-- ===== V18: 学员异动日志 + 补课安排（与 sql/schema.sql 对齐） =====
+DROP TABLE IF EXISTS student_status_log;
+CREATE TABLE student_status_log (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  student_id BIGINT NOT NULL,
+  change_type TINYINT NOT NULL,
+  from_status TINYINT,
+  to_status TINYINT,
+  from_class_id BIGINT,
+  to_class_id BIGINT,
+  suspend_start_date DATE,
+  suspend_end_date DATE,
+  extended_days INT,
+  reason VARCHAR(255),
+  operator_id BIGINT,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX idx_student_created ON student_status_log (student_id, created_at);
+CREATE INDEX idx_change_type ON student_status_log (change_type);
+
+DROP TABLE IF EXISTS makeup_lesson;
+CREATE TABLE makeup_lesson (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  leave_request_id BIGINT NOT NULL,
+  student_id BIGINT NOT NULL,
+  course_id BIGINT NOT NULL,
+  original_schedule_id BIGINT,
+  target_schedule_id BIGINT NOT NULL,
+  status TINYINT NOT NULL DEFAULT 0,
+  remark VARCHAR(255),
+  operator_id BIGINT,
+  completed_at DATETIME,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT uk_leave_active UNIQUE (leave_request_id, status)
+);
+CREATE INDEX idx_student_status ON makeup_lesson (student_id, status);
+CREATE INDEX idx_target_schedule ON makeup_lesson (target_schedule_id);
+
+-- ===== V19: 潜客线索 / 跟进记录 / 试听预约（与 sql/schema.sql 对齐） =====
+DROP TABLE IF EXISTS lead_info;
+CREATE TABLE lead_info (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  student_name VARCHAR(50) NOT NULL,
+  parent_name VARCHAR(50),
+  parent_phone VARCHAR(20) NOT NULL,
+  age_or_grade VARCHAR(30),
+  interested_course_id BIGINT,
+  source_channel TINYINT NOT NULL DEFAULT 4,
+  status TINYINT NOT NULL DEFAULT 0,
+  advisor_user_id BIGINT,
+  next_follow_up_at DATETIME,
+  converted_student_id BIGINT,
+  converted_enrollment_id BIGINT,
+  remark VARCHAR(255),
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX idx_lead_status ON lead_info (status);
+CREATE INDEX idx_lead_phone ON lead_info (parent_phone);
+CREATE INDEX idx_lead_advisor ON lead_info (advisor_user_id);
+CREATE INDEX idx_lead_channel ON lead_info (source_channel);
+
+DROP TABLE IF EXISTS lead_follow_up;
+CREATE TABLE lead_follow_up (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  lead_id BIGINT NOT NULL,
+  operator_id BIGINT,
+  follow_method TINYINT NOT NULL DEFAULT 1,
+  content VARCHAR(500) NOT NULL,
+  next_follow_up_at DATETIME,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX idx_followup_lead ON lead_follow_up (lead_id);
+
+DROP TABLE IF EXISTS trial_booking;
+CREATE TABLE trial_booking (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  lead_id BIGINT,
+  parent_user_id BIGINT,
+  student_name VARCHAR(50) NOT NULL,
+  parent_name VARCHAR(50),
+  parent_phone VARCHAR(20) NOT NULL,
+  course_id BIGINT NOT NULL,
+  schedule_id BIGINT,
+  preferred_date DATE,
+  status TINYINT NOT NULL DEFAULT 0,
+  feedback VARCHAR(255),
+  operator_id BIGINT,
+  checked_in_at DATETIME,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX idx_trial_lead ON trial_booking (lead_id);
+CREATE INDEX idx_trial_parent ON trial_booking (parent_user_id);
+CREATE INDEX idx_trial_status ON trial_booking (status);
