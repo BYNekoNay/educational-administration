@@ -279,6 +279,7 @@ DROP TABLE IF EXISTS operation_log;
 CREATE TABLE operation_log (
   id BIGINT AUTO_INCREMENT PRIMARY KEY,
   operator_id BIGINT NOT NULL,
+  operator_name VARCHAR(64),
   module VARCHAR(50) NOT NULL,
   operation VARCHAR(100) NOT NULL,
   ip VARCHAR(50),
@@ -287,6 +288,27 @@ CREATE TABLE operation_log (
   hit_count INT NOT NULL DEFAULT 1,
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE INDEX IF NOT EXISTS idx_target ON operation_log (target_type, target_id);
+
+-- ===== V27: 系统业务参数 =====
+DROP TABLE IF EXISTS sys_config;
+CREATE TABLE sys_config (
+  config_key VARCHAR(64) PRIMARY KEY,
+  config_value VARCHAR(255) NOT NULL,
+  value_type VARCHAR(16) NOT NULL,
+  group_code VARCHAR(32) NOT NULL DEFAULT 'BUSINESS',
+  description VARCHAR(255) NOT NULL,
+  editable TINYINT NOT NULL DEFAULT 1,
+  operator_id BIGINT,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+MERGE INTO sys_config (config_key, config_value, value_type, group_code, description, editable) KEY(config_key) VALUES
+  ('enrollment.hold_hours', '24', 'INT', 'BUSINESS', '报名审核通过后的留位时长（小时）', 1),
+  ('lesson_account.default_valid_years', '1', 'INT', 'BUSINESS', '新课时账户默认有效期（年）', 1),
+  ('reminder.low_lesson_threshold', '3', 'DECIMAL', 'BUSINESS', '低课时预警阈值（节）', 1),
+  ('reminder.expiry_warning_days', '7', 'INT', 'BUSINESS', '课时到期提醒提前天数（天）', 1),
+  ('reminder.lesson_ahead_max_minutes', '120', 'INT', 'BUSINESS', '上课提醒最远提前分钟数', 1),
+  ('reminder.lesson_ahead_min_minutes', '30', 'INT', 'BUSINESS', '上课提醒最近提前分钟数', 1);
 
 DROP TABLE IF EXISTS notification;
 CREATE TABLE notification (
@@ -336,12 +358,30 @@ CREATE TABLE makeup_lesson (
   remark VARCHAR(255),
   operator_id BIGINT,
   completed_at DATETIME,
+  completed_by BIGINT,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT uk_leave_active UNIQUE (leave_request_id, status)
 );
 CREATE INDEX idx_student_status ON makeup_lesson (student_id, status);
 CREATE INDEX idx_target_schedule ON makeup_lesson (target_schedule_id);
+
+-- ===== V26: 风险跟进历史流水 =====
+DROP TABLE IF EXISTS student_risk_followup_log;
+CREATE TABLE student_risk_followup_log (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  student_id BIGINT NOT NULL,
+  risk_level VARCHAR(16),
+  risk_score INT,
+  follow_up_status TINYINT NOT NULL,
+  result_type VARCHAR(32),
+  remark VARCHAR(500),
+  operator_id BIGINT NOT NULL,
+  next_follow_up_at DATETIME,
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_student_created ON student_risk_followup_log (student_id, create_time);
+CREATE INDEX IF NOT EXISTS idx_result_created ON student_risk_followup_log (result_type, create_time);
 
 -- ===== V19: 潜客线索 / 跟进记录 / 试听预约（与 sql/schema.sql 对齐） =====
 DROP TABLE IF EXISTS lead_info;
@@ -366,6 +406,7 @@ CREATE INDEX idx_lead_status ON lead_info (status);
 CREATE INDEX idx_lead_phone ON lead_info (parent_phone);
 CREATE INDEX idx_lead_advisor ON lead_info (advisor_user_id);
 CREATE INDEX idx_lead_channel ON lead_info (source_channel);
+CREATE INDEX IF NOT EXISTS idx_status_next_follow ON lead_info (status, next_follow_up_at);
 
 DROP TABLE IF EXISTS lead_follow_up;
 CREATE TABLE lead_follow_up (
@@ -658,3 +699,11 @@ MERGE INTO permission (permission_code, path, type) KEY(permission_code) VALUES
 MERGE INTO role_permission (role_code, permission_code) KEY(role_code, permission_code) VALUES
   ('SUPER_ADMIN', 'menu:finance-report'),
   ('FINANCE', 'menu:finance-report');
+
+-- ===== V26: 教学成果中心 =====
+MERGE INTO permission (permission_code, path, type) KEY(permission_code) VALUES
+  ('menu:teaching-hub', '/edu/teaching-hub', 1);
+
+MERGE INTO role_permission (role_code, permission_code) KEY(role_code, permission_code) VALUES
+  ('SUPER_ADMIN', 'menu:teaching-hub'),
+  ('EDU_ADMIN', 'menu:teaching-hub');

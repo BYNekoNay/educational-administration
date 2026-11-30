@@ -143,7 +143,8 @@ CREATE TABLE `lead_info` (
   INDEX idx_status (status),
   INDEX idx_parent_phone (parent_phone),
   INDEX idx_advisor (advisor_user_id),
-  INDEX idx_source_channel (source_channel)
+  INDEX idx_source_channel (source_channel),
+  INDEX idx_status_next_follow (status, next_follow_up_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='潜客线索';
 
 DROP TABLE IF EXISTS `lead_follow_up`;
@@ -393,6 +394,7 @@ CREATE TABLE `makeup_lesson` (
   remark VARCHAR(255),
   operator_id BIGINT COMMENT '安排人',
   completed_at DATETIME COMMENT '补课完成时间',
+  completed_by BIGINT NULL COMMENT '完成补课操作人（教师/教务ID）',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   UNIQUE KEY uk_leave_active (leave_request_id, status),
@@ -681,6 +683,7 @@ DROP TABLE IF EXISTS `operation_log`;
 CREATE TABLE `operation_log` (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
   operator_id BIGINT NOT NULL,
+  operator_name VARCHAR(64) NULL COMMENT '操作人/登录尝试账号快照',
   module VARCHAR(50) NOT NULL,
   operation VARCHAR(100) NOT NULL,
   ip VARCHAR(50),
@@ -689,8 +692,34 @@ CREATE TABLE `operation_log` (
   hit_count INT NOT NULL DEFAULT 1 COMMENT '同人同对象同日聚合次数',
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_operator_time (operator_id, create_time),
-  INDEX idx_operation_target (target_type, target_id, create_time)
+  INDEX idx_operation_target (target_type, target_id, create_time),
+  INDEX idx_target (target_type, target_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='操作日志';
+
+-- ------------------------------------------------------------
+-- 8. 系统业务参数（V27）
+-- ------------------------------------------------------------
+DROP TABLE IF EXISTS `sys_config`;
+CREATE TABLE `sys_config` (
+  config_key VARCHAR(64) PRIMARY KEY COMMENT '参数键',
+  config_value VARCHAR(255) NOT NULL COMMENT '参数值',
+  value_type VARCHAR(16) NOT NULL COMMENT 'INT/DECIMAL/BOOLEAN/STRING',
+  group_code VARCHAR(32) NOT NULL DEFAULT 'BUSINESS' COMMENT '参数分组',
+  description VARCHAR(255) NOT NULL COMMENT '参数说明',
+  editable TINYINT NOT NULL DEFAULT 1 COMMENT '1-可在线编辑，0-只读',
+  operator_id BIGINT NULL COMMENT '最后修改人',
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='系统业务参数';
+
+INSERT INTO `sys_config`
+  (config_key, config_value, value_type, group_code, description, editable)
+VALUES
+  ('enrollment.hold_hours', '24', 'INT', 'BUSINESS', '报名审核通过后的留位时长（小时）', 1),
+  ('lesson_account.default_valid_years', '1', 'INT', 'BUSINESS', '新课时账户默认有效期（年）', 1),
+  ('reminder.low_lesson_threshold', '3', 'DECIMAL', 'BUSINESS', '低课时预警阈值（节）', 1),
+  ('reminder.expiry_warning_days', '7', 'INT', 'BUSINESS', '课时到期提醒提前天数（天）', 1),
+  ('reminder.lesson_ahead_max_minutes', '120', 'INT', 'BUSINESS', '上课提醒最远提前分钟数', 1),
+  ('reminder.lesson_ahead_min_minutes', '30', 'INT', 'BUSINESS', '上课提醒最近提前分钟数', 1);
 
 -- ------------------------------------------------------------
 -- 8. 机构配置（超级管理员维护，单行/少量配置项表）
@@ -746,6 +775,22 @@ CREATE TABLE `student_risk_followup` (
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   UNIQUE KEY uk_student (student_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='流失预警跟进状态';
+
+DROP TABLE IF EXISTS `student_risk_followup_log`;
+CREATE TABLE `student_risk_followup_log` (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  student_id BIGINT NOT NULL COMMENT '学员ID',
+  risk_level VARCHAR(16) NULL COMMENT '跟进时风险档位快照 HIGH/MEDIUM/LOW',
+  risk_score INT NULL COMMENT '跟进时风险分快照',
+  follow_up_status TINYINT NOT NULL COMMENT '0-待跟进，1-已跟进，2-暂不跟进',
+  result_type VARCHAR(32) NULL COMMENT 'RENEWED/OBSERVING/TRANSFERRED/REFUNDED/LOST/OTHER',
+  remark VARCHAR(500) NULL COMMENT '跟进备注',
+  operator_id BIGINT NOT NULL COMMENT '操作人ID',
+  next_follow_up_at DATETIME NULL COMMENT '下次回访时间',
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_student_created (student_id, create_time),
+  INDEX idx_result_created (result_type, create_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='风险跟进历史流水';
 
 -- ------------------------------------------------------------
 -- 12. 受保护文件归属（V20）

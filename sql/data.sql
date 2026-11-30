@@ -1462,3 +1462,39 @@ INSERT INTO `role_permission` (role_code, permission_code) VALUES
   ('FINANCE',     'menu:finance-report');
 INSERT INTO `sys_menu` (id, parent_id, menu_name, icon, path, permission_code, sort_order) VALUES
   (35, 4, '财务对账', 'DataAnalysis', '/finance/reconciliation', 'menu:finance-report', 7);
+
+-- ------------------------------------------------------------
+-- 40. 教学成果中心与风险跟进流水（V26）
+--     40.1 权限/菜单/角色授权（与 V26 迁移一致；菜单 id 36 仅用于重建种子）
+--     40.2 风险跟进历史流水演示（含结果归因与下次回访）
+--     40.3 潜客到期回访：现有线索 1/2/3 的 next_follow_up_at 已早于当前日期
+-- ------------------------------------------------------------
+
+-- 40.1 权限与菜单
+INSERT INTO `permission` (permission_code, path, type) VALUES ('menu:teaching-hub', '/edu/teaching-hub', 1);
+INSERT INTO `role_permission` (role_code, permission_code) VALUES
+  ('SUPER_ADMIN', 'menu:teaching-hub'),
+  ('EDU_ADMIN',   'menu:teaching-hub');
+INSERT INTO `sys_menu` (id, parent_id, menu_name, icon, path, permission_code, sort_order) VALUES
+  (36, 3, '教学成果中心', 'Reading', '/edu/teaching-hub', 'menu:teaching-hub', 14);
+
+-- ------------------------------------------------------------
+-- 41. 系统业务参数（V27）
+-- ------------------------------------------------------------
+INSERT INTO `sys_config`
+  (config_key, config_value, value_type, group_code, description, editable)
+VALUES
+  ('enrollment.hold_hours', '24', 'INT', 'BUSINESS', '报名审核通过后的留位时长（小时）', 1),
+  ('lesson_account.default_valid_years', '1', 'INT', 'BUSINESS', '新课时账户默认有效期（年）', 1),
+  ('reminder.low_lesson_threshold', '3', 'DECIMAL', 'BUSINESS', '低课时预警阈值（节）', 1),
+  ('reminder.expiry_warning_days', '7', 'INT', 'BUSINESS', '课时到期提醒提前天数（天）', 1),
+  ('reminder.lesson_ahead_max_minutes', '120', 'INT', 'BUSINESS', '上课提醒最远提前分钟数', 1),
+  ('reminder.lesson_ahead_min_minutes', '30', 'INT', 'BUSINESS', '上课提醒最近提前分钟数', 1);
+
+-- 40.2 风险跟进历史流水（学员 1/2/3 各一条，覆盖续费/观察/转班归因）
+INSERT INTO `student_risk_followup_log`
+  (student_id, risk_level, risk_score, follow_up_status, result_type, remark, operator_id, next_follow_up_at, create_time)
+VALUES
+  (1, 'HIGH',   72, 1, 'RENEWED',    '电话沟通后家长确认续费 24 课时', 2, '2026-12-05 10:00:00', '2026-11-20 10:00:00'),
+  (2, 'MEDIUM', 45, 1, 'OBSERVING',  '连续缺勤已沟通，约定下周回访',   2, '2026-12-02 15:00:00', '2026-11-22 15:00:00'),
+  (3, 'LOW',    28, 0, 'TRANSFERRED','家长申请转班，待教务确认新班',     2, '2026-12-01 09:30:00', '2026-11-25 09:30:00');
