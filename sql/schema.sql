@@ -331,6 +331,8 @@ CREATE TABLE `schedule_adjust_request` (
   applicant_id BIGINT NOT NULL COMMENT '发起教师',
   reason VARCHAR(255),
   expect_time DATETIME COMMENT '期望调整到的时间',
+  target_teacher_id BIGINT NULL COMMENT '指定代课教师；null=原教师调课',
+  leave_id BIGINT NULL COMMENT '关联教师请假单ID',
   status TINYINT NOT NULL DEFAULT 1 COMMENT '1-待审核，2-已通过，3-已驳回',
   auditor_id BIGINT,
   audit_remark VARCHAR(255),
@@ -444,7 +446,8 @@ CREATE TABLE `learning_record` (
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   is_deleted TINYINT NOT NULL DEFAULT 0,
-  UNIQUE KEY uk_lesson_student (lesson_id, student_id)
+  UNIQUE KEY uk_lesson_student (lesson_id, student_id),
+  INDEX idx_student_time (student_id, create_time)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='学情记录';
 
 -- ------------------------------------------------------------
@@ -500,8 +503,16 @@ CREATE TABLE `payment_record` (
   enrollment_id BIGINT NOT NULL,
   student_id BIGINT NOT NULL,
   course_id BIGINT NOT NULL,
-  lesson_count DECIMAL(6,2) NOT NULL,
-  amount DECIMAL(10,2) NOT NULL,
+  lesson_count DECIMAL(6,2) NOT NULL COMMENT '授予总课时（购买课时+套餐赠课+活动赠课）',
+  amount DECIMAL(10,2) NOT NULL COMMENT '实付金额',
+  original_amount DECIMAL(10,2) NULL COMMENT '优惠前原价（V23 计价快照）',
+  discount_amount DECIMAL(10,2) NOT NULL DEFAULT 0 COMMENT '优惠合计（套餐+优惠券，V23）',
+  bonus_lessons DECIMAL(6,2) NOT NULL DEFAULT 0 COMMENT '赠送课时快照（套餐/活动赠课，V23）',
+  package_id BIGINT NULL COMMENT '购买使用的阶梯课时包ID（V23）',
+  promotion_id BIGINT NULL COMMENT '使用的优惠券ID（V23）',
+  unit_price DECIMAL(10,2) NULL COMMENT '折后单价快照（V23）',
+  biz_no VARCHAR(64) NULL COMMENT '客户端幂等键，防双击重复扣款（V23）',
+  version INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号（V23，替代秒级 update_time）',
   pay_type TINYINT NOT NULL COMMENT '1-现金，2-模拟支付，3-其他',
   receipt_no VARCHAR(64) COMMENT '电子收据编号（RCPT-8位流水）',
   pay_category TINYINT NOT NULL DEFAULT 1 COMMENT '1-新报，2-续费',
@@ -513,6 +524,7 @@ CREATE TABLE `payment_record` (
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   is_deleted TINYINT NOT NULL DEFAULT 0,
   UNIQUE KEY uk_payment_receipt_no (receipt_no),
+  UNIQUE KEY uk_payment_biz_no (biz_no),
   INDEX idx_pay_time (pay_time),
   INDEX idx_student_id (student_id),
   INDEX idx_enrollment_id (enrollment_id),
@@ -534,6 +546,7 @@ CREATE TABLE `refund_record` (
   lesson_count DECIMAL(6,2) NOT NULL,
   status TINYINT NOT NULL DEFAULT 1 COMMENT '1-待审核，2-已通过，3-已拒绝',
   audit_remark VARCHAR(255) NULL COMMENT '审核备注（驳回原因 / 通过附言）',
+  audit_time DATETIME NULL COMMENT '退费审核时间（收付实现制对账基准，V24）',
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   is_deleted TINYINT NOT NULL DEFAULT 0,
@@ -543,6 +556,7 @@ CREATE TABLE `refund_record` (
   INDEX idx_payment_record_id (payment_record_id),
   INDEX idx_enrollment_id (enrollment_id),
   INDEX idx_status_deleted_created (status, is_deleted, create_time),
+  INDEX idx_refund_status_audit_time (status, audit_time),
   INDEX idx_enrollment_status_deleted (enrollment_id, status, is_deleted),
   UNIQUE KEY uk_refund_pending_enrollment (pending_enrollment_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='退费记录';
@@ -705,6 +719,7 @@ CREATE TABLE `notification` (
   is_read TINYINT NOT NULL DEFAULT 0,
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_user_id_read (user_id, is_read, create_time DESC),
+  INDEX idx_type_related_time (type, related_id, create_time),
   UNIQUE KEY uk_notification_dedupe (dedupe_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户通知';
 
@@ -731,5 +746,150 @@ CREATE TABLE `student_risk_followup` (
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   UNIQUE KEY uk_student (student_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='流失预警跟进状态';
+
+-- ------------------------------------------------------------
+-- 12. 受保护文件归属（V20）
+-- ------------------------------------------------------------
+DROP TABLE IF EXISTS `file_asset`;
+CREATE TABLE `file_asset` (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  stored_name VARCHAR(100) NOT NULL COMMENT '落盘文件名（32位hex.ext）',
+  original_name VARCHAR(255) COMMENT '原始文件名',
+  content_type VARCHAR(100) COMMENT '上传时的 Content-Type',
+  file_size BIGINT COMMENT '文件字节数',
+  owner_user_id BIGINT NOT NULL COMMENT '上传人用户ID',
+  biz_type VARCHAR(40) NULL COMMENT 'HOMEWORK_SUBMISSION/EXAM_CERTIFICATE/CLASS_MOMENT',
+  biz_id BIGINT NULL COMMENT '业务主键',
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  UNIQUE KEY uk_stored_name (stored_name),
+  INDEX idx_biz (biz_type, biz_id),
+  INDEX idx_owner (owner_user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='受保护文件归属';
+
+-- ------------------------------------------------------------
+-- 13. 课堂瞬间与阶段成长报告（V21）
+-- ------------------------------------------------------------
+DROP TABLE IF EXISTS `class_moment`;
+CREATE TABLE `class_moment` (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  class_id BIGINT NOT NULL COMMENT '班级ID',
+  lesson_id BIGINT NULL COMMENT '关联课次ID（可空）',
+  teacher_id BIGINT NOT NULL COMMENT '发布教师用户ID',
+  content VARCHAR(500) COMMENT '瞬间正文',
+  image_urls VARCHAR(2000) COMMENT '图片路径 JSON 数组（最多 9 张）',
+  client_token VARCHAR(64) NULL COMMENT '客户端幂等键（防连点重复发布）',
+  status TINYINT NOT NULL DEFAULT 1 COMMENT '1-正常，2-隐藏',
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  UNIQUE KEY uk_client_token (client_token),
+  INDEX idx_class_time (class_id, create_time),
+  INDEX idx_lesson (lesson_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='课堂瞬间';
+
+DROP TABLE IF EXISTS `student_growth_report`;
+CREATE TABLE `student_growth_report` (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  student_id BIGINT NOT NULL COMMENT '学员ID',
+  period_type TINYINT NOT NULL COMMENT '1-月度，2-学期',
+  period_start DATE NOT NULL COMMENT '统计周期开始日',
+  period_end DATE NOT NULL COMMENT '统计周期结束日',
+  stats_json TEXT COMMENT '统计快照 JSON',
+  teacher_comment VARCHAR(1000) COMMENT '教师总评',
+  teacher_id BIGINT NULL COMMENT '撰写/归属教师用户ID',
+  status TINYINT NOT NULL DEFAULT 1 COMMENT '1-草稿，2-已发布',
+  version INT NOT NULL DEFAULT 1 COMMENT '统计快照版本（重算 +1，CAS 乐观锁）',
+  published_at DATETIME NULL COMMENT '发布时间',
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  UNIQUE KEY uk_student_period (student_id, period_type, period_start)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='阶段成长报告';
+
+-- ------------------------------------------------------------
+-- 14. 教师请假（V22）
+-- ------------------------------------------------------------
+DROP TABLE IF EXISTS `teacher_leave`;
+CREATE TABLE `teacher_leave` (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  teacher_id BIGINT NOT NULL COMMENT '请假教师用户ID',
+  start_date DATE NOT NULL COMMENT '请假开始日期',
+  end_date DATE NOT NULL COMMENT '请假结束日期',
+  reason VARCHAR(500) NOT NULL COMMENT '请假原因',
+  status TINYINT NOT NULL DEFAULT 1 COMMENT '1-待审核，2-全部已安排，3-已驳回，4-部分已安排，5-已关闭',
+  snapshot_lesson_ids VARCHAR(1000) NULL COMMENT '提交时受影响课次ID快照（逗号分隔，仅展示）',
+  total_lesson_count INT NOT NULL DEFAULT 0 COMMENT '请假时段内受影响课次数',
+  resolved_lesson_count INT NOT NULL DEFAULT 0 COMMENT '已安排代课的课次数',
+  auditor_id BIGINT NULL COMMENT '审批教务用户ID',
+  audit_remark VARCHAR(500) NULL COMMENT '审批备注',
+  last_resolved_at DATETIME NULL COMMENT '最近一次完成安排的时间',
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  INDEX idx_teacher_status (teacher_id, status),
+  INDEX idx_date_range (start_date, end_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='教师请假';
+
+-- ------------------------------------------------------------
+-- 15. 阶梯课时包与优惠券（V23）
+-- ------------------------------------------------------------
+DROP TABLE IF EXISTS `course_package`;
+CREATE TABLE `course_package` (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  course_id BIGINT NOT NULL COMMENT '课程ID',
+  name VARCHAR(50) NOT NULL DEFAULT '' COMMENT '套餐名称',
+  lesson_count DECIMAL(6,2) NOT NULL COMMENT '购买课时（不含赠课）',
+  price DECIMAL(10,2) NOT NULL COMMENT '套餐价格',
+  gift_lessons DECIMAL(6,2) NOT NULL DEFAULT 0 COMMENT '包内固定赠课',
+  status TINYINT NOT NULL DEFAULT 1 COMMENT '1-在售，0-停售',
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  UNIQUE KEY uk_course_lessons (course_id, lesson_count)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='阶梯课时包';
+
+DROP TABLE IF EXISTS `promotion`;
+CREATE TABLE `promotion` (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  code VARCHAR(32) NOT NULL COMMENT '优惠码',
+  name VARCHAR(50) NOT NULL COMMENT '优惠券名称',
+  type TINYINT NOT NULL COMMENT '1-满减，2-折扣，3-活动赠课',
+  discount_amount DECIMAL(10,2) NULL COMMENT '满减金额（type=1）',
+  discount_rate DECIMAL(4,2) NULL COMMENT '折扣系数（type=2，如0.85）',
+  bonus_lessons DECIMAL(6,2) NULL COMMENT '赠送课时（type=3）',
+  min_amount DECIMAL(10,2) NOT NULL DEFAULT 0 COMMENT '最低消费金额',
+  valid_from DATETIME NOT NULL COMMENT '生效时间',
+  valid_to DATETIME NOT NULL COMMENT '失效时间',
+  total_quota INT NULL COMMENT '总配额；NULL=不限量，0=不可用',
+  per_student_limit INT NOT NULL DEFAULT 1 COMMENT '每学员限领次数',
+  used_count INT NOT NULL DEFAULT 0 COMMENT '已核销次数',
+  quota_return_on_refund TINYINT NOT NULL DEFAULT 0 COMMENT '退费是否回退配额：1-回退（仅课时未消耗），0-不回退',
+  status TINYINT NOT NULL DEFAULT 1 COMMENT '1-启用，0-停用',
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  UNIQUE KEY uk_promotion_code (code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='优惠券与促销活动';
+
+DROP TABLE IF EXISTS `promotion_redemption`;
+CREATE TABLE `promotion_redemption` (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  promotion_id BIGINT NOT NULL COMMENT '优惠券ID',
+  payment_record_id BIGINT NOT NULL COMMENT '缴费记录ID',
+  student_id BIGINT NOT NULL COMMENT '学员ID',
+  promotion_code VARCHAR(32) NOT NULL COMMENT '核销时优惠码快照',
+  discount_amount DECIMAL(10,2) NOT NULL DEFAULT 0 COMMENT '本券抵扣金额',
+  bonus_lessons DECIMAL(6,2) NOT NULL DEFAULT 0 COMMENT '本券赠送课时',
+  status TINYINT NOT NULL DEFAULT 1 COMMENT '1-有效，2-已撤销',
+  revoked_at DATETIME NULL COMMENT '撤销时间',
+  revoke_reason VARCHAR(200) NULL COMMENT '撤销原因',
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  UNIQUE KEY uk_redemption_payment (payment_record_id),
+  INDEX idx_promo_student (promotion_id, student_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='优惠核销记录';
 
 SET FOREIGN_KEY_CHECKS = 1;

@@ -1308,3 +1308,157 @@ VALUES
   (1, 2, NULL, '何雨桐', '何女士', '13822223333', 3, 16, '2026-11-09', 1, 2, NULL, '2026-11-05 10:00:00'),
   (2, 3, NULL, '周子墨', '周先生', '13733334444', 6, 28, '2026-11-10', 2, 2, '2026-11-10 09:40:00', '2026-11-06 09:00:00'),
   (3, NULL, 7, '刘小小', '刘女士', '13900000001', 1, NULL, '2026-11-15', 0, NULL, NULL, '2026-11-20 20:00:00');
+
+-- ------------------------------------------------------------
+-- 36. 课堂瞬间与阶段成长报告（V21）
+--     36.1 为美术A班（class 1，teacher 4）补 8 次 8~10 月的作业，
+--          用于成长报告「跨 3 个月」的作业统计演示（原作业只覆盖 7 月）
+--     36.2 8 条已批改提交：数字 92/88/90/95 与等级 A/B+、文字 优秀 混合
+--     36.3 2~3 条课堂瞬间（含 file_asset 归属，家长端可读）
+--     36.4 2 条已发布的成长报告（学员 1 月度 9 月 / 学员 2 月度 9 月）
+-- ------------------------------------------------------------
+
+-- 36.1 8~10 月作业（lesson 40/41/42/43 八月，45/46/47 九月，49 十月）
+INSERT INTO `homework` (id, lesson_id, teacher_id, content) VALUES
+  (16, 40, 4, '写生练习：观察窗外的树，用线条表现枝干结构。'),
+  (17, 41, 4, '色彩练习：完成一张暖色调静物，注意冷暖对比。'),
+  (18, 42, 4, '构图练习：尝试三角形构图完成一幅风景小品。'),
+  (19, 43, 4, '速写练习：10 分钟快速动态人物 3 张。'),
+  (20, 45, 4, '临摹大师作品局部，体会笔触与肌理。'),
+  (21, 46, 4, '创作练习：以「秋天的颜色」为主题完成一幅画。'),
+  (22, 47, 4, '细节刻画：选择一件日常物品进行深入描绘。'),
+  (23, 49, 4, '综合练习：将前三节课所学综合运用到一幅完整作品中。');
+
+-- 36.2 作业提交与批改（跨 8~10 月，数字/等级/文字混合）
+INSERT INTO `homework_submission`
+  (homework_id, student_id, parent_user_id, content, attachment_urls, status, score, teacher_comment, reviewer_teacher_id, submitted_at, reviewed_at, create_time, update_time)
+VALUES
+  (16, 1, 7, '完成树木写生一张。', '["/api/files/11111111111111111111111111111111.jpg"]', 2, 'A',   '枝干结构清晰，线条还可以更放松。', 4, '2026-08-02 19:00:00', '2026-08-03 10:00:00', '2026-08-02 19:00:00', '2026-08-03 10:00:00'),
+  (17, 1, 7, '暖色调静物完成。',   '["/api/files/22222222222222222222222222222222.jpg"]', 2, 'B+',  '冷暖对比明显，高光处理再细腻些。', 4, '2026-08-09 18:30:00', '2026-08-10 09:30:00', '2026-08-09 18:30:00', '2026-08-10 09:30:00'),
+  (18, 1, 7, '三角形构图风景。',   NULL, 2, '92',  '构图稳定，空间层次感好，继续保持。', 4, '2026-08-16 20:00:00', '2026-08-17 10:20:00', '2026-08-16 20:00:00', '2026-08-17 10:20:00'),
+  (19, 1, 7, '动态速写 3 张。',     NULL, 2, '优秀', '动态捕捉准确，线条生动，课堂表现突出。', 4, '2026-08-23 19:10:00', '2026-08-24 09:50:00', '2026-08-23 19:10:00', '2026-08-24 09:50:00'),
+  (20, 1, 7, '大师作品局部临摹。', '["/api/files/33333333333333333333333333333333.jpg"]', 2, '88',  '笔触模仿到位，注意画面整体节奏。', 4, '2026-09-06 18:40:00', '2026-09-07 10:10:00', '2026-09-06 18:40:00', '2026-09-07 10:10:00'),
+  (21, 1, 7, '秋天的颜色创作。',   '["/api/files/44444444444444444444444444444444.jpg"]', 2, '90',  '色彩感受力强，画面完整度高。', 4, '2026-09-13 19:20:00', '2026-09-14 10:00:00', '2026-09-13 19:20:00', '2026-09-14 10:00:00'),
+  (22, 1, 7, '日常物品细节刻画。', NULL, 2, '95',  '细节丰富，明暗过渡自然，进步明显。', 4, '2026-09-20 18:50:00', '2026-09-21 09:40:00', '2026-09-20 18:50:00', '2026-09-21 09:40:00'),
+  (23, 1, 7, '综合创作进行中。',   NULL, 1, NULL,  NULL, NULL, '2026-10-04 20:00:00', NULL, '2026-10-04 20:00:00', '2026-10-04 20:00:00');
+
+-- 36.3 课堂瞬间（3 条，覆盖美术/钢琴/舞蹈班）
+INSERT INTO `class_moment`
+  (id, class_id, lesson_id, teacher_id, content, image_urls, client_token, status, create_time, update_time, is_deleted)
+VALUES
+  (1, 1, 45, 4, '今天孩子们完成了「秋天的颜色」主题创作，色彩大胆、画面生动，分享几张课堂花絮。',
+   '["/api/files/55555555555555555555555555555555.jpg","/api/files/66666666666666666666666666666666.jpg"]',
+   'demo-moment-1', 1, '2026-09-05 11:30:00', '2026-09-05 11:30:00', 0),
+  (2, 2, 66, 5, '钢琴班今天重点练习了节奏与左手伴奏，孩子们的专注度非常高。',
+   '["/api/files/77777777777777777777777777777777.jpg"]',
+   'demo-moment-2', 1, '2026-09-15 17:10:00', '2026-09-15 17:10:00', 0),
+  (3, 3, 18, 6, '舞蹈C班基本功打卡：横叉、竖叉进步明显，为孩子们的坚持点赞。',
+   '["/api/files/88888888888888888888888888888888.jpg"]',
+   'demo-moment-3', 1, '2026-10-10 15:20:00', '2026-10-10 15:20:00', 0);
+
+-- 课堂瞬间图片归属（owner=发布教师，biz_type=CLASS_MOMENT，biz_id=瞬间ID）
+INSERT INTO `file_asset`
+  (stored_name, original_name, content_type, file_size, owner_user_id, biz_type, biz_id, create_time, update_time, is_deleted)
+VALUES
+  ('55555555555555555555555555555555.jpg', '课堂瞬间-秋色.jpg', 'image/jpeg', 102400, 4, 'CLASS_MOMENT', 1, '2026-09-05 11:30:00', '2026-09-05 11:30:00', 0),
+  ('66666666666666666666666666666666.jpg', '课堂瞬间-创作.jpg', 'image/jpeg', 102400, 4, 'CLASS_MOMENT', 1, '2026-09-05 11:30:00', '2026-09-05 11:30:00', 0),
+  ('77777777777777777777777777777777.jpg', '课堂瞬间-钢琴.jpg', 'image/jpeg', 102400, 5, 'CLASS_MOMENT', 2, '2026-09-15 17:10:00', '2026-09-15 17:10:00', 0),
+  ('88888888888888888888888888888888.jpg', '课堂瞬间-舞蹈.jpg', 'image/jpeg', 102400, 6, 'CLASS_MOMENT', 3, '2026-10-10 15:20:00', '2026-10-10 15:20:00', 0);
+
+-- 36.4 已发布的成长报告（学员 1 美术A班月度 9 月；学员 2 钢琴B班月度 9 月）
+INSERT INTO `student_growth_report`
+  (id, student_id, period_type, period_start, period_end, stats_json, teacher_comment, teacher_id, status, version, published_at, create_time, update_time, is_deleted)
+VALUES
+  (1, 1, 1, '2026-09-01', '2026-09-30',
+   '{"attendance":{"total":4,"present":4,"rate":1.0},"lessonConsumed":4.0,"certificateCount":0,"growthTags":["色彩感强","控水进步","透视感突破"],"homework":{"total":3,"submitted":3,"reviewed":3,"numericCount":3,"gradeCount":0,"otherCount":0,"ungradedCount":0,"numericAvg":91.0,"gradeAvg":0.0,"gradeNote":"等级折算，仅供参考","trend":[{"date":"2026-09-07","score":88},{"date":"2026-09-14","score":90},{"date":"2026-09-21","score":95}],"gradeDistribution":{}}}',
+   '小小本月出勤稳定，色彩感受力提升明显。建议下阶段加强细节刻画与画面整体节奏的把控，继续保持对绘画的热情。',
+   4, 2, 1, '2026-10-02 10:00:00', '2026-10-02 09:50:00', '2026-10-02 10:00:00', 0),
+  (2, 2, 1, '2026-09-01', '2026-09-30',
+   '{"attendance":{"total":4,"present":3,"rate":0.75},"lessonConsumed":3.0,"certificateCount":0,"growthTags":["节奏感稳定","手指独立性提升"],"homework":{"total":1,"submitted":1,"reviewed":0,"numericCount":0,"gradeCount":0,"otherCount":0,"ungradedCount":1,"numericAvg":0.0,"gradeAvg":0.0,"gradeNote":"等级折算，仅供参考","trend":[],"gradeDistribution":{}}}',
+   '朵朵节奏感稳定，左手伴奏控制有进步。建议每天固定 20 分钟慢练，注意指法的独立性。',
+   5, 2, 1, '2026-10-02 10:10:00', '2026-10-02 10:00:00', '2026-10-02 10:10:00', 0);
+
+-- ------------------------------------------------------------
+-- 37. 教师请假与代课候选（V22）
+--     37.1 权限码/菜单/角色授权（与 V22 迁移一致；菜单 id 33 仅用于重建种子）
+--     37.2 教师可授课程双师映射（INSERT IGNORE，兼容已有库）
+--     37.3 2 条教师请假演示：1 条待审（teacher 4）、1 条部分已安排（teacher 5）
+-- ------------------------------------------------------------
+
+-- 37.1 权限与菜单
+INSERT INTO permission (permission_code, path, type) VALUES ('menu:teacher-leave', '/edu/teacher-leaves', 1);
+INSERT INTO role_permission (role_code, permission_code) VALUES
+  ('SUPER_ADMIN', 'menu:teacher-leave'),
+  ('EDU_ADMIN',   'menu:teacher-leave');
+INSERT INTO sys_menu (id, parent_id, menu_name, icon, path, permission_code, sort_order) VALUES
+  (33, 3, '教师请假', 'User', '/edu/teacher-leaves', 'menu:teacher-leave', 13);
+
+-- 37.2 双师映射（每门课至少 2 名在职教师，保证代课候选池非空）
+INSERT IGNORE INTO teacher_course (user_id, course_id) VALUES
+  (16, 1), (16, 11), (4, 4), (4, 8), (17, 2), (18, 3), (18, 7), (17, 10);
+
+-- 37.3 教师请假演示（snapshot_lesson_ids 仅展示；teacher 4 的 12 月课次 58~60，teacher 5 的 11 月课次 74~76）
+INSERT INTO teacher_leave
+  (id, teacher_id, start_date, end_date, reason, status, snapshot_lesson_ids, total_lesson_count, resolved_lesson_count, auditor_id, audit_remark, last_resolved_at, create_time, update_time, is_deleted)
+VALUES
+  (1, 4, '2026-12-05', '2026-12-06', '家中有事，需请假两天，周五/周六美术课请协助安排代课。', 1, '58', 1, 0, NULL, NULL, NULL, '2026-12-01 09:00:00', '2026-12-01 09:00:00', 0),
+  (2, 5, '2026-11-02', '2026-11-16', '参加钢琴教学法研修班，期间课次需分批安排。', 4, '74,75,76', 3, 1, 2, '教师请假批量代课（部分已安排，剩余待补派）', '2026-11-03 10:00:00', '2026-11-01 08:30:00', '2026-11-03 10:00:00', 0);
+
+-- ------------------------------------------------------------
+-- 38. 阶梯课时包与优惠券（V23）
+--     38.1 权限/菜单/角色授权（与 V23 迁移一致；菜单 id 34 仅用于重建种子）
+--     38.2 4 个阶梯课时包：美术 10/24/48 节 + 钢琴 20 节（含固定赠课）
+--     38.3 3 张优惠券：满减 WELCOME50 / 折扣 DISCOUNT85 / 赠课 GIFT2
+-- ------------------------------------------------------------
+
+-- 38.1 权限与菜单
+INSERT INTO `permission` (permission_code, path, type) VALUES ('menu:pricing', '/finance/pricing', 1);
+INSERT INTO `role_permission` (role_code, permission_code) VALUES
+  ('SUPER_ADMIN', 'menu:pricing'),
+  ('FINANCE',     'menu:pricing');
+INSERT INTO `sys_menu` (id, parent_id, menu_name, icon, path, permission_code, sort_order) VALUES
+  (34, 4, '套餐与优惠', 'Money', '/finance/pricing', 'menu:pricing', 6);
+
+-- 38.2 阶梯课时包（course 1 单价 100 元/课时，course 2 单价 150 元/课时）
+INSERT INTO `course_package`
+  (id, course_id, name, lesson_count, price, gift_lessons, status, create_time, update_time, is_deleted)
+VALUES
+  (1, 1, '10 课时体验包', 10.00, 900.00,  0.00, 1, '2026-11-20 09:00:00', '2026-11-20 09:00:00', 0),
+  (2, 1, '24 课时标准包', 24.00, 2200.00, 2.00, 1, '2026-11-20 09:00:00', '2026-11-20 09:00:00', 0),
+  (3, 1, '48 课时进阶包', 48.00, 4200.00, 6.00, 1, '2026-11-20 09:00:00', '2026-11-20 09:00:00', 0),
+  (4, 2, '20 课时标准包', 20.00, 2800.00, 1.00, 1, '2026-11-20 09:00:00', '2026-11-20 09:00:00', 0);
+
+-- 38.3 优惠券（满减 / 折扣 / 赠课）
+INSERT INTO `promotion`
+  (id, code, name, type, discount_amount, discount_rate, bonus_lessons, min_amount, valid_from, valid_to,
+   total_quota, per_student_limit, used_count, quota_return_on_refund, status, create_time, update_time, is_deleted)
+VALUES
+  (1, 'WELCOME50',  '新生满减 50 元', 1, 50.00, NULL, NULL, 300.00, '2026-01-01 00:00:00', '2027-12-31 23:59:59',
+   100, 1, 0, 1, 1, '2026-11-20 09:10:00', '2026-11-20 09:10:00', 0),
+  (2, 'DISCOUNT85', '续费 85 折券',   2, NULL, 0.85, NULL, 500.00, '2026-01-01 00:00:00', '2027-12-31 23:59:59',
+   NULL, 2, 0, 0, 1, '2026-11-20 09:10:00', '2026-11-20 09:10:00', 0),
+  (3, 'GIFT2',      '活动赠 2 课时',  3, NULL, NULL, 2.00, 0.00, '2026-01-01 00:00:00', '2027-12-31 23:59:59',
+   200, 1, 0, 0, 1, '2026-11-20 09:10:00', '2026-11-20 09:10:00', 0);
+
+-- ------------------------------------------------------------
+-- 39. 财务对账（V24）
+--     39.1 已审退费的 audit_time 演示值（收付实现制对账基准）
+--     39.2 权限/菜单/角色授权（与 V24 迁移一致；菜单 id 35 仅用于重建种子）
+-- ------------------------------------------------------------
+
+-- 39.1 已审退费审核时间（按业务月份回填，便于看板/对账单跨月同源）
+UPDATE `refund_record` SET audit_time = '2026-07-15 09:00:00' WHERE id = 1;  -- 已拒绝
+UPDATE `refund_record` SET audit_time = '2026-07-20 10:00:00' WHERE id = 2;  -- 已通过
+UPDATE `refund_record` SET audit_time = '2026-07-22 11:00:00' WHERE id = 3;  -- 已通过
+UPDATE `refund_record` SET audit_time = '2026-08-15 09:30:00' WHERE id = 6;  -- 已通过
+UPDATE `refund_record` SET audit_time = '2026-08-20 14:00:00' WHERE id = 7;  -- 已通过
+UPDATE `refund_record` SET audit_time = '2026-09-10 10:20:00' WHERE id = 9;  -- 已通过
+UPDATE `refund_record` SET audit_time = '2026-10-05 16:00:00' WHERE id = 10; -- 已通过
+
+-- 39.2 权限与菜单
+INSERT INTO `permission` (permission_code, path, type) VALUES ('menu:finance-report', '/finance/reconciliation', 1);
+INSERT INTO `role_permission` (role_code, permission_code) VALUES
+  ('SUPER_ADMIN', 'menu:finance-report'),
+  ('FINANCE',     'menu:finance-report');
+INSERT INTO `sys_menu` (id, parent_id, menu_name, icon, path, permission_code, sort_order) VALUES
+  (35, 4, '财务对账', 'DataAnalysis', '/finance/reconciliation', 'menu:finance-report', 7);

@@ -197,6 +197,14 @@ CREATE TABLE payment_record (
   course_id BIGINT NOT NULL,
   lesson_count DECIMAL(6,2) NOT NULL,
   amount DECIMAL(10,2) NOT NULL,
+  original_amount DECIMAL(10,2),
+  discount_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+  bonus_lessons DECIMAL(6,2) NOT NULL DEFAULT 0,
+  package_id BIGINT,
+  promotion_id BIGINT,
+  unit_price DECIMAL(10,2),
+  biz_no VARCHAR(64),
+  version INT NOT NULL DEFAULT 0,
   pay_type TINYINT NOT NULL,
   receipt_no VARCHAR(64),
   pay_category TINYINT NOT NULL DEFAULT 1,
@@ -207,7 +215,8 @@ CREATE TABLE payment_record (
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   is_deleted TINYINT NOT NULL DEFAULT 0,
-  CONSTRAINT uk_payment_receipt_no UNIQUE (receipt_no)
+  CONSTRAINT uk_payment_receipt_no UNIQUE (receipt_no),
+  CONSTRAINT uk_payment_biz_no UNIQUE (biz_no)
 );
 
 -- pending_enrollment_id：与生产库一致的计算列，保证"同一报名仅一条待审核退费"
@@ -224,6 +233,7 @@ CREATE TABLE refund_record (
   lesson_count DECIMAL(6,2) NOT NULL,
   status TINYINT NOT NULL DEFAULT 1,
   audit_remark VARCHAR(255),
+  audit_time DATETIME,
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   is_deleted TINYINT NOT NULL DEFAULT 0,
@@ -232,6 +242,7 @@ CREATE TABLE refund_record (
   ),
   CONSTRAINT uk_refund_pending_enrollment UNIQUE (pending_enrollment_id)
 );
+CREATE INDEX IF NOT EXISTS idx_refund_status_audit_time ON refund_record (status, audit_time);
 
 DROP TABLE IF EXISTS room_booking;
 CREATE TABLE room_booking (
@@ -290,6 +301,7 @@ CREATE TABLE notification (
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT uk_notification_dedupe UNIQUE (dedupe_key)
 );
+CREATE INDEX IF NOT EXISTS idx_notification_type_related_time ON notification (type, related_id, create_time);
 
 
 -- ===== V18: 学员异动日志 + 补课安排（与 sql/schema.sql 对齐） =====
@@ -388,3 +400,261 @@ CREATE TABLE trial_booking (
 CREATE INDEX idx_trial_lead ON trial_booking (lead_id);
 CREATE INDEX idx_trial_parent ON trial_booking (parent_user_id);
 CREATE INDEX idx_trial_status ON trial_booking (status);
+
+-- ===== V20: 安全底座（权限码校验 + 文件归属）=====
+-- 集成/拦截器测试需要真实的 permission / role_permission 数据，否则权限码校验一律拒绝。
+CREATE TABLE IF NOT EXISTS permission (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  permission_code VARCHAR(60) NOT NULL UNIQUE,
+  path VARCHAR(100),
+  type TINYINT NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS role_permission (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  role_code VARCHAR(30) NOT NULL,
+  permission_code VARCHAR(60) NOT NULL,
+  UNIQUE (role_code, permission_code)
+);
+
+CREATE TABLE IF NOT EXISTS file_asset (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  stored_name VARCHAR(100) NOT NULL,
+  original_name VARCHAR(255),
+  content_type VARCHAR(100),
+  file_size BIGINT,
+  owner_user_id BIGINT NOT NULL,
+  biz_type VARCHAR(40),
+  biz_id BIGINT,
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT uk_file_asset_stored_name UNIQUE (stored_name)
+);
+CREATE INDEX IF NOT EXISTS idx_file_asset_biz ON file_asset (biz_type, biz_id);
+CREATE INDEX IF NOT EXISTS idx_file_asset_owner ON file_asset (owner_user_id);
+
+-- 最小权限种子：覆盖 5 个角色的典型页面权限码
+MERGE INTO permission (permission_code, path, type) KEY(permission_code) VALUES
+  ('menu:dashboard', '/admin/dashboard', 1),
+  ('menu:user', '/admin/users', 1),
+  ('menu:role', '/admin/roles', 1),
+  ('menu:menu', '/admin/menus', 1),
+  ('menu:organization', '/admin/organization', 1),
+  ('menu:log', '/admin/logs', 1),
+  ('menu:notice', '/admin/notices', 1),
+  ('menu:student', '/edu/students', 1),
+  ('menu:course', '/edu/courses', 1),
+  ('menu:class', '/edu/classes', 1),
+  ('menu:enrollment', '/edu/enrollments', 1),
+  ('menu:schedule', '/edu/schedules', 1),
+  ('menu:big-schedule', '/edu/big-schedule', 1),
+  ('menu:adjust', '/edu/adjust-audit', 1),
+  ('menu:classroom', '/edu/classrooms', 1),
+  ('menu:attendance', '/edu/attendances', 1),
+  ('menu:exam', '/edu/exams', 1),
+  ('menu:teacher', '/edu/teachers', 1),
+  ('menu:lead-trial', '/edu/lead-trial', 1),
+  ('menu:payment', '/finance/payments', 1),
+  ('menu:refund', '/finance/refunds', 1),
+  ('menu:lesson-account', '/finance/lesson-accounts', 1),
+  ('menu:lesson-flow', '/finance/lesson-flows', 1),
+  ('menu:salary', '/finance/salaries', 1);
+
+MERGE INTO role_permission (role_code, permission_code) KEY(role_code, permission_code) VALUES
+  ('SUPER_ADMIN', 'menu:dashboard'), ('SUPER_ADMIN', 'menu:user'), ('SUPER_ADMIN', 'menu:role'),
+  ('SUPER_ADMIN', 'menu:menu'), ('SUPER_ADMIN', 'menu:organization'), ('SUPER_ADMIN', 'menu:log'),
+  ('SUPER_ADMIN', 'menu:notice'), ('SUPER_ADMIN', 'menu:student'), ('SUPER_ADMIN', 'menu:course'),
+  ('SUPER_ADMIN', 'menu:class'), ('SUPER_ADMIN', 'menu:enrollment'), ('SUPER_ADMIN', 'menu:schedule'),
+  ('SUPER_ADMIN', 'menu:big-schedule'), ('SUPER_ADMIN', 'menu:adjust'), ('SUPER_ADMIN', 'menu:classroom'),
+  ('SUPER_ADMIN', 'menu:attendance'), ('SUPER_ADMIN', 'menu:exam'), ('SUPER_ADMIN', 'menu:teacher'),
+  ('SUPER_ADMIN', 'menu:lead-trial'), ('SUPER_ADMIN', 'menu:payment'), ('SUPER_ADMIN', 'menu:refund'),
+  ('SUPER_ADMIN', 'menu:lesson-account'), ('SUPER_ADMIN', 'menu:lesson-flow'), ('SUPER_ADMIN', 'menu:salary'),
+  ('EDU_ADMIN', 'menu:dashboard'), ('EDU_ADMIN', 'menu:notice'), ('EDU_ADMIN', 'menu:student'),
+  ('EDU_ADMIN', 'menu:course'), ('EDU_ADMIN', 'menu:class'), ('EDU_ADMIN', 'menu:enrollment'),
+  ('EDU_ADMIN', 'menu:schedule'), ('EDU_ADMIN', 'menu:big-schedule'), ('EDU_ADMIN', 'menu:adjust'),
+  ('EDU_ADMIN', 'menu:classroom'), ('EDU_ADMIN', 'menu:attendance'), ('EDU_ADMIN', 'menu:exam'),
+  ('EDU_ADMIN', 'menu:teacher'), ('EDU_ADMIN', 'menu:lead-trial'),
+  ('FINANCE', 'menu:dashboard'), ('FINANCE', 'menu:payment'), ('FINANCE', 'menu:refund'),
+  ('FINANCE', 'menu:lesson-account'), ('FINANCE', 'menu:lesson-flow'), ('FINANCE', 'menu:salary'),
+  ('TEACHER', 'menu:dashboard'),
+  ('PARENT', 'menu:dashboard');
+
+-- ===== V21: 课堂瞬间 + 阶段成长报告 =====
+CREATE TABLE IF NOT EXISTS class_moment (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  class_id BIGINT NOT NULL,
+  lesson_id BIGINT NULL,
+  teacher_id BIGINT NOT NULL,
+  content VARCHAR(500),
+  image_urls VARCHAR(2000),
+  client_token VARCHAR(64) NULL,
+  status TINYINT NOT NULL DEFAULT 1,
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT uk_class_moment_client_token UNIQUE (client_token)
+);
+CREATE INDEX IF NOT EXISTS idx_class_moment_class_time ON class_moment (class_id, create_time);
+CREATE INDEX IF NOT EXISTS idx_class_moment_lesson ON class_moment (lesson_id);
+
+CREATE TABLE IF NOT EXISTS student_growth_report (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  student_id BIGINT NOT NULL,
+  period_type TINYINT NOT NULL,
+  period_start DATE NOT NULL,
+  period_end DATE NOT NULL,
+  stats_json CLOB,
+  teacher_comment VARCHAR(1000),
+  teacher_id BIGINT NULL,
+  status TINYINT NOT NULL DEFAULT 1,
+  version INT NOT NULL DEFAULT 1,
+  published_at DATETIME NULL,
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT uk_growth_student_period UNIQUE (student_id, period_type, period_start)
+);
+
+-- learning_record 进入 H2 基线（V21 起成长报告按学员+时间扫描学情；此前集成测试未用到该表）
+CREATE TABLE IF NOT EXISTS learning_record (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  lesson_id BIGINT NOT NULL,
+  student_id BIGINT NOT NULL,
+  teacher_comment VARCHAR(500),
+  growth_tag VARCHAR(100),
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT uk_lr_lesson_student UNIQUE (lesson_id, student_id)
+);
+
+-- H2 索引名为 schema 全局唯一，不能与 lesson_flow.idx_student_time 重名
+CREATE INDEX IF NOT EXISTS idx_lr_student_time ON learning_record (student_id, create_time);
+
+-- ===== V22: 教师请假与批量代课 =====
+CREATE TABLE IF NOT EXISTS schedule_adjust_request (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  lesson_id BIGINT NOT NULL,
+  applicant_id BIGINT NOT NULL,
+  reason VARCHAR(255),
+  expect_time DATETIME,
+  target_teacher_id BIGINT NULL,
+  leave_id BIGINT NULL,
+  status TINYINT NOT NULL DEFAULT 1,
+  auditor_id BIGINT,
+  audit_remark VARCHAR(255),
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_adjust_lesson ON schedule_adjust_request (lesson_id);
+CREATE INDEX IF NOT EXISTS idx_adjust_status ON schedule_adjust_request (status);
+
+CREATE TABLE IF NOT EXISTS teacher_course (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  user_id BIGINT NOT NULL,
+  course_id BIGINT NOT NULL,
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT uk_teacher_course_user_course UNIQUE (user_id, course_id)
+);
+
+CREATE TABLE IF NOT EXISTS teacher_leave (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  teacher_id BIGINT NOT NULL,
+  start_date DATE NOT NULL,
+  end_date DATE NOT NULL,
+  reason VARCHAR(500) NOT NULL,
+  status TINYINT NOT NULL DEFAULT 1,
+  snapshot_lesson_ids VARCHAR(1000) NULL,
+  total_lesson_count INT NOT NULL DEFAULT 0,
+  resolved_lesson_count INT NOT NULL DEFAULT 0,
+  auditor_id BIGINT NULL,
+  audit_remark VARCHAR(500) NULL,
+  last_resolved_at DATETIME NULL,
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_teacher_leave_teacher_status ON teacher_leave (teacher_id, status);
+CREATE INDEX IF NOT EXISTS idx_teacher_leave_date_range ON teacher_leave (start_date, end_date);
+
+-- V22：教师请假菜单权限码 + 角色授权（SUPER_ADMIN / EDU_ADMIN）
+MERGE INTO permission (permission_code, path, type) KEY(permission_code) VALUES
+  ('menu:teacher-leave', '/edu/teacher-leaves', 1);
+
+MERGE INTO role_permission (role_code, permission_code) KEY(role_code, permission_code) VALUES
+  ('SUPER_ADMIN', 'menu:teacher-leave'),
+  ('EDU_ADMIN', 'menu:teacher-leave');
+
+-- ===== V23: 阶梯课时包 + 优惠券 + 统一计价 =====
+CREATE TABLE IF NOT EXISTS course_package (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  course_id BIGINT NOT NULL,
+  name VARCHAR(50) NOT NULL DEFAULT '',
+  lesson_count DECIMAL(6,2) NOT NULL,
+  price DECIMAL(10,2) NOT NULL,
+  gift_lessons DECIMAL(6,2) NOT NULL DEFAULT 0,
+  status TINYINT NOT NULL DEFAULT 1,
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT uk_course_package_course_lessons UNIQUE (course_id, lesson_count)
+);
+
+CREATE TABLE IF NOT EXISTS promotion (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  code VARCHAR(32) NOT NULL,
+  name VARCHAR(50) NOT NULL,
+  type TINYINT NOT NULL,
+  discount_amount DECIMAL(10,2),
+  discount_rate DECIMAL(4,2),
+  bonus_lessons DECIMAL(6,2),
+  min_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+  valid_from DATETIME NOT NULL,
+  valid_to DATETIME NOT NULL,
+  total_quota INT,
+  per_student_limit INT NOT NULL DEFAULT 1,
+  used_count INT NOT NULL DEFAULT 0,
+  quota_return_on_refund TINYINT NOT NULL DEFAULT 0,
+  status TINYINT NOT NULL DEFAULT 1,
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT uk_promotion_code UNIQUE (code)
+);
+
+CREATE TABLE IF NOT EXISTS promotion_redemption (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  promotion_id BIGINT NOT NULL,
+  payment_record_id BIGINT NOT NULL,
+  student_id BIGINT NOT NULL,
+  promotion_code VARCHAR(32) NOT NULL,
+  discount_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+  bonus_lessons DECIMAL(6,2) NOT NULL DEFAULT 0,
+  status TINYINT NOT NULL DEFAULT 1,
+  revoked_at DATETIME,
+  revoke_reason VARCHAR(200),
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT uk_redemption_payment UNIQUE (payment_record_id)
+);
+CREATE INDEX IF NOT EXISTS idx_redemption_promo_student ON promotion_redemption (promotion_id, student_id);
+
+MERGE INTO permission (permission_code, path, type) KEY(permission_code) VALUES
+  ('menu:pricing', '/finance/pricing', 1);
+
+MERGE INTO role_permission (role_code, permission_code) KEY(role_code, permission_code) VALUES
+  ('SUPER_ADMIN', 'menu:pricing'),
+  ('FINANCE', 'menu:pricing');
+
+-- ===== V24: 财务对账（退费审核时间 + 报表权限）=====
+MERGE INTO permission (permission_code, path, type) KEY(permission_code) VALUES
+  ('menu:finance-report', '/finance/reconciliation', 1);
+
+MERGE INTO role_permission (role_code, permission_code) KEY(role_code, permission_code) VALUES
+  ('SUPER_ADMIN', 'menu:finance-report'),
+  ('FINANCE', 'menu:finance-report');
