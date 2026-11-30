@@ -6,6 +6,7 @@ import com.pzhu.eduadmin.common.PageResult;
 import com.pzhu.eduadmin.common.Result;
 import com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest;
 import com.pzhu.eduadmin.modules.attendance.service.LeaveRequestService;
+import com.pzhu.eduadmin.modules.notification.service.ParentNotifyService;
 import com.pzhu.eduadmin.security.CurrentUserHolder;
 import com.pzhu.eduadmin.security.LoginUser;
 import com.pzhu.eduadmin.security.RequireRole;
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.*;
 public class AdminLeaveRequestController {
 
     private final LeaveRequestService leaveRequestService;
+    private final ParentNotifyService parentNotifyService;
 
     @GetMapping("/leave-requests")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
@@ -35,6 +37,9 @@ public class AdminLeaveRequestController {
             throw new BusinessException(400, "审核状态仅支持 2-通过 或 3-驳回");
         }
         LoginUser loginUser = CurrentUserHolder.get();
-        return Result.success(leaveRequestService.audit(id, status, loginUser.getUserId(), remark));
+        LeaveRequest audited = leaveRequestService.audit(id, status, loginUser.getUserId(), remark);
+        // 审核事务已提交（audit 为 @Transactional，返回即 commit），通知提交请假的家长；失败仅记日志
+        parentNotifyService.notifyLeaveAudit(audited);
+        return Result.success(audited);
     }
 }

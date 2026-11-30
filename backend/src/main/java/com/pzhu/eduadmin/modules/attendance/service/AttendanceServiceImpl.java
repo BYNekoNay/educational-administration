@@ -582,6 +582,14 @@ public class AttendanceServiceImpl implements AttendanceService {
         BigDecimal deduct = attendance.getDeductLessons();
         if (BigDecimal.ZERO.compareTo(deduct) >= 0) return;
 
+        // 停课学员保护（V18）：停课期间不消耗课时，禁止提交到课/迟到等扣课时考勤。
+        // 请假(3)/缺勤(4)不扣课时不在此拦截范围；管理员应先为学员办理复课再记到课考勤。
+        com.pzhu.eduadmin.modules.student.entity.Student suspendCheck =
+                studentMapper.selectById(attendance.getStudentId());
+        if (suspendCheck != null && suspendCheck.getStatus() != null && suspendCheck.getStatus() == 2) {
+            throw new BusinessException(409, "该学员已停课，停课期间不允许记到课/迟到扣课时；请先办理复课");
+        }
+
         LessonAccount account = findAccount(attendance.getStudentId(), lesson.getClassId());
         if (account == null) throw new BusinessException(409, "该学员无课时账户，请先充值");
 

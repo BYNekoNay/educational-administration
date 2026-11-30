@@ -6,6 +6,7 @@ import com.pzhu.eduadmin.common.Result;
 import com.pzhu.eduadmin.modules.statistics.entity.OperationLog;
 import com.pzhu.eduadmin.modules.statistics.entity.Organization;
 import com.pzhu.eduadmin.modules.statistics.entity.StatisticsSnapshot;
+import com.pzhu.eduadmin.modules.statistics.service.DashboardTodoService;
 import com.pzhu.eduadmin.modules.statistics.service.StatisticsService;
 import com.pzhu.eduadmin.security.CurrentUserHolder;
 import com.pzhu.eduadmin.security.LoginUser;
@@ -23,6 +24,7 @@ import java.util.Map;
 public class StatisticsController {
 
     private final StatisticsService statisticsService;
+    private final DashboardTodoService dashboardTodoService;
 
     @GetMapping("/statistics")
     @RequireRole({"SUPER_ADMIN", "FINANCE"})
@@ -86,6 +88,20 @@ public class StatisticsController {
             return Result.success(copy);
         }
         return Result.success(data);
+    }
+
+    /**
+     * 统一待办工作台（聚合计数 + 最新摘要）。
+     * <p>路径 {@code GET /api/admin/dashboard/todos}，角色可见范围与 /dashboard 一致：
+     * SUPER_ADMIN 全量、EDU_ADMIN 教务类（报名/请假/调课/风险）、FINANCE 仅退费；
+     * 具体裁剪在 {@link DashboardTodoService#collect} 内完成。</p>
+     */
+    @GetMapping("/dashboard/todos")
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN", "FINANCE"})
+    public Result<Map<String, Object>> dashboardTodos() {
+        LoginUser current = CurrentUserHolder.get();
+        return Result.success(dashboardTodoService.collect(
+                current != null ? current.getRoleCode() : null));
     }
 
     @GetMapping("/statistics/enrollments")
@@ -156,5 +172,12 @@ public class StatisticsController {
     @RequireRole({"SUPER_ADMIN", "FINANCE"})
     public Result<java.util.List<java.util.Map<String, Object>>> paymentRate() {
         return Result.success(statisticsService.getPaymentRate());
+    }
+
+    /** 招生转化漏斗（V19）：各阶段人数、预约率/到店率/总转化率与渠道分布 */
+    @GetMapping("/statistics/lead-funnel")
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    public Result<Map<String, Object>> leadFunnel() {
+        return Result.success(statisticsService.getLeadFunnel());
     }
 }

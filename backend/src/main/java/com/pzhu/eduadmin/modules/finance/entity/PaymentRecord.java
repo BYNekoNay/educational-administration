@@ -26,6 +26,12 @@ public class PaymentRecord {
 
     private Integer payType;
 
+    /** 电子收据编号（RCPT-8位流水，V17，唯一） */
+    private String receiptNo;
+
+    /** 缴费类别：1-新报，2-续费（V17） */
+    private Integer payCategory;
+
     private LocalDateTime payTime;
 
     private Long operatorId;

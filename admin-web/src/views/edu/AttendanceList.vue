@@ -46,14 +46,16 @@
               <el-tag :type="leaveStatusType(row.status)">{{ leaveStatusText(row.status) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="130" fixed="right">
+          <el-table-column label="操作" width="220" fixed="right">
             <template #default="{ row }">
               <div style="display: flex; gap: 4px; white-space: nowrap; align-items: center">
                 <template v-if="row.status === 1">
                   <el-button type="success" size="small" @click="handleApprove(row)">通过</el-button>
                   <el-button type="danger" size="small" @click="showRejectDialog(row)">拒绝</el-button>
                 </template>
-                <span v-else style="color: #999; font-size: 13px">已处理</span>
+                <!-- 已批准请假：安排补课（V18） -->
+                <el-button v-else-if="row.status === 2" type="primary" size="small" @click="openMakeupDialog(row)">安排补课</el-button>
+                <span v-else style="color: #999; font-size: 13px">已拒绝</span>
               </div>
             </template>
           </el-table-column>
@@ -64,7 +66,92 @@
           @current-change="loadLeaveData" @size-change="handleLeaveSizeChange" style="margin-top:16px"
         />
       </el-tab-pane>
+
+      <!-- 补课管理 tab（V18） -->
+      <el-tab-pane label="补课管理" name="makeup">
+        <div class="page-header">
+          <h3>补课管理</h3>
+          <el-button @click="loadMakeups">刷新</el-button>
+        </div>
+        <div style="margin-bottom:12px;display:flex;gap:8px;align-items:center">
+          <el-select v-model="makeupStatusFilter" placeholder="全部状态" clearable style="width:160px" @change="loadMakeups">
+            <el-option :value="0" label="待补课" />
+            <el-option :value="1" label="已完成" />
+            <el-option :value="2" label="已取消" />
+          </el-select>
+        </div>
+        <el-table :data="makeups" border stripe v-loading="makeupLoading">
+          <el-table-column prop="id" label="ID" width="60" />
+          <el-table-column prop="studentName" label="学员" min-width="90" />
+          <el-table-column prop="courseName" label="课程" min-width="110" show-overflow-tooltip />
+          <el-table-column label="补课时间" min-width="170">
+            <template #default="{ row }">
+              {{ row.targetDate || '-' }} {{ row.startTime || '' }}<template v-if="row.endTime">-{{ row.endTime }}</template>
+            </template>
+          </el-table-column>
+          <el-table-column prop="className" label="班级" min-width="110" show-overflow-tooltip />
+          <el-table-column prop="teacherName" label="教师" width="90" />
+          <el-table-column prop="classroomName" label="教室" width="90" />
+          <el-table-column label="状态" width="90">
+            <template #default="{ row }">
+              <el-tag :type="row.status === 0 ? 'warning' : row.status === 1 ? 'success' : 'info'" size="small">
+                {{ row.status === 0 ? '待补课' : row.status === 1 ? '已完成' : '已取消' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="150" fixed="right">
+            <template #default="{ row }">
+              <template v-if="row.status === 0">
+                <el-button type="success" size="small" @click="handleMakeupComplete(row)">完成</el-button>
+                <el-button type="danger" size="small" @click="handleMakeupCancel(row)">取消</el-button>
+              </template>
+              <span v-else style="color: #999; font-size: 13px">-</span>
+            </template>
+          </el-table-column>
+        </el-table>
+        <el-pagination
+          v-model:current-page="makeupPageNum" :total="makeupTotal" v-model:page-size="makeupPageSize"
+          layout="sizes, total, prev, pager, next" :page-sizes="[10, 20, 50, 100]"
+          @current-change="loadMakeups" @size-change="loadMakeups" style="margin-top:16px"
+        />
+      </el-tab-pane>
     </el-tabs>
+
+    <!-- 安排补课弹窗（V18）：候选课次选择 -->
+    <el-dialog title="安排补课" v-model="makeupDialogVisible" width="640px">
+      <el-descriptions :column="2" border size="small" style="margin-bottom: 12px">
+        <el-descriptions-item label="学员">{{ makeupLeave?.studentName || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="请假日期">{{ makeupLeave?.lessonDate || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="原因" :span="2">{{ makeupLeave?.reason || '-' }}</el-descriptions-item>
+      </el-descriptions>
+      <div v-if="makeupCandidatesLoading" v-loading="true" style="min-height:120px"></div>
+      <template v-else-if="makeupCandidates.length === 0">
+        <el-empty description="该课程暂无未来可插班课次" :image-size="80" />
+      </template>
+      <template v-else>
+        <el-table
+          :data="makeupCandidates" size="small" border highlight-current-row
+          @current-change="makeupTarget = $event" style="width:100%"
+        >
+          <el-table-column label="补课日期" width="110">
+            <template #default="{ row }">{{ row.targetDate }}</template>
+          </el-table-column>
+          <el-table-column label="时段" width="130">
+            <template #default="{ row }">{{ row.startTime }}-{{ row.endTime }}</template>
+          </el-table-column>
+          <el-table-column prop="className" label="班级" min-width="130" show-overflow-tooltip />
+          <el-table-column prop="teacherName" label="教师" width="90" />
+          <el-table-column prop="classroomName" label="教室" width="90" />
+        </el-table>
+        <el-input v-model="makeupRemark" placeholder="备注（选填）" maxlength="255" style="margin-top: 10px" />
+      </template>
+      <template #footer>
+        <el-button @click="makeupDialogVisible = false">取消</el-button>
+        <el-button type="primary" :disabled="!makeupTarget" :loading="makeupSaving" @click="handleCreateMakeup">
+          确认安排
+        </el-button>
+      </template>
+    </el-dialog>
 
     <!-- 新增考勤弹窗 -->
     <el-dialog v-model="dialogVisible" title="新增考勤记录" width="500px">
@@ -129,8 +216,9 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { Plus } from '@element-plus/icons-vue'
-import { attendanceApi, scheduleApi, studentApi, leaveRequestApi, classApi } from '@/api/edu'
+import { attendanceApi, scheduleApi, studentApi, leaveRequestApi, classApi, makeupApi } from '@/api/edu'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { Attendance, ClassStudent, LeaveRequest, ScheduleLesson, Student } from '@/types'
 
@@ -315,7 +403,97 @@ function showError(e: unknown, msg: string) {
   ElMessage.error(detail ? `${msg}: ${detail}` : msg)
 }
 
-onMounted(() => { loadOptions(); loadData() })
+onMounted(() => {
+  // 待办工作台跳转携带 ?tab=leaveAudit：直接落到「请假审核」页签
+  // ?. 防御：单测环境无 router 插件时 useRoute() 返回 undefined，不能让挂载崩溃
+  if (useRoute()?.query?.tab === 'leaveAudit') activeTab.value = 'leaveAudit'
+  loadOptions(); loadData()
+})
+
+// ==================== 补课管理（V18） ====================
+const makeups = ref<Record<string, unknown>[]>([])
+const makeupLoading = ref(false)
+const makeupPageNum = ref(1), makeupPageSize = ref(10), makeupTotal = ref(0)
+const makeupStatusFilter = ref<number | null>(null)
+// 安排补课弹窗
+const makeupDialogVisible = ref(false)
+const makeupLeave = ref<Record<string, unknown> | null>(null)
+const makeupCandidates = ref<Record<string, unknown>[]>([])
+const makeupCandidatesLoading = ref(false)
+const makeupTarget = ref<Record<string, unknown> | null>(null)
+const makeupRemark = ref('')
+const makeupSaving = ref(false)
+
+async function loadMakeups() {
+  makeupLoading.value = true
+  try {
+    const res = await makeupApi.page({
+      pageNum: makeupPageNum.value,
+      pageSize: makeupPageSize.value,
+      status: makeupStatusFilter.value ?? undefined,
+    })
+    makeups.value = (res.data.records as Record<string, unknown>[]) || []
+    makeupTotal.value = res.data.total
+  } catch (e) { showError(e, '补课记录加载失败') }
+  finally { makeupLoading.value = false }
+}
+
+async function openMakeupDialog(row: Record<string, unknown>) {
+  makeupLeave.value = row
+  makeupTarget.value = null
+  makeupRemark.value = ''
+  makeupCandidates.value = []
+  makeupDialogVisible.value = true
+  makeupCandidatesLoading.value = true
+  try {
+    const res = await makeupApi.candidates(row.id as number)
+    makeupCandidates.value = (res.data as Record<string, unknown>[]) || []
+  } catch (e) { showError(e, '候选课次加载失败') }
+  finally { makeupCandidatesLoading.value = false }
+}
+
+async function handleCreateMakeup() {
+  if (!makeupTarget.value) { ElMessage.warning('请选择补课课次'); return }
+  makeupSaving.value = true
+  try {
+    await makeupApi.create({
+      leaveRequestId: makeupLeave.value!.id as number,
+      targetScheduleId: makeupTarget.value.targetScheduleId as number,
+      remark: makeupRemark.value || undefined,
+    })
+    ElMessage.success('补课已安排，已通知家长')
+    makeupDialogVisible.value = false
+    loadMakeups()
+  } catch (e) { showError(e, '补课安排失败') }
+  finally { makeupSaving.value = false }
+}
+
+async function handleMakeupComplete(row: Record<string, unknown>) {
+  try {
+    await ElMessageBox.confirm(`确认学员「${row.studentName}」已完成该次补课？`, '完成补课', { type: 'success' })
+  } catch { return /* canceled */ }
+  try {
+    await makeupApi.complete(row.id as number)
+    ElMessage.success('已标记完成')
+    loadMakeups()
+  } catch (e) { showError(e, '操作失败') }
+}
+
+async function handleMakeupCancel(row: Record<string, unknown>) {
+  try {
+    await ElMessageBox.confirm('确认取消该补课预约？将通知家长。', '取消补课', { type: 'warning' })
+  } catch { return /* canceled */ }
+  try {
+    await makeupApi.cancel(row.id as number)
+    ElMessage.success('已取消并通知家长')
+    loadMakeups()
+  } catch (e) { showError(e, '操作失败') }
+}
+
+// 切到补课页签时加载
+watch(activeTab, (tab) => {
+  if (tab === 'makeup' && makeups.value.length === 0 && makeupTotal.value === 0) loadMakeups()
+})
 </script>
 
 <style scoped>

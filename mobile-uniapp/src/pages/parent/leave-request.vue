@@ -56,6 +56,28 @@
         </view>
       </view>
     </view>
+
+    <!-- ─── 补课安排（V18） ─── -->
+    <text class="section-header">补课安排</text>
+
+    <view v-if="makeups.length === 0" class="empty-state">
+      <text>暂无补课安排</text>
+    </view>
+
+    <view v-else class="cell-group">
+      <view v-for="m in makeups" :key="m.id" class="cell record-cell">
+        <view class="cell-body">
+          <view class="record-header">
+            <text class="record-date">{{ m.targetDate || '待定' }} {{ m.startTime || '' }}<template v-if="m.endTime">-{{ m.endTime }}</template></text>
+            <text class="tag" :class="makeupClass(m.status)">{{ makeupText(m.status) }}</text>
+          </view>
+          <text class="record-reason">
+            {{ m.courseName || '' }}{{ m.className ? ' · ' + m.className : '' }}{{ m.teacherName ? ' · 教师:' + m.teacherName : '' }}{{ m.classroomName ? ' · ' + m.classroomName : '' }}
+          </text>
+          <text v-if="m.status === 2" class="record-reason makeup-cancel-hint">该次补课已取消，请联系教务重新安排</text>
+        </view>
+      </view>
+    </view>
   </view>
 </template>
 
@@ -67,6 +89,7 @@ import StudentSwitcher from '@/components/StudentSwitcher.vue'
 
 const studentId = ref(getCurrentStudentId())
 const records = ref([])
+const makeups = ref([])
 const submitting = ref(false)
 
 // 日期选择器最早可选今天（历史课次不可请假）
@@ -81,6 +104,27 @@ const form = reactive({
 function onStudentChange(id) {
   studentId.value = id
   fetchRecords()
+  fetchMakeups()
+}
+
+function makeupText(s) {
+  return { 0: '待补课', 1: '已完成', 2: '已取消' }[Number(s)] || '未知'
+}
+
+function makeupClass(s) {
+  return { 0: 'tag-warning', 1: 'tag-success', 2: 'tag-muted' }[Number(s)] || 'tag-muted'
+}
+
+async function fetchMakeups() {
+  const sid = studentId.value
+  if (!sid) return
+  try {
+    const res = await api({ url: `/api/parent/students/${sid}/makeups` })
+    if (sid !== studentId.value) return
+    makeups.value = res.data || []
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: '补课安排加载失败', icon: 'none' })
+  }
 }
 
 function onDateChange(e) {
@@ -143,7 +187,7 @@ async function handleSubmit() {
   }
 }
 
-onMounted(fetchRecords)
+onMounted(() => { fetchRecords(); fetchMakeups() })
 </script>
 
 <style scoped>

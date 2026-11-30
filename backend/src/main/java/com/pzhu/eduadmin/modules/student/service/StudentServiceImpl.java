@@ -28,6 +28,12 @@ import com.pzhu.eduadmin.modules.student.mapper.StudentMapper;
 import com.pzhu.eduadmin.modules.user.entity.User;
 import com.pzhu.eduadmin.modules.user.mapper.UserMapper;
 import com.pzhu.eduadmin.security.CurrentUserHolder;
+import com.pzhu.eduadmin.common.CacheNames;
+import com.pzhu.eduadmin.modules.student.dto.ResumeRequest;
+import com.pzhu.eduadmin.modules.student.dto.SuspendRequest;
+import com.pzhu.eduadmin.modules.student.dto.TransferRequest;
+import com.pzhu.eduadmin.modules.student.entity.StudentStatusLog;
+import com.pzhu.eduadmin.modules.student.mapper.StudentStatusLogMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.dao.DuplicateKeyException;
@@ -55,6 +61,9 @@ public class StudentServiceImpl implements StudentService {
     private final OperationLogService operationLogService;
     private final EntityNameResolver nameResolver;
     private final com.pzhu.eduadmin.modules.exam.mapper.ExamSignupMapper examSignupMapper;
+    private final StudentStatusLogMapper studentStatusLogMapper;
+    private final com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper scheduleLessonMapper;
+    private final com.pzhu.eduadmin.modules.finance.mapper.LessonAccountMapper lessonAccountMapper;
 
     private static final Map<String, SFunction<Student, ?>> STUDENT_SORT_MAP = Map.of(
             "id", Student::getId,
@@ -428,11 +437,12 @@ public class StudentServiceImpl implements StudentService {
         // class_student 唯一键 uk_class_student(class_id, student_id) 不含 status，
         // 学员转回曾经离开过的班级时旧行仍存在，直接 insert 会触发 DuplicateKeyException(500)。
         // 优先复用已有行（含 status=2/3 的历史记录），将其重新激活；否则再插入新行。
-        ClassStudent existingTarget = classStudentMapper.selectOne(
+        // 唯一键保证同班最多一行，查列表取首条替代 .last("LIMIT 1")（项目规范禁 last 拼 LIMIT）
+        ClassStudent existingTarget = classStudentMapper.selectList(
                 new LambdaQueryWrapper<ClassStudent>()
                         .eq(ClassStudent::getClassId, targetClassId)
-                        .eq(ClassStudent::getStudentId, studentId)
-                        .last("LIMIT 1"));
+                        .eq(ClassStudent::getStudentId, studentId))
+                .stream().findFirst().orElse(null);
         if (existingTarget != null) {
             existingTarget.setStatus(1);
             existingTarget.setJoinTime(LocalDateTime.now());
@@ -460,6 +470,22 @@ public class StudentServiceImpl implements StudentService {
             if (newCount > maxCount) {
                 throw new BusinessException(409, "目标班级已满，无法转入");
             }
+        }
+
+        // 6.5 学员级排课冲突检测（V18）：目标班未来待上课次逐一检查学员其他在班班级同时段冲突。
+        // 转班后学员将离开源班，冲突检查排除源班；目标班自身课次不在学员现有班级集合内，天然排除。
+        List<com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson> upcomingLessons = scheduleLessonMapper
+                .selectPage(new Page<>(1, 3),
+                        new LambdaQueryWrapper<com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson>()
+                                .eq(com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson::getClassId, targetClassId)
+                                .eq(com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson::getStatus, 1)
+                                .ge(com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson::getLessonDate,
+                                        java.time.LocalDate.now())
+                                .orderByAsc(com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson::getLessonDate))
+                .getRecords();
+        for (com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson lesson : upcomingLessons) {
+            checkStudentScheduleConflict(studentId, sourceRecord.getClassId(),
+                    lesson.getLessonDate(), lesson.getStartTime(), lesson.getEndTime());
         }
 
         // 同步该学员在源班级的活跃报名记录 classId 到目标班级。
@@ -564,6 +590,195 @@ public class StudentServiceImpl implements StudentService {
                 ? "退班申请已提交，共生成 " + refundRecordIds.size() + " 笔退费单待财务审核"
                 : "退班完成，该学员无缴费记录");
         return result;
+    }
+
+    // ==================== 学员生命周期（V18：停课/复课/转班） ====================
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
+    public StudentStatusLog suspendStudent(Long studentId, SuspendRequest request, Long operatorId) {
+        Student student = studentMapper.selectById(studentId);
+        if (student == null) {
+            throw new BusinessException(404, "学员不存在");
+        }
+        // 仅在读学员可停课（停课/退班不可重复停课）
+        if (student.getStatus() == null || student.getStatus() != 1) {
+            throw new BusinessException(409, "仅在读学员可办理停课");
+        }
+        // CAS：status 1→2，防并发退班/复课竞态
+        int updated = studentMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Student>()
+                        .eq(Student::getId, studentId)
+                        .eq(Student::getStatus, 1)
+                        .set(Student::getStatus, 2)
+                        .set(Student::getSuspendedAt, LocalDateTime.now()));
+        if (updated == 0) {
+            throw new BusinessException(409, "学员状态已变更，请刷新后重试");
+        }
+        StudentStatusLog log = new StudentStatusLog();
+        log.setStudentId(studentId);
+        log.setChangeType(1);
+        log.setFromStatus(1);
+        log.setToStatus(2);
+        log.setSuspendStartDate(request.getSuspendDate() != null ? request.getSuspendDate() : java.time.LocalDate.now());
+        log.setReason(request.getReason());
+        log.setOperatorId(operatorId);
+        studentStatusLogMapper.insert(log);
+        return log;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
+    public StudentStatusLog resumeStudent(Long studentId, ResumeRequest request, Long operatorId) {
+        Student student = studentMapper.selectById(studentId);
+        if (student == null) {
+            throw new BusinessException(404, "学员不存在");
+        }
+        if (student.getStatus() == null || student.getStatus() != 2) {
+            throw new BusinessException(409, "仅停课学员可办理复课");
+        }
+        // 停课开始日期：取最近一次停课日志；无日志时退化为 suspended_at
+        java.time.LocalDate suspendStart = studentStatusLogMapper.selectList(
+                        new LambdaQueryWrapper<StudentStatusLog>()
+                                .eq(StudentStatusLog::getStudentId, studentId)
+                                .eq(StudentStatusLog::getChangeType, 1)
+                                .orderByDesc(StudentStatusLog::getId))
+                .stream().findFirst().map(StudentStatusLog::getSuspendStartDate)
+                .orElse(student.getSuspendedAt() != null ? student.getSuspendedAt().toLocalDate() : null);
+        java.time.LocalDate today = java.time.LocalDate.now();
+        // 顺延天数：显式 extendDays 优先；否则按停课天数自动计算（停课期间不消耗课时，有效期应整体后移）
+        int days;
+        if (request.getExtendDays() != null && request.getExtendDays() > 0) {
+            days = request.getExtendDays();
+        } else if (suspendStart != null) {
+            days = (int) Math.min(365, java.time.temporal.ChronoUnit.DAYS.between(suspendStart, today));
+        } else {
+            days = 0;
+        }
+        // CAS：status 2→1
+        int updated = studentMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Student>()
+                        .eq(Student::getId, studentId)
+                        .eq(Student::getStatus, 2)
+                        .set(Student::getStatus, 1)
+                        .set(Student::getSuspendedAt, null));
+        if (updated == 0) {
+            throw new BusinessException(409, "学员状态已变更，请刷新后重试");
+        }
+        // 顺延带有效期的课时账户（未过期账户 expire_date 整体后移；乐观锁 @Version 防并发）
+        if (days > 0) {
+            List<com.pzhu.eduadmin.modules.finance.entity.LessonAccount> accounts = lessonAccountMapper.selectList(
+                    new LambdaQueryWrapper<com.pzhu.eduadmin.modules.finance.entity.LessonAccount>()
+                            .eq(com.pzhu.eduadmin.modules.finance.entity.LessonAccount::getStudentId, studentId)
+                            .isNotNull(com.pzhu.eduadmin.modules.finance.entity.LessonAccount::getExpireDate)
+                            .ge(com.pzhu.eduadmin.modules.finance.entity.LessonAccount::getExpireDate, today));
+            for (com.pzhu.eduadmin.modules.finance.entity.LessonAccount account : accounts) {
+                account.setExpireDate(account.getExpireDate().plusDays(days));
+                lessonAccountMapper.updateById(account);
+            }
+        }
+        StudentStatusLog log = new StudentStatusLog();
+        log.setStudentId(studentId);
+        log.setChangeType(2);
+        log.setFromStatus(2);
+        log.setToStatus(1);
+        log.setSuspendStartDate(suspendStart);
+        log.setSuspendEndDate(today);
+        log.setExtendedDays(days);
+        log.setReason(request.getReason());
+        log.setOperatorId(operatorId);
+        studentStatusLogMapper.insert(log);
+        return log;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
+    public StudentStatusLog transferClass(Long studentId, TransferRequest request, Long operatorId) {
+        // 复用既有转班全量校验与落库（同课程/开班/容量/唯一键恢复/报名 classId 同步）
+        transferStudent(studentId, request.getToClassId(), request.getFromClassId());
+        Student student = studentMapper.selectById(studentId);
+        StudentStatusLog log = new StudentStatusLog();
+        log.setStudentId(studentId);
+        log.setChangeType(3);
+        log.setFromStatus(student != null ? student.getStatus() : null);
+        log.setToStatus(student != null ? student.getStatus() : null);
+        log.setFromClassId(request.getFromClassId());
+        log.setToClassId(request.getToClassId());
+        log.setReason(request.getReason());
+        log.setOperatorId(operatorId);
+        studentStatusLogMapper.insert(log);
+        return log;
+    }
+
+    @Override
+    public List<StudentStatusLog> getStatusLogs(Long studentId) {
+        return populateStatusLogs(studentStatusLogMapper.selectList(
+                new LambdaQueryWrapper<StudentStatusLog>()
+                        .eq(StudentStatusLog::getStudentId, studentId)
+                        .orderByDesc(StudentStatusLog::getCreatedAt)
+                        .orderByDesc(StudentStatusLog::getId)));
+    }
+
+    @Override
+    public List<StudentStatusLog> getParentStatusLogs(Long parentUserId, Long studentId) {
+        Long binding = parentStudentMapper.selectCount(new LambdaQueryWrapper<ParentStudent>()
+                .eq(ParentStudent::getParentUserId, parentUserId)
+                .eq(ParentStudent::getStudentId, studentId));
+        if (binding == null || binding == 0) {
+            throw new BusinessException(403, "无权访问该学员数据");
+        }
+        return getStatusLogs(studentId);
+    }
+
+    /** 异动日志展示名称填充（学员/班级/操作人） */
+    private List<StudentStatusLog> populateStatusLogs(List<StudentStatusLog> logs) {
+        if (logs == null || logs.isEmpty()) {
+            return logs;
+        }
+        for (StudentStatusLog log : logs) {
+            log.setStudentName(nameResolver.getStudentName(log.getStudentId()));
+            if (log.getFromClassId() != null) {
+                log.setFromClassName(nameResolver.getClassName(log.getFromClassId()));
+            }
+            if (log.getToClassId() != null) {
+                log.setToClassName(nameResolver.getClassName(log.getToClassId()));
+            }
+            if (log.getOperatorId() != null) {
+                log.setOperatorName(nameResolver.getUserDisplayName(log.getOperatorId()));
+            }
+        }
+        return logs;
+    }
+
+    /**
+     * 学员级排课冲突检测（V18）：学员其他在班班级在目标时段（同日期且时间重叠）是否存在待上课次。
+     * excludeClassId：转班场景排除即将离开的源班；补课场景不传。
+     */
+    private void checkStudentScheduleConflict(Long studentId, Long excludeClassId,
+                                              java.time.LocalDate date,
+                                              java.time.LocalTime start, java.time.LocalTime end) {
+        Set<Long> classIds = classStudentMapper.selectList(new LambdaQueryWrapper<ClassStudent>()
+                        .eq(ClassStudent::getStudentId, studentId)
+                        .eq(ClassStudent::getStatus, 1))
+                .stream().map(ClassStudent::getClassId)
+                .filter(id -> excludeClassId == null || !id.equals(excludeClassId))
+                .collect(Collectors.toSet());
+        if (classIds.isEmpty()) {
+            return;
+        }
+        List<com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson> conflicts = scheduleLessonMapper.selectList(
+                new LambdaQueryWrapper<com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson>()
+                        .in(com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson::getClassId, classIds)
+                        .eq(com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson::getLessonDate, date)
+                        .eq(com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson::getStatus, 1)
+                        .lt(com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson::getStartTime, end)
+                        .gt(com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson::getEndTime, start));
+        if (!conflicts.isEmpty()) {
+            throw new BusinessException(409, "该时段与学员其他班级课次冲突，请更换时间");
+        }
     }
 
 }

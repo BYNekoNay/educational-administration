@@ -21,7 +21,7 @@ class AuditRejectRemarkGuardTest {
     @Test
     @DisplayName("退费驳回不填原因 — 400")
     void refundRejectWithoutRemark() {
-        FinanceController controller = new FinanceController(null, null, null, null);
+        FinanceController controller = new FinanceController(null, null, null, null, null);
         Map<String, Object> body = new HashMap<>();
         body.put("status", 3);
         assertThatThrownBy(() -> controller.auditRefund(1L, body))
@@ -32,7 +32,7 @@ class AuditRejectRemarkGuardTest {
     @Test
     @DisplayName("退费驳回仅空白原因 — 400")
     void refundRejectWithBlankRemark() {
-        FinanceController controller = new FinanceController(null, null, null, null);
+        FinanceController controller = new FinanceController(null, null, null, null, null);
         Map<String, Object> body = new HashMap<>();
         body.put("status", 3);
         body.put("remark", "   ");
@@ -44,7 +44,7 @@ class AuditRejectRemarkGuardTest {
     @Test
     @DisplayName("报名驳回不填备注 — 400")
     void enrollmentRejectWithoutRemark() {
-        EnrollmentController controller = new EnrollmentController(null);
+        EnrollmentController controller = new EnrollmentController(null, null);
         assertThatThrownBy(() -> controller.audit(1L, 4, null))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("驳回时必须填写备注");
@@ -53,7 +53,7 @@ class AuditRejectRemarkGuardTest {
     @Test
     @DisplayName("报名驳回仅空白备注 — 400")
     void enrollmentRejectWithBlankRemark() {
-        EnrollmentController controller = new EnrollmentController(null);
+        EnrollmentController controller = new EnrollmentController(null, null);
         assertThatThrownBy(() -> controller.audit(1L, 4, "   "))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("驳回时必须填写备注");

@@ -45,4 +45,13 @@ public class LessonAccount {
 
     @TableField(exist = false)
     private String courseName;
+
+    // ---- 续费定价参考（不存库，软删/下架课程为 null）----
+    /** 课程整包价格 */
+    @TableField(exist = false)
+    private BigDecimal coursePrice;
+
+    /** 课程总课时（单价 = coursePrice / courseTotalLessons） */
+    @TableField(exist = false)
+    private Integer courseTotalLessons;
 }

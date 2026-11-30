@@ -19,10 +19,17 @@
         <template #default="{ row }">{{ row.payType === 1 ? '现金' : row.payType === 2 ? '模拟支付' : '其他' }}</template>
       </el-table-column>
       <el-table-column prop="payTime" label="缴费时间" width="170" sortable="custom" />
+      <el-table-column prop="receiptNo" label="收据编号" width="140">
+        <template #default="{ row }">
+          <span v-if="row.receiptNo" style="font-family: monospace">{{ row.receiptNo }}</span>
+          <span v-else>-</span>
+        </template>
+      </el-table-column>
       <el-table-column prop="remark" label="备注" />
-      <el-table-column label="操作" width="110" fixed="right">
+      <el-table-column label="操作" width="160" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" size="small" @click="openAdjust(row)">调整课时</el-button>
+          <el-button link type="success" size="small" @click="openReceipt(row)">收据</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -64,6 +71,42 @@
       </template>
     </el-dialog>
     <LessonAdjustDialog v-model="adjustVisible" :account="currentAccount" @adjusted="loadData" />
+
+    <!-- 电子收据弹窗（V17）：票据样式 + 打印 -->
+    <el-dialog title="电子缴费收据" v-model="receiptVisible" width="480px" class="receipt-dialog">
+      <div v-if="receipt" class="receipt-sheet" id="receipt-sheet">
+        <div class="rs-header">
+          <div class="rs-org">{{ receipt.orgName || '机构电子收据' }}<span v-if="receipt.campus" class="rs-campus">（{{ receipt.campus }}）</span></div>
+          <div class="rs-title">电子缴费收据</div>
+        </div>
+        <div class="rs-no-row">
+          <span class="rs-label">收据编号</span>
+          <span class="rs-no">{{ receipt.receiptNo || '-' }}</span>
+          <span class="rs-status" :class="receipt.status === 'INVALID' ? 'rs-void' : 'rs-valid'">
+            {{ receipt.status === 'INVALID' ? '已全额退费作废' : '有效' }}
+          </span>
+        </div>
+        <table class="rs-table">
+          <tbody>
+            <tr><th>学员姓名</th><td>{{ receipt.studentName || '-' }}</td></tr>
+            <tr><th>课程名称</th><td>{{ receipt.courseName || '-' }}</td></tr>
+            <tr><th>缴费类型</th><td>{{ receipt.payCategoryText || '-' }}</td></tr>
+            <tr><th>购买课时</th><td>{{ receipt.lessonCount }} 课时</td></tr>
+            <tr><th>课时单价</th><td>¥{{ fmtMoney(receipt.unitPrice) }}</td></tr>
+            <tr class="rs-amount-row"><th>实付金额</th><td class="rs-amount">¥{{ fmtMoney(receipt.amount) }}</td></tr>
+            <tr><th>支付方式</th><td>{{ receipt.payTypeText || '-' }}</td></tr>
+            <tr><th>缴费时间</th><td>{{ fmtTime(receipt.payTime) }}</td></tr>
+            <tr><th>机构地址</th><td>{{ receipt.address || '-' }}</td></tr>
+            <tr><th>联系电话</th><td>{{ receipt.contactPhone || '-' }}</td></tr>
+          </tbody>
+        </table>
+        <div class="rs-stamp">电子收据专用章</div>
+      </div>
+      <template #footer>
+        <el-button @click="receiptVisible = false">关闭</el-button>
+        <el-button type="primary" @click="printReceipt">打印收据</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -73,7 +116,7 @@ import { ElMessage } from 'element-plus'
 import { showError } from '@/utils/error'
 import { paymentApi, financeOptionApi, lessonAccountApi } from '@/api/finance'
 import LessonAdjustDialog from './components/LessonAdjustDialog.vue'
-import type { Course, Enrollment, LessonAccount, PaymentRecord, Student } from '@/types'
+import type { Course, Enrollment, LessonAccount, PaymentReceipt, PaymentRecord, Student } from '@/types'
 
 const keyword = ref(''), sortField = ref(''), sortOrder = ref('')
 const loading = ref(false), saving = ref(false)
@@ -109,6 +152,61 @@ function applyCoursePricing(courseId: number | null | undefined) {
   form.amount = Math.round((price / total) * count * 100) / 100
 }
 const form = reactive<Partial<PaymentRecord>>({ enrollmentId: null, studentId: null, courseId: null, lessonCount: 24, amount: 2400, payType: 2, remark: '' })
+
+// ---- 电子收据（V17）----
+const receiptVisible = ref(false)
+const receipt = ref<PaymentReceipt | null>(null)
+
+function fmtMoney(v?: number | null) {
+  return v === null || v === undefined ? '--' : Number(v).toFixed(2)
+}
+function fmtTime(t?: string | null) {
+  return t ? String(t).replace('T', ' ').slice(0, 16) : '-'
+}
+
+async function openReceipt(row: PaymentRecord) {
+  try {
+    const res = await paymentApi.receipt(row.id!)
+    receipt.value = res.data || null
+    receiptVisible.value = true
+  } catch (e) {
+    showError(e, '收据加载失败')
+  }
+}
+
+/** 打印：仅输出收据节点内容（隐藏页面其余部分，打印结束恢复） */
+function printReceipt() {
+  const sheet = document.getElementById('receipt-sheet')
+  if (!sheet) return
+  const printWindow = window.open('', '_blank', 'width=720,height=900')
+  if (!printWindow) {
+    ElMessage.warning('浏览器拦截了打印窗口，请允许弹出窗口后重试')
+    return
+  }
+  printWindow.document.write(`<!DOCTYPE html><html><head><title>电子缴费收据</title>
+    <style>
+      body { font-family: 'Microsoft YaHei', sans-serif; margin: 24px; color: #2D2A26; }
+      .rs-header { text-align: center; border-bottom: 2px dashed #D9CFC6; padding-bottom: 12px; }
+      .rs-org { font-size: 20px; font-weight: 700; }
+      .rs-campus { font-size: 12px; font-weight: 400; color: #8C7E74; }
+      .rs-title { display: inline-block; margin-top: 8px; font-size: 15px; color: #0E7490;
+        border: 1px solid #0E7490; border-radius: 999px; padding: 2px 16px; }
+      .rs-no-row { display: flex; align-items: center; gap: 8px; padding: 10px 0;
+        border-bottom: 2px dashed #D9CFC6; font-size: 13px; }
+      .rs-no { flex: 1; font-weight: 700; font-family: monospace; }
+      .rs-valid { color: #10B981; font-weight: 700; }
+      .rs-void { color: #DC2626; font-weight: 700; }
+      table { width: 100%; border-collapse: collapse; }
+      th, td { text-align: left; padding: 6px 4px; font-size: 13px; border-bottom: 1px solid #F0ECE8; }
+      th { width: 90px; color: #8C7E74; font-weight: 400; }
+      .rs-amount { font-size: 22px; color: #D97706; font-weight: 700; }
+      .rs-stamp { margin-top: 16px; text-align: right; color: rgba(225,29,72,.45);
+        font-size: 13px; font-weight: 700; transform: rotate(-12deg); }
+    </style></head><body>${sheet.innerHTML}</body></html>`)
+  printWindow.document.close()
+  printWindow.focus()
+  printWindow.print()
+}
 
 // 用户手工改课时数时，金额跟着重算（仍可再手工改金额）。
 // 必须放在 form 定义之后：watch 的 getter 在 setup 阶段会立即执行一次
@@ -216,3 +314,43 @@ async function handleCreatePayment() {
 
 onMounted(() => { loadData() })
 </script>
+
+<style scoped>
+/* 电子收据票据样式（弹窗内展示；打印走独立窗口，样式内联在 printReceipt 中） */
+.receipt-sheet {
+  position: relative;
+  background: #FFFDF8;
+  border: 1px solid #E8E0DA;
+  border-radius: 8px;
+  padding: 8px 4px 16px;
+  overflow: hidden;
+}
+.rs-header { text-align: center; border-bottom: 2px dashed #D9CFC6; padding: 12px 16px; }
+.rs-org { font-size: 18px; font-weight: 700; }
+.rs-campus { font-size: 12px; font-weight: 400; color: #8C7E74; }
+.rs-title {
+  display: inline-block; margin-top: 8px; font-size: 14px; color: #0E7490;
+  border: 1px solid #0E7490; border-radius: 999px; padding: 2px 16px;
+}
+.rs-no-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 10px 16px; background: #F7F3EE;
+  border-bottom: 2px dashed #D9CFC6;
+}
+.rs-label { font-size: 12px; color: #8C7E74; }
+.rs-no { flex: 1; font-weight: 700; font-family: monospace; }
+.rs-valid { color: #10B981; font-weight: 700; font-size: 12px; }
+.rs-void { color: #DC2626; font-weight: 700; font-size: 12px; }
+.rs-table { width: 100%; border-collapse: collapse; }
+.rs-table th, .rs-table td { text-align: left; padding: 7px 16px; font-size: 13px; border-bottom: 1px solid #F0ECE8; }
+.rs-table th { width: 90px; color: #8C7E74; font-weight: 400; }
+.rs-amount { font-size: 22px; color: #D97706; font-weight: 700; }
+.rs-stamp {
+  margin: 8px 24px 0 0;
+  text-align: right;
+  color: rgba(225, 29, 72, 0.45);
+  font-size: 13px;
+  font-weight: 700;
+  transform: rotate(-12deg);
+}
+</style>

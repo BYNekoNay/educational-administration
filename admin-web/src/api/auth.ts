@@ -2,6 +2,7 @@ import request from './request'
 import type {
   CreateUserPayload,
   DashboardStats,
+  LeadFunnel,
   LoginResult,
   MenuItem,
   Notice,
@@ -14,6 +15,7 @@ import type {
   RiskSummary,
   RoleInfo,
   RolePermissionResult,
+  TodoBoard,
   UpdateUserPayload,
   UserInfo,
 } from '@/types'
@@ -87,6 +89,10 @@ export const organizationApi = {
 /** 看板与统计 */
 export const dashboardApi = {
   get: () => request.get<DashboardStats>('/admin/dashboard'),
+  /** 统一待办工作台：按角色返回待办分类计数与最新摘要 */
+  todos: () => request.get<TodoBoard>('/admin/dashboard/todos'),
+  /** 招生转化漏斗（V19）：各阶段人数/比率/渠道分布 */
+  leadFunnel: () => request.get<LeadFunnel>('/admin/statistics/lead-funnel'),
 }
 
 export const statisticsApi = {

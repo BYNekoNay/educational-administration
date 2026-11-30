@@ -28,8 +28,9 @@ public class FileController {
     private final FileStorageService fileStorageService;
 
     @PostMapping("/api/files/upload")
-    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN", "TEACHER"})
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN", "TEACHER", "PARENT"})
     public Result<Map<String, String>> upload(@RequestParam("file") MultipartFile file) {
+        // PARENT：作业提交附件与家长端场景需要（10MB 上限 + 类型/魔数白名单由 FileStorageService 强制）
         String url = fileStorageService.store(file);
         return Result.success(Map.of(
                 "url", url,

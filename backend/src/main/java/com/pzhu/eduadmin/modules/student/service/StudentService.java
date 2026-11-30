@@ -3,8 +3,12 @@ package com.pzhu.eduadmin.modules.student.service;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.pzhu.eduadmin.modules.student.dto.ParentBindingVO;
 import com.pzhu.eduadmin.modules.student.dto.ParentSelfBindRequest;
+import com.pzhu.eduadmin.modules.student.dto.ResumeRequest;
+import com.pzhu.eduadmin.modules.student.dto.SuspendRequest;
+import com.pzhu.eduadmin.modules.student.dto.TransferRequest;
 import com.pzhu.eduadmin.modules.student.entity.ParentStudent;
 import com.pzhu.eduadmin.modules.student.entity.Student;
+import com.pzhu.eduadmin.modules.student.entity.StudentStatusLog;
 import com.pzhu.eduadmin.modules.user.entity.User;
 
 import java.util.List;
@@ -62,4 +66,21 @@ public interface StudentService {
      * 对应 docs/09-接口规范.md §5 POST /api/edu/students/{id}/withdraw。
      */
     Map<String, Object> withdrawStudent(Long studentId);
+
+    // ==================== 学员生命周期（V18） ====================
+
+    /** 停课：仅在读学员可停课；写异动日志并返回（通知由调用方在事务提交后发送） */
+    StudentStatusLog suspendStudent(Long studentId, SuspendRequest request, Long operatorId);
+
+    /** 复课：仅停课学员可复课；顺延课时有效期（显式 extendDays 优先，否则按停课天数）；写异动日志 */
+    StudentStatusLog resumeStudent(Long studentId, ResumeRequest request, Long operatorId);
+
+    /** 同课程转班（复用 transferStudent 全量校验）+ 学员级排课冲突检测 + 写异动日志 */
+    StudentStatusLog transferClass(Long studentId, TransferRequest request, Long operatorId);
+
+    /** 异动日志（管理端） */
+    List<StudentStatusLog> getStatusLogs(Long studentId);
+
+    /** 异动日志（家长端，校验绑定归属） */
+    List<StudentStatusLog> getParentStatusLogs(Long parentUserId, Long studentId);
 }

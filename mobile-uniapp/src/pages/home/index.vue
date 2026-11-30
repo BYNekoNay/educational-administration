@@ -80,9 +80,11 @@ const studentsCount = ref(getMyStudents().length)
 
 const parentMenus = [
   { path: '/pages/parent/enrollment',         icon: 'ic-clipboard', label: '课程报名', desc: '浏览课程并报名', bg: '#E0F7FA' },
+  { path: '/pages/parent/trials',             icon: 'ic-check', label: '我的试听', desc: '试听预约进度与安排', bg: '#E8F5E9' },
   { path: '/pages/parent/enrollment-history',  icon: 'ic-file', label: '报名记录', desc: '报名状态与审核进度', bg: '#FFF8E1' },
   { path: '/pages/parent/payments',            icon: 'ic-wallet', label: '缴费记录', desc: '查看缴费历史', bg: '#E8F5E9' },
   { path: '/pages/parent/learning',            icon: 'ic-book', label: '学情查看', desc: '考勤、作业与老师评语', bg: '#E0F2FE' },
+  { path: '/pages/parent/exam-certificates',   icon: 'ic-file', label: '考级与证书', desc: '考级成绩与电子证书', bg: '#EDE7F6' },
   { path: '/pages/parent/lesson-account',      icon: 'ic-chart', label: '课时账户', desc: '余额与消费明细', bg: '#FCE4EC' },
   { path: '/pages/parent/leave-request',       icon: 'ic-hand', label: '请假申请', desc: '提交请假并查看记录', bg: '#F3E5F5' },
   { path: '/pages/parent/refund',               icon: 'ic-receipt', label: '退费申请', desc: '申请退费并查看记录', bg: '#FFEBEE' },

@@ -2,6 +2,9 @@ package com.pzhu.eduadmin.modules.finance.service;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.pzhu.eduadmin.modules.finance.dto.LessonAccountAdjustRequest;
+import com.pzhu.eduadmin.modules.finance.dto.ParentRenewalRequest;
+import com.pzhu.eduadmin.modules.finance.dto.ParentRenewalResult;
+import com.pzhu.eduadmin.modules.finance.dto.PaymentReceiptVO;
 import com.pzhu.eduadmin.modules.finance.entity.*;
 
 import java.math.BigDecimal;
@@ -64,4 +67,22 @@ public interface FinanceService {
     Page<LessonFlow> pageLessonFlows(int pageNum, int pageSize, String sortField, String sortOrder, String keyword);
 
     List<LessonFlow> getFlowsByStudentId(Long studentId, int limit);
+
+    // ==================== 家长一键续费 + 电子收据（V17） ====================
+
+    /**
+     * 家长一键续费：绑定归属校验 + 后端按课程单价精确计价（严禁信任前端金额）；
+     * 同事务内复用 createPayment 入账（缴费记录含 receipt_no → 课时账户增加 → 课时流水 → 班级座位）。
+     * 返回 paymentId/receiptNo/金额/续费后剩余课时；通知由调用方在事务提交后发送。
+     */
+    ParentRenewalResult parentRenewal(Long parentUserId, ParentRenewalRequest request);
+
+    /** 电子收据（管理后台，SUPER_ADMIN/FINANCE）：未支付记录不开具 */
+    PaymentReceiptVO getPaymentReceipt(Long paymentId);
+
+    /** 电子收据（家长端）：缴费记录学员须与该家长绑定；未支付记录不开具 */
+    PaymentReceiptVO getParentPaymentReceipt(Long parentUserId, Long paymentId);
+
+    /** 按 ID 查询缴费记录（通知等内部场景）；不存在返回 null */
+    PaymentRecord getPaymentRecord(Long paymentId);
 }

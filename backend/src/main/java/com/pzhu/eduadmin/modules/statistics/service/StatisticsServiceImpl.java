@@ -60,6 +60,7 @@ public class StatisticsServiceImpl implements StatisticsService {
     private final ClassStudentMapper classStudentMapper;
     private final ClassGroupMapper classGroupMapper;
     private final CourseMapper courseMapper;
+    private final com.pzhu.eduadmin.modules.lead.mapper.LeadInfoMapper leadInfoMapper;
 
     @Override
     public Page<StatisticsSnapshot> pageSnapshots(int pageNum, int pageSize) {
@@ -571,5 +572,61 @@ public class StatisticsServiceImpl implements StatisticsService {
             result.add(item);
         }
         return result;
+    }
+
+    @Override
+    public Map<String, Object> getLeadFunnel() {
+        // 漏斗口径（V19）：状态达到某阶段即计入该阶段（含其后阶段）——
+        // 已约试听 = status IN (2,3,4)；已到店 = status IN (3,4)；已转化 = status = 4；关闭(5)不计入漏斗推进
+        long total = nullSafe(leadInfoMapper.selectCount(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.pzhu.eduadmin.modules.lead.entity.LeadInfo>()));
+        long booked = nullSafe(leadInfoMapper.selectCount(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.pzhu.eduadmin.modules.lead.entity.LeadInfo>()
+                        .in(com.pzhu.eduadmin.modules.lead.entity.LeadInfo::getStatus, List.of(2, 3, 4))));
+        long visited = nullSafe(leadInfoMapper.selectCount(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.pzhu.eduadmin.modules.lead.entity.LeadInfo>()
+                        .in(com.pzhu.eduadmin.modules.lead.entity.LeadInfo::getStatus, List.of(3, 4))));
+        long converted = nullSafe(leadInfoMapper.selectCount(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.pzhu.eduadmin.modules.lead.entity.LeadInfo>()
+                        .eq(com.pzhu.eduadmin.modules.lead.entity.LeadInfo::getStatus, 4)));
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("totalLeads", total);
+        result.put("bookedTrials", booked);
+        result.put("visitedTrials", visited);
+        result.put("converted", converted);
+        result.put("bookingRate", ratio(booked, total));
+        result.put("visitRate", ratio(visited, booked));
+        result.put("conversionRate", ratio(converted, total));
+
+        // 按来源渠道分布（1线上H5/2转介绍/3自然进店/4其他）：全量线索计数
+        List<Map<String, Object>> rows = leadInfoMapper.selectMaps(
+                new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<com.pzhu.eduadmin.modules.lead.entity.LeadInfo>()
+                        .select("source_channel", "COUNT(*) AS cnt")
+                        .groupBy("source_channel"));
+        Map<String, Object> distribution = new LinkedHashMap<>();
+        for (Map<String, Object> row : rows) {
+            Object channel = row.get("source_channel");
+            Object cnt = row.get("cnt");
+            String key = switch (channel == null ? 4 : ((Number) channel).intValue()) {
+                case 1 -> "onlineH5";
+                case 2 -> "referral";
+                case 3 -> "walkIn";
+                default -> "other";
+            };
+            distribution.put(key, cnt == null ? 0 : ((Number) cnt).longValue());
+        }
+        result.put("sourceDistribution", distribution);
+        return result;
+    }
+
+    private long nullSafe(Long count) {
+        return count != null ? count : 0;
+    }
+
+    /** 比率（2 位小数）：分母为 0 返回 0.0 */
+    private double ratio(long numerator, long denominator) {
+        return denominator > 0
+                ? BigDecimal.valueOf(numerator).divide(BigDecimal.valueOf(denominator), 2, RoundingMode.HALF_UP).doubleValue()
+                : 0.0;
     }
 }

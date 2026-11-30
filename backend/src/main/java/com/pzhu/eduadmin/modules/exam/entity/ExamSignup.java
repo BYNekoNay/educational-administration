@@ -36,6 +36,9 @@ public class ExamSignup {
     /** 证书文件链接 */
     private String certificateFileUrl;
 
+    /** 发证时间（V16） */
+    private LocalDateTime certificateIssuedAt;
+
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createTime;
 

@@ -1,0 +1,419 @@
+package com.pzhu.eduadmin.modules.student.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.pzhu.eduadmin.common.BusinessException;
+import com.pzhu.eduadmin.common.EntityNameResolver;
+import com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest;
+import com.pzhu.eduadmin.modules.attendance.mapper.LeaveRequestMapper;
+import com.pzhu.eduadmin.modules.course.entity.ClassGroup;
+import com.pzhu.eduadmin.modules.course.entity.ClassStudent;
+import com.pzhu.eduadmin.modules.course.mapper.ClassGroupMapper;
+import com.pzhu.eduadmin.modules.course.mapper.ClassStudentMapper;
+import com.pzhu.eduadmin.modules.schedule.entity.Classroom;
+import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
+import com.pzhu.eduadmin.modules.schedule.mapper.ClassroomMapper;
+import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
+import com.pzhu.eduadmin.modules.student.dto.MakeupCreateRequest;
+import com.pzhu.eduadmin.modules.student.dto.MakeupVO;
+import com.pzhu.eduadmin.modules.student.entity.MakeupLesson;
+import com.pzhu.eduadmin.modules.student.mapper.MakeupLessonMapper;
+import com.pzhu.eduadmin.modules.student.mapper.ParentStudentMapper;
+import com.pzhu.eduadmin.modules.student.entity.ParentStudent;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+/**
+ * 补课安排服务（V18）：请假后补课预约闭环。
+ *
+ * <p>课时口径（核对结论）：现有考勤规则为「到课(1)/迟到(2)扣 1 课时，请假(3)/缺勤(4)不扣」
+ * （AttendanceServiceImpl 强制服务端口径，且已有请假保护禁止覆盖），即<b>请假本身不扣课时</b>。
+ * 因此补课完成不做任何课时增减，避免同一课时二次扣减。</p>
+ *
+ * <p>防重复预约：uk_leave_active(leave_request_id, status) —— 同一请假同时最多 1 条
+ * 待补课(status=0)记录（DB 硬约束 + 业务层前置检查给出可读错误）；完成/取消后允许再次安排。</p>
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class MakeupServiceImpl implements MakeupService {
+
+    private final MakeupLessonMapper makeupLessonMapper;
+    private final LeaveRequestMapper leaveRequestMapper;
+    private final ScheduleLessonMapper scheduleLessonMapper;
+    private final ClassGroupMapper classGroupMapper;
+    private final ClassroomMapper classroomMapper;
+    private final ClassStudentMapper classStudentMapper;
+    private final ParentStudentMapper parentStudentMapper;
+    private final EntityNameResolver nameResolver;
+
+    private static final int STATUS_PENDING = 0;
+    private static final int STATUS_COMPLETED = 1;
+    private static final int STATUS_CANCELLED = 2;
+
+    @Override
+    public Page<MakeupVO> pageMakeups(int pageNum, int pageSize, Long studentId, Long courseId, Integer status) {
+        LambdaQueryWrapper<MakeupLesson> wrapper = new LambdaQueryWrapper<>();
+        if (studentId != null) {
+            wrapper.eq(MakeupLesson::getStudentId, studentId);
+        }
+        if (courseId != null) {
+            wrapper.eq(MakeupLesson::getCourseId, courseId);
+        }
+        if (status != null) {
+            wrapper.eq(MakeupLesson::getStatus, status);
+        }
+        wrapper.orderByDesc(MakeupLesson::getId);
+        Page<MakeupLesson> page = makeupLessonMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
+        Page<MakeupVO> voPage = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
+        voPage.setRecords(toVOs(page.getRecords()));
+        return voPage;
+    }
+
+    @Override
+    public List<MakeupVO> candidates(Long leaveRequestId) {
+        LeaveRequest leave = requireApprovedLeave(leaveRequestId);
+        Long courseId = resolveLeaveCourseId(leave);
+        if (courseId == null) {
+            throw new BusinessException(409, "无法确定该请假对应的课程（请假未关联课次且学员无在班班级）");
+        }
+        // 同课程的全部班级（不限目标班，插班补课可在同课程任意未结班班级的课次）
+        List<ClassGroup> groups = classGroupMapper.selectList(new LambdaQueryWrapper<ClassGroup>()
+                .eq(ClassGroup::getCourseId, courseId)
+                .eq(ClassGroup::getStatus, 1));
+        if (groups.isEmpty()) {
+            return List.of();
+        }
+        List<Long> classIds = groups.stream().map(ClassGroup::getId).toList();
+        Map<Long, ClassGroup> classMap = groups.stream()
+                .collect(Collectors.toMap(ClassGroup::getId, g -> g, (a, b) -> a));
+        // 未来待上课次，排除原请假课次
+        List<ScheduleLesson> lessons = scheduleLessonMapper.selectList(
+                new LambdaQueryWrapper<ScheduleLesson>()
+                        .in(ScheduleLesson::getClassId, classIds)
+                        .eq(ScheduleLesson::getStatus, 1)
+                        .ge(ScheduleLesson::getLessonDate, LocalDate.now())
+                        .ne(leave.getScheduleId() != null, ScheduleLesson::getId, leave.getScheduleId())
+                        .orderByAsc(ScheduleLesson::getLessonDate)
+                        .orderByAsc(ScheduleLesson::getStartTime));
+        // 候选课次 VO（status 置空表示候选，不是已存在的补课记录）
+        List<MakeupVO> vos = new ArrayList<>(lessons.size());
+        for (ScheduleLesson l : lessons) {
+            MakeupVO vo = new MakeupVO();
+            vo.setLeaveRequestId(leaveRequestId);
+            vo.setStudentId(leave.getStudentId());
+            vo.setStudentName(nameResolver.getStudentName(leave.getStudentId()));
+            vo.setCourseName(nameResolver.getCourseName(courseId));
+            vo.setTargetScheduleId(l.getId());
+            vo.setClassId(l.getClassId());
+            vo.setClassroomId(l.getClassroomId());
+            vo.setTargetDate(l.getLessonDate());
+            vo.setStartTime(l.getStartTime());
+            vo.setEndTime(l.getEndTime());
+            ClassGroup group = classMap.get(l.getClassId());
+            if (group != null) {
+                vo.setClassName(group.getClassName());
+                if (group.getTeacherId() != null) {
+                    vo.setTeacherName(nameResolver.getUserDisplayName(group.getTeacherId()));
+                }
+            }
+            if (l.getClassroomId() != null) {
+                Classroom room = classroomMapper.selectById(l.getClassroomId());
+                if (room != null) {
+                    vo.setClassroomName(room.getName());
+                }
+            }
+            vos.add(vo);
+        }
+        return vos;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public MakeupVO createMakeup(MakeupCreateRequest request, Long operatorId) {
+        LeaveRequest leave = requireApprovedLeave(request.getLeaveRequestId());
+        Long courseId = resolveLeaveCourseId(leave);
+        if (courseId == null) {
+            throw new BusinessException(409, "无法确定该请假对应的课程（请假未关联课次且学员无在班班级）");
+        }
+        // 1. 已存在有效补课 → 409（业务层前置检查给出可读错误；uk_leave_active 兜底）
+        Long active = makeupLessonMapper.selectCount(new LambdaQueryWrapper<MakeupLesson>()
+                .eq(MakeupLesson::getLeaveRequestId, leave.getId())
+                .eq(MakeupLesson::getStatus, STATUS_PENDING));
+        if (active != null && active > 0) {
+            throw new BusinessException(409, "该请假记录已存在待补课安排，请先完成或取消后再重新安排");
+        }
+        // 2. 目标课次：存在、待上课、同课程、未来
+        ScheduleLesson target = scheduleLessonMapper.selectById(request.getTargetScheduleId());
+        if (target == null) {
+            throw new BusinessException(404, "目标课次不存在");
+        }
+        if (target.getStatus() == null || target.getStatus() != 1) {
+            throw new BusinessException(409, "目标课次不是待上课状态，无法插班");
+        }
+        if (target.getLessonDate() == null || target.getLessonDate().isBefore(LocalDate.now())) {
+            throw new BusinessException(409, "目标课次已过期，请选择未来课次");
+        }
+        ClassGroup targetClass = classGroupMapper.selectById(target.getClassId());
+        if (targetClass == null || !courseId.equals(targetClass.getCourseId())) {
+            throw new BusinessException(409, "目标课次与请假课程不属于同一课程，无法插班补课");
+        }
+        // 3. 学员时段冲突检测：学员其他在班班级在目标时段（同日期时间重叠）有课 → 409。
+        //    目标课次所属班级也会出现在学员在班集合中（若已插班）——排除目标班级本身
+        checkStudentScheduleConflict(leave.getStudentId(), target.getClassId(),
+                target.getLessonDate(), target.getStartTime(), target.getEndTime());
+        // 4. 落库
+        MakeupLesson makeup = new MakeupLesson();
+        makeup.setLeaveRequestId(leave.getId());
+        makeup.setStudentId(leave.getStudentId());
+        makeup.setCourseId(courseId);
+        makeup.setOriginalScheduleId(leave.getScheduleId());
+        makeup.setTargetScheduleId(target.getId());
+        makeup.setStatus(STATUS_PENDING);
+        makeup.setRemark(request.getRemark());
+        makeup.setOperatorId(operatorId);
+        try {
+            makeupLessonMapper.insert(makeup);
+        } catch (DuplicateKeyException e) {
+            // 并发重复预约竞态：唯一键兜底
+            throw new BusinessException(409, "该请假记录已存在待补课安排，请勿重复提交");
+        }
+        return toVO(makeup, target, targetClass);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public MakeupVO completeMakeup(Long id, Long operatorId) {
+        MakeupLesson makeup = requireMakeup(id);
+        if (makeup.getStatus() == null || makeup.getStatus() != STATUS_PENDING) {
+            throw new BusinessException(409, "仅待补课记录可标记完成");
+        }
+        // CAS 0→1
+        int updated = makeupLessonMapper.update(null, new LambdaUpdateWrapper<MakeupLesson>()
+                .eq(MakeupLesson::getId, id)
+                .eq(MakeupLesson::getStatus, STATUS_PENDING)
+                .set(MakeupLesson::getStatus, STATUS_COMPLETED)
+                .set(MakeupLesson::getCompletedAt, LocalDateTime.now()));
+        if (updated == 0) {
+            throw new BusinessException(409, "补课状态已变更，请刷新后重试");
+        }
+        // 课时口径：请假(3)在考勤口径中不扣课时，补课完成不做课时增减，避免二次扣课
+        makeup.setStatus(STATUS_COMPLETED);
+        makeup.setCompletedAt(LocalDateTime.now());
+        return toVOs(List.of(makeup)).get(0);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public MakeupVO cancelMakeup(Long id, Long operatorId) {
+        MakeupLesson makeup = requireMakeup(id);
+        if (makeup.getStatus() == null || makeup.getStatus() != STATUS_PENDING) {
+            throw new BusinessException(409, "仅待补课记录可取消");
+        }
+        int updated = makeupLessonMapper.update(null, new LambdaUpdateWrapper<MakeupLesson>()
+                .eq(MakeupLesson::getId, id)
+                .eq(MakeupLesson::getStatus, STATUS_PENDING)
+                .set(MakeupLesson::getStatus, STATUS_CANCELLED));
+        if (updated == 0) {
+            throw new BusinessException(409, "补课状态已变更，请刷新后重试");
+        }
+        makeup.setStatus(STATUS_CANCELLED);
+        return toVOs(List.of(makeup)).get(0);
+    }
+
+    @Override
+    public List<MakeupVO> getParentMakeups(Long parentUserId, Long studentId) {
+        Long binding = parentStudentMapper.selectCount(new LambdaQueryWrapper<ParentStudent>()
+                .eq(ParentStudent::getParentUserId, parentUserId)
+                .eq(ParentStudent::getStudentId, studentId));
+        if (binding == null || binding == 0) {
+            throw new BusinessException(403, "无权访问该学员数据");
+        }
+        return toVOs(makeupLessonMapper.selectList(new LambdaQueryWrapper<MakeupLesson>()
+                .eq(MakeupLesson::getStudentId, studentId)
+                .orderByDesc(MakeupLesson::getId)));
+    }
+
+    // ==================== 内部工具 ====================
+
+    private MakeupLesson requireMakeup(Long id) {
+        MakeupLesson makeup = makeupLessonMapper.selectById(id);
+        if (makeup == null) {
+            throw new BusinessException(404, "补课记录不存在");
+        }
+        return makeup;
+    }
+
+    private LeaveRequest requireApprovedLeave(Long leaveRequestId) {
+        LeaveRequest leave = leaveRequestId == null ? null : leaveRequestMapper.selectById(leaveRequestId);
+        if (leave == null) {
+            throw new BusinessException(404, "请假记录不存在");
+        }
+        // 仅已批准（status=2）的请假可安排补课
+        if (leave.getStatus() == null || leave.getStatus() != 2) {
+            throw new BusinessException(409, "仅已批准的请假记录可安排补课");
+        }
+        return leave;
+    }
+
+    /**
+     * 解析请假对应课程：leave_request 无 course_id 列（V18 口径核对结论），
+     * 优先从关联课次 → 班级 → 课程推导；未关联课次时退化学员在班班级的课程
+     * （多班在学且课程不一致时取第一条，业务上请假按课次发起，正常均有 schedule_id）。
+     */
+    private Long resolveLeaveCourseId(LeaveRequest leave) {
+        if (leave.getScheduleId() != null) {
+            ScheduleLesson lesson = scheduleLessonMapper.selectById(leave.getScheduleId());
+            if (lesson != null && lesson.getClassId() != null) {
+                ClassGroup group = classGroupMapper.selectById(lesson.getClassId());
+                if (group != null) {
+                    return group.getCourseId();
+                }
+            }
+        }
+        List<ClassStudent> active = classStudentMapper.selectList(new LambdaQueryWrapper<ClassStudent>()
+                .eq(ClassStudent::getStudentId, leave.getStudentId())
+                .eq(ClassStudent::getStatus, 1));
+        for (ClassStudent cs : active) {
+            ClassGroup group = classGroupMapper.selectById(cs.getClassId());
+            if (group != null && group.getCourseId() != null) {
+                return group.getCourseId();
+            }
+        }
+        return null;
+    }
+
+    /** 学员级时段冲突检测：排除目标课次所属班级（插班目标班不与自己冲突）。 */
+    private void checkStudentScheduleConflict(Long studentId, Long excludeClassId,
+                                              LocalDate date,
+                                              java.time.LocalTime start, java.time.LocalTime end) {
+        Set<Long> classIds = classStudentMapper.selectList(new LambdaQueryWrapper<ClassStudent>()
+                        .eq(ClassStudent::getStudentId, studentId)
+                        .eq(ClassStudent::getStatus, 1))
+                .stream().map(ClassStudent::getClassId)
+                .filter(cid -> excludeClassId == null || !cid.equals(excludeClassId))
+                .collect(Collectors.toSet());
+        if (classIds.isEmpty()) {
+            return;
+        }
+        List<ScheduleLesson> conflicts = scheduleLessonMapper.selectList(
+                new LambdaQueryWrapper<ScheduleLesson>()
+                        .in(ScheduleLesson::getClassId, classIds)
+                        .eq(ScheduleLesson::getLessonDate, date)
+                        .eq(ScheduleLesson::getStatus, 1)
+                        .lt(ScheduleLesson::getStartTime, end)
+                        .gt(ScheduleLesson::getEndTime, start));
+        if (!conflicts.isEmpty()) {
+            throw new BusinessException(409, "该时段与学员其他班级课次冲突，请更换补课课次");
+        }
+    }
+
+    /** 补课记录 → VO（聚合目标课次/班级/教师/教室名称） */
+    private List<MakeupVO> toVOs(List<MakeupLesson> makeups) {
+        if (makeups == null || makeups.isEmpty()) {
+            return List.of();
+        }
+        // 批量取目标课次
+        Set<Long> scheduleIds = makeups.stream().map(MakeupLesson::getTargetScheduleId)
+                .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, ScheduleLesson> lessons = scheduleIds.isEmpty() ? Map.of()
+                : scheduleLessonMapper.selectBatchIds(scheduleIds).stream()
+                        .collect(Collectors.toMap(ScheduleLesson::getId, l -> l, (a, b) -> a));
+        // 批量取班级与教室
+        Set<Long> classIds = lessons.values().stream().map(ScheduleLesson::getClassId)
+                .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, ClassGroup> classes = classIds.isEmpty() ? Map.of()
+                : classGroupMapper.selectBatchIds(classIds).stream()
+                        .collect(Collectors.toMap(ClassGroup::getId, c -> c, (a, b) -> a));
+        Set<Long> roomIds = lessons.values().stream().map(ScheduleLesson::getClassroomId)
+                .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, Classroom> rooms = roomIds.isEmpty() ? Map.of()
+                : classroomMapper.selectBatchIds(roomIds).stream()
+                        .collect(Collectors.toMap(Classroom::getId, r -> r, (a, b) -> a));
+
+        List<MakeupVO> vos = new ArrayList<>(makeups.size());
+        for (MakeupLesson m : makeups) {
+            MakeupVO vo = new MakeupVO();
+            vo.setId(m.getId());
+            vo.setLeaveRequestId(m.getLeaveRequestId());
+            vo.setStudentId(m.getStudentId());
+            vo.setStudentName(nameResolver.getStudentName(m.getStudentId()));
+            vo.setCourseName(nameResolver.getCourseName(m.getCourseId()));
+            vo.setTargetScheduleId(m.getTargetScheduleId());
+            vo.setStatus(m.getStatus());
+            vo.setRemark(m.getRemark());
+            vo.setCompletedAt(m.getCompletedAt());
+            vo.setCreatedAt(m.getCreatedAt());
+            ScheduleLesson lesson = lessons.get(m.getTargetScheduleId());
+            if (lesson != null) {
+                vo.setTargetDate(lesson.getLessonDate());
+                vo.setStartTime(lesson.getStartTime());
+                vo.setEndTime(lesson.getEndTime());
+                vo.setClassId(lesson.getClassId());
+                vo.setClassroomId(lesson.getClassroomId());
+                ClassGroup group = classes.get(lesson.getClassId());
+                if (group != null) {
+                    vo.setClassName(group.getClassName());
+                }
+                Classroom room = rooms.get(lesson.getClassroomId());
+                if (room != null) {
+                    vo.setClassroomName(room.getName());
+                }
+            }
+            // 教师名经课次班级取（教师挂在班级上）
+            if (vo.getClassId() != null) {
+                ClassGroup group = classes.get(vo.getClassId());
+                if (group != null && group.getTeacherId() != null) {
+                    vo.setTeacherName(nameResolver.getUserDisplayName(group.getTeacherId()));
+                }
+            }
+            vos.add(vo);
+        }
+        return vos;
+    }
+
+    /** 单条 VO（候选课次/新安排），聚合目标课次与班级信息 */
+    private MakeupVO toVO(MakeupLesson makeup, ScheduleLesson target, ClassGroup targetClass) {
+        MakeupVO vo = new MakeupVO();
+        vo.setId(makeup.getId());
+        vo.setLeaveRequestId(makeup.getLeaveRequestId());
+        vo.setStudentId(makeup.getStudentId());
+        vo.setStudentName(nameResolver.getStudentName(makeup.getStudentId()));
+        vo.setCourseName(nameResolver.getCourseName(makeup.getCourseId()));
+        vo.setTargetScheduleId(makeup.getTargetScheduleId());
+        vo.setStatus(makeup.getStatus());
+        vo.setRemark(makeup.getRemark());
+        vo.setCompletedAt(makeup.getCompletedAt());
+        vo.setCreatedAt(makeup.getCreatedAt());
+        vo.setClassId(target.getClassId());
+        vo.setClassroomId(target.getClassroomId());
+        vo.setTargetDate(target.getLessonDate());
+        vo.setStartTime(target.getStartTime());
+        vo.setEndTime(target.getEndTime());
+        if (targetClass != null) {
+            vo.setClassName(targetClass.getClassName());
+            if (targetClass.getTeacherId() != null) {
+                vo.setTeacherName(nameResolver.getUserDisplayName(targetClass.getTeacherId()));
+            }
+        }
+        if (target.getClassroomId() != null) {
+            Classroom room = classroomMapper.selectById(target.getClassroomId());
+            if (room != null) {
+                vo.setClassroomName(room.getName());
+            }
+        }
+        return vo;
+    }
+}

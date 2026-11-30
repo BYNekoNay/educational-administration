@@ -7,9 +7,13 @@ import com.pzhu.eduadmin.common.PageResult;
 import com.pzhu.eduadmin.common.Result;
 import com.pzhu.eduadmin.modules.course.entity.ClassStudent;
 import com.pzhu.eduadmin.modules.course.mapper.ClassStudentMapper;
+import com.pzhu.eduadmin.modules.learning.dto.HomeworkReviewRequest;
+import com.pzhu.eduadmin.modules.learning.dto.HomeworkSubmitRequest;
 import com.pzhu.eduadmin.modules.learning.entity.Homework;
 import com.pzhu.eduadmin.modules.learning.entity.LearningRecord;
+import com.pzhu.eduadmin.modules.learning.service.HomeworkSubmissionService;
 import com.pzhu.eduadmin.modules.learning.service.LearningService;
+import com.pzhu.eduadmin.modules.notification.service.ParentNotifyService;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
 import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
 import com.pzhu.eduadmin.modules.student.entity.ParentStudent;
@@ -30,6 +34,8 @@ import java.util.Map;
 public class LearningController {
 
     private final LearningService learningService;
+    private final HomeworkSubmissionService homeworkSubmissionService;
+    private final ParentNotifyService parentNotifyService;
     private final ParentStudentMapper parentStudentMapper;
     private final ScheduleLessonMapper scheduleLessonMapper;
     private final ClassStudentMapper classStudentMapper;
@@ -226,11 +232,78 @@ public class LearningController {
                                                   @PathVariable Long studentId) {
         Long parentUserId = CurrentUserHolder.get().getUserId();
         checkParentBinding(parentUserId, studentId);
+        List<Homework> homeworks;
         if (lessonId == null) {
-            return Result.success(learningService.getHomeworksByStudentId(studentId));
+            homeworks = learningService.getHomeworksByStudentId(studentId);
+        } else {
+            checkLessonBelongsToStudent(lessonId, studentId);
+            homeworks = learningService.getHomeworksByLessonId(lessonId);
         }
-        checkLessonBelongsToStudent(lessonId, studentId);
-        return Result.success(learningService.getHomeworksByLessonId(lessonId));
+        // 填充该学员的提交状态/内容/附件与批改结果（0未提交/1待批改/2已批改），作业双向闭环展示
+        homeworkSubmissionService.fillSubmissionInfo(homeworks, studentId);
+        return Result.success(homeworks);
+    }
+
+    /**
+     * 家长提交/修改作业（POST /api/parent/homeworks/{id}/submit）。
+     * 请求体：{ studentId, content?, attachmentUrls? }
+     * 校验：家长-学员绑定、学员在作业对应班级、已批改不可再改；
+     * 无记录→插入待批改，待批改→覆盖更新。
+     */
+    @PostMapping("/parent/homeworks/{id}/submit")
+    @RequireRole("PARENT")
+    public Result<com.pzhu.eduadmin.modules.learning.entity.HomeworkSubmission> submitHomework(
+            @PathVariable Long id, @Valid @RequestBody HomeworkSubmitRequest request) {
+        Long parentUserId = CurrentUserHolder.get().getUserId();
+        return Result.success(homeworkSubmissionService.submit(id, parentUserId, request));
+    }
+
+    /**
+     * 教师查询某作业全班提交情况（GET /api/teacher/homeworks/{id}/submissions）。
+     * 返回班级全部在班学员名单 + 各自提交状态（0未提交/1待批改/2已批改）、内容、附件与批改记录。
+     * TEACHER 角色校验作业归属（须为布置教师本人）。
+     */
+    @GetMapping("/teacher/homeworks/{id}/submissions")
+    @RequireRole({"TEACHER", "SUPER_ADMIN", "EDU_ADMIN"})
+    public Result<List<Map<String, Object>>> homeworkSubmissions(@PathVariable Long id) {
+        checkTeacherHomeworkOwnership(id);
+        return Result.success(homeworkSubmissionService.listSubmissionsForTeacher(id));
+    }
+
+    /**
+     * 教师批改作业（POST /api/teacher/homeworks/{id}/submissions/{studentId}/review）。
+     * 请求体：{ score?, teacherComment? }（至少一项）。
+     * 更新提交记录为已批改（CAS 防重复批改），随后通知学员绑定家长（异常隔离）。
+     */
+    @PostMapping("/teacher/homeworks/{id}/submissions/{studentId}/review")
+    @RequireRole({"TEACHER", "SUPER_ADMIN", "EDU_ADMIN"})
+    public Result<com.pzhu.eduadmin.modules.learning.entity.HomeworkSubmission> reviewHomework(
+            @PathVariable Long id, @PathVariable Long studentId,
+            @Valid @RequestBody HomeworkReviewRequest request) {
+        LoginUser loginUser = CurrentUserHolder.get();
+        boolean teacherRole = "TEACHER".equals(loginUser.getRoleCode());
+        checkTeacherHomeworkOwnership(id);
+        com.pzhu.eduadmin.modules.learning.entity.HomeworkSubmission reviewed =
+                homeworkSubmissionService.review(id, studentId, loginUser.getUserId(), teacherRole, request);
+        // review 为 @Transactional，返回即 commit；通知失败仅记日志
+        parentNotifyService.notifyHomeworkReviewed(reviewed);
+        return Result.success(reviewed);
+    }
+
+    /**
+     * TEACHER 角色校验作业归属：作业存在且为本教师布置（管理角色放行）。
+     */
+    private void checkTeacherHomeworkOwnership(Long homeworkId) {
+        LoginUser loginUser = CurrentUserHolder.get();
+        if ("TEACHER".equals(loginUser.getRoleCode())) {
+            Homework homework = learningService.getHomeworkById(homeworkId);
+            if (homework == null) {
+                throw new BusinessException(404, "作业不存在");
+            }
+            if (!loginUser.getUserId().equals(homework.getTeacherId())) {
+                throw new BusinessException(403, "只能查看/批改自己布置的作业");
+            }
+        }
     }
 
     /**

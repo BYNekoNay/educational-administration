@@ -17,7 +17,14 @@ import com.pzhu.eduadmin.modules.enrollment.entity.Enrollment;
 import com.pzhu.eduadmin.modules.enrollment.mapper.EnrollmentMapper;
 import com.pzhu.eduadmin.modules.finance.entity.*;
 import com.pzhu.eduadmin.modules.finance.dto.LessonAccountAdjustRequest;
+import com.pzhu.eduadmin.modules.finance.dto.ParentRenewalRequest;
+import com.pzhu.eduadmin.modules.finance.dto.ParentRenewalResult;
+import com.pzhu.eduadmin.modules.finance.dto.PaymentReceiptVO;
 import com.pzhu.eduadmin.modules.finance.mapper.*;
+import com.pzhu.eduadmin.modules.statistics.entity.Organization;
+import com.pzhu.eduadmin.modules.statistics.service.StatisticsService;
+import com.pzhu.eduadmin.modules.student.entity.ParentStudent;
+import com.pzhu.eduadmin.modules.student.mapper.ParentStudentMapper;
 import com.pzhu.eduadmin.modules.student.entity.Student;
 import com.pzhu.eduadmin.modules.student.mapper.StudentMapper;
 import com.pzhu.eduadmin.modules.user.entity.User;
@@ -32,7 +39,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -57,6 +66,8 @@ public class FinanceServiceImpl implements FinanceService {
     private final EntityNameResolver nameResolver;
     private final StudentMapper studentMapper;
     private final UserMapper userMapper;
+    private final ParentStudentMapper parentStudentMapper;
+    private final StatisticsService statisticsService;
 
     private static final Map<String, SFunction<PaymentRecord, ?>> PAYMENT_SORT_MAP = Map.of(
             "id", PaymentRecord::getId, "payTime", PaymentRecord::getPayTime, "amount", PaymentRecord::getAmount, "lessonCount", PaymentRecord::getLessonCount
@@ -178,7 +189,13 @@ public class FinanceServiceImpl implements FinanceService {
         }
         enrollment.setStatus(3);
 
+        // 缴费类别默认新报（家长一键续费/管理端续费登记显式传 2）
+        if (record.getPayCategory() == null) {
+            record.setPayCategory(1);
+        }
         paymentRecordMapper.insert(record);
+        // 电子收据编号：拿到主键后回填 RCPT-8 位流水（同事务，uk_payment_receipt_no 兜底唯一）
+        fillReceiptNo(record);
 
         LessonAccount account = lessonAccountMapper.selectOne(new LambdaQueryWrapper<LessonAccount>()
                 .eq(LessonAccount::getStudentId, record.getStudentId())
@@ -683,9 +700,15 @@ public class FinanceServiceImpl implements FinanceService {
         Set<Long> courseIds = list.stream().map(LessonAccount::getCourseId).collect(Collectors.toSet());
         Map<Long, String> studentNames = loadStudentNamesIncludeDeleted(studentIds);
         Map<Long, String> courseNames = loadCourseNamesIncludeDeleted(courseIds);
+        // 续费定价参考：课程整包价与总课时（软删课程查不到 → null，家长端不展示续费入口）
+        Map<Long, Course> courseMap = courseMapper.selectBatchIds(courseIds).stream()
+                .collect(Collectors.toMap(Course::getId, c -> c, (a, b) -> a));
         for (LessonAccount a : list) {
             a.setStudentName(studentNames.getOrDefault(a.getStudentId(), ""));
             a.setCourseName(courseNames.getOrDefault(a.getCourseId(), ""));
+            Course c = courseMap.get(a.getCourseId());
+            a.setCoursePrice(c != null ? c.getPrice() : null);
+            a.setCourseTotalLessons(c != null ? c.getTotalLessons() : null);
         }
     }
 
@@ -858,5 +881,170 @@ public class FinanceServiceImpl implements FinanceService {
                 new LambdaQueryWrapper<LessonFlow>().eq(LessonFlow::getStudentId, studentId)
                         .orderByDesc(LessonFlow::getCreateTime));
         return page.getRecords();
+    }
+
+    // ==================== 家长一键续费 + 电子收据（V17） ====================
+
+    /** 电子收据编号：insert 拿到主键后回填 RCPT-8 位流水（uk_payment_receipt_no 兜底唯一）。 */
+    private void fillReceiptNo(PaymentRecord record) {
+        if (record.getId() == null || record.getReceiptNo() != null) {
+            return;
+        }
+        String receiptNo = String.format("RCPT-%08d", record.getId());
+        paymentRecordMapper.update(null, new LambdaUpdateWrapper<PaymentRecord>()
+                .eq(PaymentRecord::getId, record.getId())
+                .set(PaymentRecord::getReceiptNo, receiptNo));
+        record.setReceiptNo(receiptNo);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
+    public ParentRenewalResult parentRenewal(Long parentUserId, ParentRenewalRequest request) {
+        // 1. 参数校验（金额绝不来自前端）
+        if (request == null || request.getStudentId() == null || request.getCourseId() == null) {
+            throw new BusinessException(400, "学员与课程不能为空");
+        }
+        if (request.getLessons() == null || request.getLessons() < 1 || request.getLessons() > 200) {
+            throw new BusinessException(400, "续费课时数须为 1~200 的整数");
+        }
+        // 2. 家长-学员绑定归属校验
+        Long binding = parentStudentMapper.selectCount(new LambdaQueryWrapper<ParentStudent>()
+                .eq(ParentStudent::getParentUserId, parentUserId)
+                .eq(ParentStudent::getStudentId, request.getStudentId()));
+        if (binding == null || binding == 0) {
+            throw new BusinessException(403, "您与该学员没有绑定关系，无法续费");
+        }
+        // 3. 课程与定价：单价 = 课程整包价 / 总课时（BigDecimal 精确计算，金额全部由后端推导）
+        Course course = courseMapper.selectById(request.getCourseId());
+        if (course == null) {
+            throw new BusinessException(404, "课程不存在");
+        }
+        if (course.getPrice() == null || course.getPrice().signum() <= 0
+                || course.getTotalLessons() == null || course.getTotalLessons() <= 0) {
+            throw new BusinessException(409, "课程价格配置异常，无法在线续费，请联系教务");
+        }
+        BigDecimal perLesson = course.getPrice()
+                .divide(BigDecimal.valueOf(course.getTotalLessons()), 4, RoundingMode.HALF_UP);
+        BigDecimal amount = perLesson
+                .multiply(BigDecimal.valueOf(request.getLessons()))
+                .setScale(2, RoundingMode.HALF_UP);
+        // 4. 学员须已有该课程课时账户或有效报名（二者其一）
+        LessonAccount account = lessonAccountMapper.selectOne(new LambdaQueryWrapper<LessonAccount>()
+                .eq(LessonAccount::getStudentId, request.getStudentId())
+                .eq(LessonAccount::getCourseId, request.getCourseId()));
+        if (account == null) {
+            Long activeEnrollment = enrollmentMapper.selectCount(new LambdaQueryWrapper<Enrollment>()
+                    .eq(Enrollment::getStudentId, request.getStudentId())
+                    .eq(Enrollment::getCourseId, request.getCourseId())
+                    .in(Enrollment::getStatus, List.of(2, 3)));
+            if (activeEnrollment == null || activeEnrollment == 0) {
+                throw new BusinessException(409, "该学员在该课程下无课时账户且无有效报名，请联系教务办理");
+            }
+        }
+        // 5. 定位有效报名（优先已完成 3；仅有待缴费 2 时由 createPayment CAS 置为已完成）
+        List<Enrollment> enrollments = enrollmentMapper.selectList(new LambdaQueryWrapper<Enrollment>()
+                .eq(Enrollment::getStudentId, request.getStudentId())
+                .eq(Enrollment::getCourseId, request.getCourseId())
+                .in(Enrollment::getStatus, List.of(2, 3))
+                .orderByDesc(Enrollment::getId));
+        if (enrollments.isEmpty()) {
+            throw new BusinessException(409, "未找到该课程的有效报名记录，无法续费");
+        }
+        Enrollment enrollment = enrollments.get(0);
+        // 6. 构造缴费记录并复用现有入账逻辑（同事务：缴费记录 → 课时账户 → 流水 → 班级座位恢复）
+        PaymentRecord record = new PaymentRecord();
+        record.setEnrollmentId(enrollment.getId());
+        record.setLessonCount(BigDecimal.valueOf(request.getLessons()));
+        record.setAmount(amount);
+        record.setPayType(2); // 模拟支付
+        record.setPayTime(LocalDateTime.now());
+        record.setOperatorId(parentUserId);
+        record.setOperatorRole("PARENT");
+        record.setPayCategory(2); // 续费
+        String method = "ALIPAY".equals(request.getPayMethod()) ? "支付宝" : "微信";
+        record.setRemark("家长一键续费（" + method + "模拟支付）");
+        // 同类调用：外层 parentRenewal 事务已开启，内层 @Transactional 注解失效但语义一致
+        createPayment(record);
+        // 7. 续费后余额
+        LessonAccount after = lessonAccountMapper.selectOne(new LambdaQueryWrapper<LessonAccount>()
+                .eq(LessonAccount::getStudentId, request.getStudentId())
+                .eq(LessonAccount::getCourseId, request.getCourseId()));
+        return ParentRenewalResult.builder()
+                .paymentId(record.getId())
+                .receiptNo(record.getReceiptNo())
+                .amount(amount)
+                .remainingLessons(after != null ? after.getRemainingLessons() : null)
+                .courseName(course.getName())
+                .build();
+    }
+
+    @Override
+    public PaymentReceiptVO getPaymentReceipt(Long paymentId) {
+        return buildReceipt(requirePayment(paymentId));
+    }
+
+    @Override
+    public PaymentReceiptVO getParentPaymentReceipt(Long parentUserId, Long paymentId) {
+        PaymentRecord record = requirePayment(paymentId);
+        Long binding = parentStudentMapper.selectCount(new LambdaQueryWrapper<ParentStudent>()
+                .eq(ParentStudent::getParentUserId, parentUserId)
+                .eq(ParentStudent::getStudentId, record.getStudentId()));
+        if (binding == null || binding == 0) {
+            throw new BusinessException(403, "无权查看该缴费记录");
+        }
+        return buildReceipt(record);
+    }
+
+    private PaymentRecord requirePayment(Long paymentId) {
+        PaymentRecord record = paymentRecordMapper.selectById(paymentId);
+        if (record == null) {
+            throw new BusinessException(404, "缴费记录不存在");
+        }
+        return record;
+    }
+
+    @Override
+    public PaymentRecord getPaymentRecord(Long paymentId) {
+        return paymentRecordMapper.selectById(paymentId);
+    }
+
+    /** 组装电子收据：未支付拦截 + 关联退费已通过则作废。 */
+    private PaymentReceiptVO buildReceipt(PaymentRecord record) {
+        if (record.getPayTime() == null) {
+            throw new BusinessException(400, "该缴费记录未支付，不能开具电子收据");
+        }
+        Organization org = statisticsService.getOrganization();
+        BigDecimal unitPrice = null;
+        if (record.getLessonCount() != null && record.getLessonCount().signum() > 0) {
+            unitPrice = record.getAmount().divide(record.getLessonCount(), 2, RoundingMode.HALF_UP);
+        }
+        // 作废口径：存在已审核通过(status=2)且关联本笔缴费的退费记录（课时已扣回）
+        boolean voided = refundRecordMapper.selectCount(new LambdaQueryWrapper<RefundRecord>()
+                .eq(RefundRecord::getPaymentRecordId, record.getId())
+                .eq(RefundRecord::getStatus, 2)) > 0;
+        String payTypeText = switch (record.getPayType() == null ? 0 : record.getPayType()) {
+            case 1 -> "现金";
+            case 2 -> "模拟支付";
+            case 3 -> "其他";
+            default -> "未知";
+        };
+        return PaymentReceiptVO.builder()
+                .receiptNo(record.getReceiptNo())
+                .paymentNo(record.getId())
+                .orgName(org != null ? org.getOrgName() : null)
+                .campus(org != null ? org.getCampus() : null)
+                .contactPhone(org != null ? org.getContactPhone() : null)
+                .address(org != null ? org.getAddress() : null)
+                .studentName(nameResolver.getStudentName(record.getStudentId()))
+                .courseName(nameResolver.getCourseName(record.getCourseId()))
+                .payCategoryText(Integer.valueOf(2).equals(record.getPayCategory()) ? "续费" : "新报")
+                .lessonCount(record.getLessonCount())
+                .unitPrice(unitPrice)
+                .amount(record.getAmount())
+                .payTypeText(payTypeText)
+                .payTime(record.getPayTime())
+                .status(voided ? "INVALID" : "VALID")
+                .build();
     }
 }

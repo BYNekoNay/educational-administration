@@ -6,6 +6,7 @@ import com.pzhu.eduadmin.common.PageResult;
 import com.pzhu.eduadmin.common.Result;
 import com.pzhu.eduadmin.modules.attendance.entity.Attendance;
 import com.pzhu.eduadmin.modules.attendance.service.AttendanceService;
+import com.pzhu.eduadmin.modules.notification.service.ParentNotifyService;
 import com.pzhu.eduadmin.security.RequireRole;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.*;
 public class AdminAttendanceController {
 
     private final AttendanceService attendanceService;
+    private final ParentNotifyService parentNotifyService;
 
     @GetMapping("/attendances")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
@@ -43,7 +45,10 @@ public class AdminAttendanceController {
         attendance.setId(null);
         attendance.setCreateTime(null);
         attendance.setUpdateTime(null);
-        return Result.success(attendanceService.submit(attendance));
+        Attendance saved = attendanceService.submit(attendance);
+        // submit 事务已提交（返回即 commit），扣课时场景通知家长；失败仅记日志
+        parentNotifyService.notifyAttendance(saved);
+        return Result.success(saved);
     }
 
     /**

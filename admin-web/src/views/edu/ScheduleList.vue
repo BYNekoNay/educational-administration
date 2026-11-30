@@ -5,6 +5,7 @@
       <div>
         <el-button type="warning" @click="autoVisible = true">智能排课</el-button>
         <el-button type="success" @click="showBatchDialog">批量排课</el-button>
+        <el-button @click="importVisible = true">批量导入</el-button>
         <el-button type="primary" @click="openDialog(null)">新增课次</el-button>
       </div>
     </div>
@@ -159,6 +160,16 @@
         <el-button type="primary" @click="handleBatchCreate" :loading="batching">批量创建</el-button>
       </template>
     </el-dialog>
+
+    <!-- Excel 批量导入（逐行冲突检测，冲突行跳过并报行号） -->
+    <ImportDialog
+      v-model="importVisible"
+      title="排课导入"
+      template-url="/edu/schedules/import-template"
+      import-url="/edu/schedules/import"
+      success-text="排课导入完成"
+      @success="loadData"
+    />
   </div>
 </template>
 
@@ -167,12 +178,14 @@ import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { showError } from '@/utils/error'
 import { scheduleApi, classApi, teacherApi, classroomApi } from '@/api/edu'
+import ImportDialog from './components/ImportDialog.vue'
 import type { ClassGroup, Classroom, ScheduleLesson, TeacherInfo } from '@/types'
 
 const loading = ref(false), saving = ref(false), batching = ref(false), autoScheduling = ref(false)
 const keyword = ref(''), sortField = ref(''), sortOrder = ref('')
 const tableData = ref<ScheduleLesson[]>([]), pageNum = ref(1), pageSize = ref(10), total = ref(0)
 const dialogVisible = ref(false), batchVisible = ref(false), autoVisible = ref(false), isEdit = ref(false)
+const importVisible = ref(false)
 const classList = ref<ClassGroup[]>([])
 const teacherList = ref<TeacherInfo[]>([])
 const roomList = ref<Classroom[]>([])

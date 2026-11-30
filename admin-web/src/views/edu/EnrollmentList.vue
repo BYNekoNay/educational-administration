@@ -68,6 +68,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { enrollmentApi } from '@/api/edu'
 import { showError } from '@/utils/error'
@@ -136,5 +137,12 @@ async function handleAudit(row: Enrollment | null, status: number, remark?: stri
   } catch (e) { showError(e, '审核失败') } finally { auditing.value = false }
 }
 
-onMounted(loadData)
+onMounted(() => {
+  // 待办工作台跳转携带 ?status=1：预置状态筛选，直达「待审核」
+  // ?. 防御：单测环境无 router 插件时 useRoute() 返回 undefined，不能让挂载崩溃
+  const qs = useRoute()?.query?.status
+  const n = qs != null ? Number(qs) : NaN
+  if (!Number.isNaN(n) && n > 0) statusFilter.value = n
+  loadData()
+})
 </script>

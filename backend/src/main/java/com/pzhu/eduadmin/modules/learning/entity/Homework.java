@@ -32,4 +32,32 @@ public class Homework {
     @JsonIgnore
     @TableLogic
     private Integer isDeleted;
+
+    // ---- 提交批改信息（不存库，家长端作业列表/教师端名册填充）----
+
+    /** 提交记录ID（未提交为 null） */
+    @TableField(exist = false)
+    private Long submissionId;
+
+    /** 0-未提交（无记录推导），1-已提交待批改，2-已批改 */
+    @TableField(exist = false)
+    private Integer submissionStatus;
+
+    @TableField(exist = false)
+    private String submissionContent;
+
+    @TableField(exist = false)
+    private String submissionAttachmentUrls;
+
+    @TableField(exist = false)
+    private String submissionScore;
+
+    @TableField(exist = false)
+    private String submissionComment;
+
+    @TableField(exist = false)
+    private LocalDateTime submittedAt;
+
+    @TableField(exist = false)
+    private LocalDateTime reviewedAt;
 }

@@ -56,6 +56,34 @@ describe('Dashboard.vue', () => {
     expect(vi.mocked(statisticsApi.riskWarnings)).toHaveBeenCalled()
   })
   it('calls dashboard API', () => { m(); expect(vi.mocked(dashboardApi.get)).toHaveBeenCalled() })
+  it('calls todos API for todo workbench', () => { m(); expect(vi.mocked(dashboardApi.todos)).toHaveBeenCalled() })
+  it('renders todo workbench with categories and items', async () => {
+    vi.mocked(dashboardApi.todos).mockResolvedValueOnce({
+      data: {
+        categories: [
+          { key: 'enrollment', label: '待审核报名', count: 3, visible: true, route: '/edu/enrollments', query: { status: 1 } },
+          { key: 'refund', label: '待审核退费', count: 1, visible: true, route: '/finance/refunds', query: { status: 1 } },
+          { key: 'risk', label: '高风险待跟进', count: 2, visible: true, route: null, query: {} },
+        ],
+        items: [
+          { key: 'enrollment', bizId: 11, title: '张三 报名「钢琴基础」', detail: '待审核报名', createTime: '2026-11-30T09:00:00', route: '/edu/enrollments', query: { status: 1 } },
+          { key: 'risk', bizId: 22, title: '李四（高风险）', detail: '连续缺勤', createTime: null, route: null, query: {} },
+        ],
+      },
+    } as any)
+    const w = m()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(w.text()).toContain('待办工作台')
+    expect(w.text()).toContain('待审核报名')
+    expect(w.text()).toContain('待审核退费')
+    expect(w.text()).toContain('高风险待跟进')
+    expect(w.text()).toContain('张三 报名「钢琴基础」')
+    expect(w.text()).toContain('李四（高风险）')
+  })
+  it('hides todo workbench when todos API returns empty', () => {
+    const w = m()
+    expect(w.text()).not.toContain('待办工作台')
+  })
   it('calls multidimensional statistics APIs', () => {
     m()
     expect(vi.mocked(statisticsApi.teacherWorkload)).toHaveBeenCalled()

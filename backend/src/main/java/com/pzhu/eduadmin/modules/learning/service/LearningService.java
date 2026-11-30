@@ -13,6 +13,9 @@ public interface LearningService {
 
     Homework createHomework(Homework homework);
 
+    /** 按 ID 查询作业（教师归属校验用）；不存在返回 null */
+    Homework getHomeworkById(Long id);
+
     List<Homework> getHomeworksByLessonId(Long lessonId);
 
     /** 按学员当前所在班级查询全部作业 */

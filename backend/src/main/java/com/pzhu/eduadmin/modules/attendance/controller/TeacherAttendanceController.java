@@ -8,6 +8,7 @@ import com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest;
 import com.pzhu.eduadmin.modules.attendance.service.AttendanceService;
 import com.pzhu.eduadmin.modules.attendance.service.LeaveRequestService;
 import com.pzhu.eduadmin.modules.course.entity.ClassStudent;
+import com.pzhu.eduadmin.modules.notification.service.ParentNotifyService;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest;
 import com.pzhu.eduadmin.modules.schedule.dto.AdjustRequestVO;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
@@ -29,6 +30,7 @@ public class TeacherAttendanceController {
     private final AttendanceService attendanceService;
     private final ScheduleService scheduleService;
     private final LeaveRequestService leaveRequestService;
+    private final ParentNotifyService parentNotifyService;
 
     @GetMapping({"/lessons", "/schedules"})
     @RequireRole({"TEACHER", "SUPER_ADMIN", "EDU_ADMIN"})
@@ -79,7 +81,12 @@ public class TeacherAttendanceController {
             a.setCreateTime(null);
             a.setUpdateTime(null);
         }
-        return Result.success(attendanceService.batchSubmit(lessonId, list));
+        List<Attendance> results = attendanceService.batchSubmit(lessonId, list);
+        // batchSubmit 事务已提交（返回即 commit），逐条对扣课时场景通知家长；失败仅记日志
+        for (Attendance a : results) {
+            parentNotifyService.notifyAttendance(a);
+        }
+        return Result.success(results);
     }
 
     @GetMapping("/adjust-requests")
@@ -136,7 +143,10 @@ public class TeacherAttendanceController {
         }
         Object remarkObj = body.get("remark");
         String remark = remarkObj != null ? String.valueOf(remarkObj) : "";
-        return Result.success(leaveRequestService.auditByTeacher(id, status,
-                CurrentUserHolder.get().getUserId(), remark));
+        LeaveRequest audited = leaveRequestService.auditByTeacher(id, status,
+                CurrentUserHolder.get().getUserId(), remark);
+        // 审核事务已提交，通知提交请假的家长；失败仅记日志
+        parentNotifyService.notifyLeaveAudit(audited);
+        return Result.success(audited);
     }
 }

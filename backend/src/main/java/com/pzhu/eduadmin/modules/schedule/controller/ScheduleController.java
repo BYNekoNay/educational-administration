@@ -4,6 +4,7 @@ import com.pzhu.eduadmin.common.BusinessException;
 import com.pzhu.eduadmin.common.PageQuery;
 import com.pzhu.eduadmin.common.PageResult;
 import com.pzhu.eduadmin.common.Result;
+import com.pzhu.eduadmin.common.excel.ImportResult;
 import com.pzhu.eduadmin.modules.schedule.entity.Classroom;
 import com.pzhu.eduadmin.modules.schedule.entity.RoomBooking;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest;
@@ -11,6 +12,7 @@ import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
 import com.pzhu.eduadmin.modules.schedule.dto.AdjustRequestVO;
 import com.pzhu.eduadmin.modules.schedule.dto.AutoScheduleRequest;
 import com.pzhu.eduadmin.modules.schedule.dto.QuickAdjustRequest;
+import com.pzhu.eduadmin.modules.schedule.service.ScheduleImportService;
 import com.pzhu.eduadmin.modules.schedule.service.ScheduleService;
 import com.pzhu.eduadmin.modules.notification.entity.Notification;
 import com.pzhu.eduadmin.modules.notification.service.NotificationService;
@@ -20,11 +22,16 @@ import com.pzhu.eduadmin.modules.user.service.UserService;
 import com.pzhu.eduadmin.security.CurrentUserHolder;
 import com.pzhu.eduadmin.security.LoginUser;
 import com.pzhu.eduadmin.security.RequireRole;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +43,7 @@ import java.util.Map;
 public class ScheduleController {
 
     private final ScheduleService scheduleService;
+    private final ScheduleImportService scheduleImportService;
     private final UserMapper userMapper;
     private final UserService userService;
     private final NotificationService notificationService;
@@ -294,5 +302,22 @@ public class ScheduleController {
             notificationService.send(result.getApplicantId(), n);
         } catch (Exception ignored) {}
         return Result.success(result);
+    }
+
+    // ========== Excel 批量导入（V3 收官批次） ==========
+
+    /** 排课导入模板下载（标准 .xlsx，含表头与示例行） */
+    @GetMapping("/schedules/import-template")
+    public void importTemplate(HttpServletResponse response) throws IOException {
+        response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        String fileName = URLEncoder.encode("排课导入模板.xlsx", StandardCharsets.UTF_8);
+        response.setHeader("Content-Disposition", "attachment; filename*=UTF-8''" + fileName);
+        response.getOutputStream().write(scheduleImportService.generateTemplate());
+    }
+
+    /** 排课批量导入：无冲突行落库，冲突/非法行返回行号与原因 */
+    @PostMapping("/schedules/import")
+    public Result<ImportResult> importSchedules(@RequestParam("file") MultipartFile file) {
+        return Result.success(scheduleImportService.importSchedules(file));
     }
 }

@@ -24,8 +24,11 @@ public class Student {
 
     private String contactPhone;
 
-    /** 1=正常, 4=已退班 */
+    /** 1=在读, 2=停课, 4=已退班 */
     private Integer status;
+
+    /** 停课时间（status=2 时有值，V18） */
+    private java.time.LocalDateTime suspendedAt;
 
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createTime;

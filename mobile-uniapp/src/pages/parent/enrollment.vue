@@ -4,6 +4,15 @@
     <text class="page-title">在线报名</text>
     <text class="page-sub">浏览课程并选择合适的开班</text>
 
+    <!-- 预约免费试听入口（V19） -->
+    <view class="trial-banner" @click="trialDialogVisible = true">
+      <view class="trial-banner-body">
+        <text class="trial-banner-title">预约免费试听</text>
+        <text class="trial-banner-desc">先试听再报名，不满意随时取消</text>
+      </view>
+      <text class="trial-banner-go">立即预约 ›</text>
+    </view>
+
     <text class="section-header">可报名课程</text>
 
     <view v-if="snapshotLoading" class="empty-state"><text>课程加载中...</text></view>
@@ -120,11 +129,53 @@
       <view class="action-sheet-cancel" @click="closePopup">取消</view>
     </view>
   </view>
+    <!-- 试听预约弹窗（V19） -->
+    <view v-if="trialDialogVisible" class="trial-overlay" @click="trialDialogVisible = false">
+      <view class="trial-panel" @click.stop>
+        <view class="trial-header">
+          <text class="trial-title">预约免费试听</text>
+          <text class="trial-close" @click="trialDialogVisible = false">×</text>
+        </view>
+        <scroll-view scroll-y class="trial-body">
+          <text class="trial-label">试听课程</text>
+          <picker :range="trialCourseNames" @change="onTrialCourseChange">
+            <view class="trial-picker">
+              <text :class="trialForm.courseId ? 'trial-picker-text' : 'trial-placeholder'">
+                {{ trialCourseNames[trialForm.courseIndex] || '请选择课程' }}
+              </text>
+              <view class="picker-arrow"></view>
+            </view>
+          </picker>
+          <text class="trial-label">学员姓名</text>
+          <input v-model="trialForm.studentName" placeholder="请填写学员姓名" class="trial-input" maxlength="50" />
+          <text class="trial-label">联系电话</text>
+          <input v-model="trialForm.parentPhone" placeholder="留空则使用注册手机号" class="trial-input" type="number" maxlength="11" />
+          <text class="trial-label">期望试听日期</text>
+          <picker mode="date" :start="today" :value="trialForm.preferredDate" @change="onTrialDateChange">
+            <view class="trial-picker">
+              <text :class="trialForm.preferredDate ? 'trial-picker-text' : 'trial-placeholder'">
+                {{ trialForm.preferredDate || '选择期望日期（可选）' }}
+              </text>
+              <view class="picker-arrow"></view>
+            </view>
+          </picker>
+          <text class="trial-label">备注</text>
+          <textarea v-model="trialForm.remark" placeholder="孩子年龄、意向时间等（选填）" class="trial-textarea" maxlength="255" />
+          <text class="trial-tip">提交后教务将电话与您确认具体时间</text>
+        </scroll-view>
+        <view class="trial-actions">
+          <button class="btn-primary" :disabled="trialSubmitting" @click="submitTrial">
+            {{ trialSubmitting ? '提交中...' : '提交预约' }}
+          </button>
+        </view>
+      </view>
+    </view>
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { api, getCurrentStudentId, getMyStudents } from '@/utils/request'
+import { getErrorMessage } from '@/utils/error'
 import StudentSwitcher from '@/components/StudentSwitcher.vue'
 import {
   createSnapshotRequestGuard,
@@ -196,6 +247,57 @@ function onStudentChange(id) {
   refreshStudentName()
   clearSnapshotState()
   fetchEnrollmentSnapshot()
+}
+
+// ==================== 试听预约（V19） ====================
+const trialDialogVisible = ref(false)
+const trialSubmitting = ref(false)
+const trialForm = reactive({ courseIndex: 0, courseId: null, studentName: '', parentPhone: '', preferredDate: '', remark: '' })
+const _trialNow = new Date()
+const today = `${_trialNow.getFullYear()}-${String(_trialNow.getMonth() + 1).padStart(2, '0')}-${String(_trialNow.getDate()).padStart(2, '0')}`
+
+const trialCourseNames = computed(() => courses.value.map(c => c.name))
+
+function onTrialCourseChange(e) {
+  trialForm.courseIndex = Number(e.detail.value)
+  const course = courses.value[trialForm.courseIndex]
+  trialForm.courseId = course ? course.id : null
+}
+
+function onTrialDateChange(e) {
+  trialForm.preferredDate = e.detail.value
+}
+
+async function submitTrial() {
+  if (!trialForm.courseId) return uni.showToast({ title: '请选择试听课程', icon: 'none' })
+  if (!trialForm.studentName.trim()) return uni.showToast({ title: '请填写学员姓名', icon: 'none' })
+  trialSubmitting.value = true
+  try {
+    await api({
+      url: '/api/parent/trials',
+      method: 'POST',
+      data: {
+        courseId: trialForm.courseId,
+        studentName: trialForm.studentName.trim(),
+        parentPhone: trialForm.parentPhone.trim() || null,
+        preferredDate: trialForm.preferredDate || null,
+        remark: trialForm.remark.trim() || null,
+      }
+    })
+    uni.showToast({ title: '预约成功，请留意教务来电', icon: 'success' })
+    trialDialogVisible.value = false
+    // 重置表单
+    trialForm.courseIndex = 0
+    trialForm.courseId = null
+    trialForm.studentName = ''
+    trialForm.parentPhone = ''
+    trialForm.preferredDate = ''
+    trialForm.remark = ''
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '预约失败'), icon: 'none' })
+  } finally {
+    trialSubmitting.value = false
+  }
 }
 
 function refreshStudentName() {
@@ -630,4 +732,52 @@ onMounted(() => {
   text-align: right;
   margin-left: 16rpx;
 }
+
+/* 试听预约横幅（V19） */
+.trial-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 16rpx 0;
+  padding: 24rpx 32rpx;
+  background: linear-gradient(135deg, #0E7490, #06B6D4);
+  border-radius: 16rpx;
+  box-shadow: 0 4rpx 16rpx rgba(14, 116, 144, 0.18);
+}
+.trial-banner-body { display: flex; flex-direction: column; }
+.trial-banner-title { font-size: 30rpx; font-weight: 700; color: #FFF; }
+.trial-banner-desc { font-size: 22rpx; color: rgba(255,255,255,.8); margin-top: 4rpx; }
+.trial-banner-go { font-size: 26rpx; color: #FFF; font-weight: 600; }
+
+/* 试听预约弹窗 */
+.trial-overlay {
+  position: fixed; inset: 0; background: rgba(0,0,0,.4);
+  display: flex; align-items: flex-end; justify-content: center; z-index: 999;
+}
+.trial-panel {
+  width: 100%; max-height: 85vh; background: #FFF;
+  border-radius: 24rpx 24rpx 0 0; overflow: hidden;
+  display: flex; flex-direction: column;
+}
+.trial-header { display: flex; justify-content: space-between; align-items: center; padding: 32rpx 32rpx 8rpx; }
+.trial-title { font-size: 32rpx; font-weight: 700; color: #2D2A26; }
+.trial-close { font-size: 40rpx; color: #C4B8AE; padding: 8rpx; }
+.trial-body { padding: 0 32rpx; }
+.trial-label { font-size: 24rpx; color: #8C7E74; display: block; margin: 20rpx 0 8rpx; }
+.trial-picker {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 16rpx 20rpx; border: 1rpx solid #E8E0DA; border-radius: 8rpx;
+}
+.trial-picker-text { font-size: 26rpx; color: #333; }
+.trial-placeholder { font-size: 26rpx; color: #C4B8AE; }
+.trial-input {
+  width: 100%; padding: 16rpx 20rpx; box-sizing: border-box;
+  border: 1rpx solid #E8E0DA; border-radius: 8rpx; font-size: 26rpx; color: #333;
+}
+.trial-textarea {
+  width: 100%; min-height: 140rpx; padding: 16rpx 20rpx; box-sizing: border-box;
+  border: 1rpx solid #E8E0DA; border-radius: 8rpx; font-size: 26rpx; color: #333;
+}
+.trial-tip { font-size: 22rpx; color: #C4B8AE; display: block; margin-top: 12rpx; }
+.trial-actions { padding: 24rpx 32rpx 48rpx; }
 </style>

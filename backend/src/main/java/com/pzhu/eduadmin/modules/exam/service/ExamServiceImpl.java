@@ -174,12 +174,14 @@ public class ExamServiceImpl implements ExamService {
         if (existing == null) {
             throw new BusinessException(404, "报名记录不存在");
         }
-        // 有效状态变更: 1→2(通过), 1→3(未通过)，不允许其他变更
+        // 有效状态变更: 1→2(已考试) 仅此一种；禁止普通编辑直接置 3(已发证)——发证必须走
+        // 专用端点 PUT /signups/{id}/certificate（校验证书要素、记录发证时间并通知家长）。
+        // 终态(2/3)不可再变更状态。null-safe 比较，防止 null 自动拆箱 NPE
         if (signup.getStatus() != null && !signup.getStatus().equals(existing.getStatus())) {
-            // 使用 Integer.equals 防止 null 自动拆箱 NPE
             if (!Integer.valueOf(1).equals(existing.getStatus())
-                    || (!Integer.valueOf(2).equals(signup.getStatus()) && !Integer.valueOf(3).equals(signup.getStatus()))) {
-                throw new BusinessException(400, "无效的状态变更");
+                    || !Integer.valueOf(2).equals(signup.getStatus())) {
+                throw new BusinessException(400,
+                        "普通编辑仅允许将已报名(1)标记为已考试(2)；发证请使用「颁发证书」入口");
             }
         }
         // studentId/examId 创建后不可变更，防止 mass-assignment 将报名转移到其他学员/考试
@@ -239,5 +241,63 @@ public class ExamServiceImpl implements ExamService {
         Page<ExamSignup> page = examSignupMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
         enrichSignupNames(page.getRecords());
         return page;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ExamSignup issueCertificate(Long signupId, String certificateNo, String certificateFileUrl) {
+        ExamSignup existing = examSignupMapper.selectById(signupId);
+        if (existing == null) {
+            throw new BusinessException(404, "报名记录不存在");
+        }
+        // 编号与文件至少一项（换证场景允许只更新其一）
+        boolean hasNo = certificateNo != null && !certificateNo.isBlank();
+        boolean hasFile = certificateFileUrl != null && !certificateFileUrl.isBlank();
+        if (!hasNo && !hasFile) {
+            throw new BusinessException(400, "证书编号与证书文件至少填写一项");
+        }
+        // 状态机：仅 已考试(2)→发证 或 已发证(3)→换证；已报名(1)须先录入考试成绩
+        Integer current = existing.getStatus();
+        if (current == null || (current != 2 && current != 3)) {
+            throw new BusinessException(409, "该报名尚未录入考试成绩，不能发证（请先在报名列表录入成绩）");
+        }
+        LambdaUpdateWrapper<ExamSignup> wrapper = new LambdaUpdateWrapper<ExamSignup>()
+                .eq(ExamSignup::getId, signupId)
+                .eq(ExamSignup::getStatus, current)
+                .set(ExamSignup::getStatus, 3)
+                .set(ExamSignup::getCertificateIssuedAt, LocalDateTime.now())
+                .set(ExamSignup::getUpdateTime, LocalDateTime.now());
+        if (hasNo) {
+            if (certificateNo.length() > 60) {
+                throw new BusinessException(400, "证书编号长度不能超过60");
+            }
+            wrapper.set(ExamSignup::getCertificateNo, certificateNo.trim());
+        }
+        if (hasFile) {
+            // 只接受本系统受保护下载路径，防止注入外链或越权路径
+            String url = certificateFileUrl.trim();
+            if (!url.startsWith("/api/files/")) {
+                throw new BusinessException(400, "证书文件必须为本系统上传文件（/api/files/ 路径）");
+            }
+            wrapper.set(ExamSignup::getCertificateFileUrl, url);
+        }
+        // CAS：防并发发证/审核竞态
+        int updated = examSignupMapper.update(null, wrapper);
+        if (updated == 0) {
+            throw new BusinessException(409, "该报名状态已变更，请刷新后重试");
+        }
+        ExamSignup result = examSignupMapper.selectById(signupId);
+        enrichSignupNames(List.of(result));
+        return result;
+    }
+
+    @Override
+    public List<ExamSignup> listByStudent(Long studentId) {
+        List<ExamSignup> list = examSignupMapper.selectList(
+                new LambdaQueryWrapper<ExamSignup>()
+                        .eq(ExamSignup::getStudentId, studentId)
+                        .orderByDesc(ExamSignup::getCreateTime));
+        enrichSignupNames(list);
+        return list;
     }
 }

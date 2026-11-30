@@ -5,6 +5,7 @@ import type {
   LessonFlow,
   PageData,
   PageParams,
+  PaymentReceipt,
   PaymentRecord,
   RefundRecord,
   SalaryAdjustment,
@@ -33,6 +34,8 @@ export const financeOptionApi = {
 export const paymentApi = {
   list: (params?: PageParams) => request.get<PageData<PaymentRecord>>('/finance/payments', { params }),
   create: (data: Partial<PaymentRecord>) => request.post<PaymentRecord>('/finance/payments', data),
+  /** 电子缴费收据（V17） */
+  receipt: (id: number) => request.get<PaymentReceipt>(`/finance/payments/${id}/receipt`),
 }
 
 /** 退费管理 */

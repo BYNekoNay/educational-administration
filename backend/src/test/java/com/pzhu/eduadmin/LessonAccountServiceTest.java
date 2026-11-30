@@ -53,6 +53,7 @@ class LessonAccountServiceTest {
     @Mock private LessonFlowMapper lessonFlowMapper;
     @Mock private OperationLogService operationLogService;
     @Mock private EntityNameResolver nameResolver;
+    @Mock private com.pzhu.eduadmin.modules.student.mapper.StudentMapper studentMapper;
 
     @InjectMocks
     private AttendanceServiceImpl attendanceService;
@@ -67,6 +68,8 @@ class LessonAccountServiceTest {
         CurrentUserHolder.set(new LoginUser(2L, "teacher1", "TEACHER"));
         // Mock enrollment check: student is enrolled in the class (status=1)
         lenient().when(classStudentMapper.selectCount(any())).thenReturn(1L);
+        // V18 停课保护：selectById 未 stub 返回 null → 检查跳过（非停课学员），
+        // 既有的到课/迟到扣课时用例行为不变
     }
 
     @AfterEach

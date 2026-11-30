@@ -37,4 +37,10 @@ public interface StatisticsService {
 
     /** 收费率：应收 vs 实收，按课程维度 */
     List<Map<String, Object>> getPaymentRate();
+
+    /**
+     * 招生转化漏斗（V19）：总线索 → 已约试听 → 已到店试听 → 已转化成交，
+     * 附试听预约率 / 到店率 / 总转化率与按来源渠道分布。
+     */
+    Map<String, Object> getLeadFunnel();
 }

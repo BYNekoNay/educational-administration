@@ -1,0 +1,322 @@
+package com.pzhu.eduadmin.modules.learning.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.pzhu.eduadmin.common.BusinessException;
+import com.pzhu.eduadmin.modules.course.entity.ClassStudent;
+import com.pzhu.eduadmin.modules.course.mapper.ClassStudentMapper;
+import com.pzhu.eduadmin.modules.learning.dto.HomeworkReviewRequest;
+import com.pzhu.eduadmin.modules.learning.dto.HomeworkSubmitRequest;
+import com.pzhu.eduadmin.modules.learning.entity.Homework;
+import com.pzhu.eduadmin.modules.learning.entity.HomeworkSubmission;
+import com.pzhu.eduadmin.modules.learning.mapper.HomeworkMapper;
+import com.pzhu.eduadmin.modules.learning.mapper.HomeworkSubmissionMapper;
+import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
+import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
+import com.pzhu.eduadmin.modules.student.entity.ParentStudent;
+import com.pzhu.eduadmin.modules.student.mapper.ParentStudentMapper;
+import com.pzhu.eduadmin.modules.student.mapper.StudentMapper;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+/**
+ * 作业提交与批改服务实现（作业双向闭环）。
+ *
+ * <p>行级隔离口径：</p>
+ * <ul>
+ *   <li>家长提交：必须与学员存在绑定，且学员在作业对应班级在册（class_student status=1）；</li>
+ *   <li>教师批改/查看名册：TEACHER 角色必须是作业布置教师（homework.teacher_id），
+ *       SUPER_ADMIN/EDU_ADMIN 放行（与现有 checkTeacherLessonAccess 口径一致）；</li>
+ *   <li>已批改（status=2）的提交，家长不可再改、教师不可重复批改。</li>
+ * </ul>
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class HomeworkSubmissionServiceImpl implements HomeworkSubmissionService {
+
+    private final HomeworkSubmissionMapper submissionMapper;
+    private final HomeworkMapper homeworkMapper;
+    private final ScheduleLessonMapper scheduleLessonMapper;
+    private final ClassStudentMapper classStudentMapper;
+    private final ParentStudentMapper parentStudentMapper;
+    private final StudentMapper studentMapper;
+    private final ObjectMapper objectMapper;
+
+    private static final int STATUS_SUBMITTED = 1;
+    private static final int STATUS_REVIEWED = 2;
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public HomeworkSubmission submit(Long homeworkId, Long parentUserId, HomeworkSubmitRequest request) {
+        if (request == null || request.getStudentId() == null) {
+            throw new BusinessException(400, "学员ID不能为空");
+        }
+        Homework homework = homeworkMapper.selectById(homeworkId);
+        if (homework == null) {
+            throw new BusinessException(404, "作业不存在");
+        }
+        ScheduleLesson lesson = scheduleLessonMapper.selectById(homework.getLessonId());
+        if (lesson == null || lesson.getClassId() == null) {
+            throw new BusinessException(404, "作业对应的课次不存在或未关联班级");
+        }
+        // 1. 家长-学员绑定归属校验
+        Long binding = parentStudentMapper.selectCount(new LambdaQueryWrapper<ParentStudent>()
+                .eq(ParentStudent::getParentUserId, parentUserId)
+                .eq(ParentStudent::getStudentId, request.getStudentId()));
+        if (binding == null || binding == 0) {
+            throw new BusinessException(403, "您与该学员没有绑定关系，无法提交作业");
+        }
+        // 2. 学员必须在该作业对应班级在册
+        checkStudentInClass(request.getStudentId(), lesson.getClassId());
+        // 3. 内容与附件至少一项
+        boolean hasContent = StringUtils.hasText(request.getContent());
+        boolean hasAttachments = request.getAttachmentUrls() != null
+                && request.getAttachmentUrls().stream().anyMatch(StringUtils::hasText);
+        if (!hasContent && !hasAttachments) {
+            throw new BusinessException(400, "提交内容与附件至少填写一项");
+        }
+
+        HomeworkSubmission existing = submissionMapper.selectOne(
+                new LambdaQueryWrapper<HomeworkSubmission>()
+                        .eq(HomeworkSubmission::getHomeworkId, homeworkId)
+                        .eq(HomeworkSubmission::getStudentId, request.getStudentId()));
+        if (existing != null && existing.getStatus() != null && existing.getStatus() == STATUS_REVIEWED) {
+            throw new BusinessException(409, "该作业已批改，不允许再次修改");
+        }
+
+        String attachmentJson = serializeAttachments(request.getAttachmentUrls());
+        LocalDateTime now = LocalDateTime.now();
+        if (existing == null) {
+            HomeworkSubmission submission = new HomeworkSubmission();
+            submission.setHomeworkId(homeworkId);
+            submission.setStudentId(request.getStudentId());
+            submission.setParentUserId(parentUserId);
+            submission.setContent(hasContent ? request.getContent().trim() : null);
+            submission.setAttachmentUrls(attachmentJson);
+            submission.setStatus(STATUS_SUBMITTED);
+            submission.setSubmittedAt(now);
+            try {
+                submissionMapper.insert(submission);
+            } catch (org.springframework.dao.DuplicateKeyException e) {
+                // 并发重复提交竞态：按覆盖更新处理（与二次提交语义一致）
+                return overwritePending(homeworkId, request.getStudentId(), parentUserId,
+                        hasContent ? request.getContent().trim() : null, attachmentJson, now);
+            }
+            return submission;
+        }
+        return overwritePending(homeworkId, request.getStudentId(), parentUserId,
+                hasContent ? request.getContent().trim() : null, attachmentJson, now);
+    }
+
+    /** 覆盖待批改记录：更新内容/附件/提交时间（CAS 锁定 status=1 防与批改并发竞争）。 */
+    private HomeworkSubmission overwritePending(Long homeworkId, Long studentId, Long parentUserId,
+                                                String content, String attachmentJson, LocalDateTime now) {
+        int updated = submissionMapper.update(null,
+                new LambdaUpdateWrapper<HomeworkSubmission>()
+                        .eq(HomeworkSubmission::getHomeworkId, homeworkId)
+                        .eq(HomeworkSubmission::getStudentId, studentId)
+                        .eq(HomeworkSubmission::getStatus, STATUS_SUBMITTED)
+                        .set(HomeworkSubmission::getParentUserId, parentUserId)
+                        .set(HomeworkSubmission::getContent, content)
+                        .set(HomeworkSubmission::getAttachmentUrls, attachmentJson)
+                        .set(HomeworkSubmission::getSubmittedAt, now));
+        if (updated == 0) {
+            throw new BusinessException(409, "该作业已批改，不允许再次修改");
+        }
+        return submissionMapper.selectOne(new LambdaQueryWrapper<HomeworkSubmission>()
+                .eq(HomeworkSubmission::getHomeworkId, homeworkId)
+                .eq(HomeworkSubmission::getStudentId, studentId));
+    }
+
+    @Override
+    public List<Map<String, Object>> listSubmissionsForTeacher(Long homeworkId) {
+        Homework homework = homeworkMapper.selectById(homeworkId);
+        if (homework == null) {
+            throw new BusinessException(404, "作业不存在");
+        }
+        ScheduleLesson lesson = scheduleLessonMapper.selectById(homework.getLessonId());
+        if (lesson == null || lesson.getClassId() == null) {
+            throw new BusinessException(404, "作业对应的课次不存在或未关联班级");
+        }
+        // 班级全部在班学员（含软删学员取名兜底）
+        List<ClassStudent> roster = classStudentMapper.selectList(
+                new LambdaQueryWrapper<ClassStudent>()
+                        .eq(ClassStudent::getClassId, lesson.getClassId())
+                        .eq(ClassStudent::getStatus, 1));
+        if (roster.isEmpty()) {
+            return List.of();
+        }
+        Set<Long> studentIds = roster.stream().map(ClassStudent::getStudentId).collect(Collectors.toSet());
+        Map<Long, String> studentNames = studentMapper.selectNamesByIdsIncludeDeleted(studentIds).stream()
+                .collect(Collectors.toMap(
+                        m -> ((Number) m.get("id")).longValue(),
+                        m -> m.get("name") != null ? (String) m.get("name") : "",
+                        (a, b) -> a));
+        Map<Long, HomeworkSubmission> byStudent = submissionMapper.selectList(
+                        new LambdaQueryWrapper<HomeworkSubmission>()
+                                .eq(HomeworkSubmission::getHomeworkId, homeworkId))
+                .stream()
+                .collect(Collectors.toMap(HomeworkSubmission::getStudentId, s -> s, (a, b) -> a));
+
+        List<Map<String, Object>> rows = new ArrayList<>(roster.size());
+        for (ClassStudent cs : roster) {
+            HomeworkSubmission s = byStudent.get(cs.getStudentId());
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("studentId", cs.getStudentId());
+            row.put("studentName", studentNames.getOrDefault(cs.getStudentId(), ""));
+            row.put("status", s == null ? 0 : s.getStatus());
+            row.put("submissionId", s == null ? null : s.getId());
+            row.put("content", s == null ? null : s.getContent());
+            row.put("attachmentUrls", s == null ? null : deserializeAttachments(s.getAttachmentUrls()));
+            row.put("score", s == null ? null : s.getScore());
+            row.put("teacherComment", s == null ? null : s.getTeacherComment());
+            row.put("submittedAt", s == null ? null : s.getSubmittedAt());
+            row.put("reviewedAt", s == null ? null : s.getReviewedAt());
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public HomeworkSubmission review(Long homeworkId, Long studentId, Long reviewerId, boolean teacherRole,
+                                     HomeworkReviewRequest request) {
+        Homework homework = homeworkMapper.selectById(homeworkId);
+        if (homework == null) {
+            throw new BusinessException(404, "作业不存在");
+        }
+        // 教师只能批改自己布置的作业（SUPER_ADMIN/EDU_ADMIN 放行，与现有行级隔离口径一致）
+        if (teacherRole && homework.getTeacherId() != null
+                && !homework.getTeacherId().equals(reviewerId)) {
+            throw new BusinessException(403, "只能批改自己布置的作业");
+        }
+        ScheduleLesson lesson = scheduleLessonMapper.selectById(homework.getLessonId());
+        if (lesson == null || lesson.getClassId() == null) {
+            throw new BusinessException(404, "作业对应的课次不存在或未关联班级");
+        }
+        checkStudentInClass(studentId, lesson.getClassId());
+        if (request == null || (!StringUtils.hasText(request.getScore())
+                && !StringUtils.hasText(request.getTeacherComment()))) {
+            throw new BusinessException(400, "评分与评语至少填写一项");
+        }
+
+        HomeworkSubmission submission = submissionMapper.selectOne(
+                new LambdaQueryWrapper<HomeworkSubmission>()
+                        .eq(HomeworkSubmission::getHomeworkId, homeworkId)
+                        .eq(HomeworkSubmission::getStudentId, studentId));
+        if (submission == null) {
+            throw new BusinessException(409, "该学员尚未提交作业，无法批改");
+        }
+        if (submission.getStatus() != null && submission.getStatus() == STATUS_REVIEWED) {
+            throw new BusinessException(409, "该作业已批改，不可重复批改");
+        }
+        // CAS：status 1→2，防并发重复批改
+        int updated = submissionMapper.update(null,
+                new LambdaUpdateWrapper<HomeworkSubmission>()
+                        .eq(HomeworkSubmission::getId, submission.getId())
+                        .eq(HomeworkSubmission::getStatus, STATUS_SUBMITTED)
+                        .set(HomeworkSubmission::getStatus, STATUS_REVIEWED)
+                        .set(HomeworkSubmission::getScore,
+                                StringUtils.hasText(request.getScore()) ? request.getScore().trim() : null)
+                        .set(HomeworkSubmission::getTeacherComment,
+                                StringUtils.hasText(request.getTeacherComment()) ? request.getTeacherComment().trim() : null)
+                        .set(HomeworkSubmission::getReviewerTeacherId, reviewerId)
+                        .set(HomeworkSubmission::getReviewedAt, LocalDateTime.now()));
+        if (updated == 0) {
+            throw new BusinessException(409, "该作业已被批改，请刷新后重试");
+        }
+        submission.setStatus(STATUS_REVIEWED);
+        submission.setScore(StringUtils.hasText(request.getScore()) ? request.getScore().trim() : null);
+        submission.setTeacherComment(StringUtils.hasText(request.getTeacherComment())
+                ? request.getTeacherComment().trim() : null);
+        submission.setReviewerTeacherId(reviewerId);
+        submission.setReviewedAt(LocalDateTime.now());
+        return submission;
+    }
+
+    @Override
+    public void fillSubmissionInfo(List<Homework> homeworks, Long studentId) {
+        if (homeworks == null || homeworks.isEmpty() || studentId == null) {
+            return;
+        }
+        Set<Long> homeworkIds = homeworks.stream().map(Homework::getId).collect(Collectors.toSet());
+        Map<Long, HomeworkSubmission> byHomework = submissionMapper.selectList(
+                        new LambdaQueryWrapper<HomeworkSubmission>()
+                                .eq(HomeworkSubmission::getStudentId, studentId)
+                                .in(HomeworkSubmission::getHomeworkId, homeworkIds))
+                .stream()
+                .collect(Collectors.toMap(HomeworkSubmission::getHomeworkId, s -> s, (a, b) -> a));
+        for (Homework h : homeworks) {
+            HomeworkSubmission s = byHomework.get(h.getId());
+            h.setSubmissionId(s == null ? null : s.getId());
+            h.setSubmissionStatus(s == null ? 0 : s.getStatus());
+            h.setSubmissionContent(s == null ? null : s.getContent());
+            h.setSubmissionAttachmentUrls(s == null ? null : s.getAttachmentUrls());
+            h.setSubmissionScore(s == null ? null : s.getScore());
+            h.setSubmissionComment(s == null ? null : s.getTeacherComment());
+            h.setSubmittedAt(s == null ? null : s.getSubmittedAt());
+            h.setReviewedAt(s == null ? null : s.getReviewedAt());
+        }
+    }
+
+    // ==================== 内部工具 ====================
+
+    private void checkStudentInClass(Long studentId, Long classId) {
+        Long enrolled = classStudentMapper.selectCount(new LambdaQueryWrapper<ClassStudent>()
+                .eq(ClassStudent::getStudentId, studentId)
+                .eq(ClassStudent::getClassId, classId)
+                .eq(ClassStudent::getStatus, 1));
+        if (enrolled == null || enrolled == 0) {
+            throw new BusinessException(403, "该学员不在该作业对应的班级中");
+        }
+    }
+
+    /** 附件列表 → JSON 数组字符串；过滤非法前缀与空白项，最多 9 个。 */
+    private String serializeAttachments(List<String> attachmentUrls) {
+        if (attachmentUrls == null) {
+            return null;
+        }
+        List<String> valid = attachmentUrls.stream()
+                .filter(StringUtils::hasText)
+                .map(String::trim)
+                .filter(url -> url.startsWith("/api/files/"))
+                .limit(9)
+                .toList();
+        if (valid.isEmpty()) {
+            return null;
+        }
+        try {
+            return objectMapper.writeValueAsString(valid);
+        } catch (Exception e) {
+            log.warn("作业附件序列化失败，按无附件处理", e);
+            return null;
+        }
+    }
+
+    /** JSON 数组字符串 → 列表（解析失败降级为空列表，不阻塞展示）。 */
+    private List<String> deserializeAttachments(String json) {
+        if (!StringUtils.hasText(json)) {
+            return List.of();
+        }
+        try {
+            return objectMapper.readValue(json, new TypeReference<List<String>>() {});
+        } catch (Exception e) {
+            log.warn("作业附件反序列化失败: {}", json, e);
+            return List.of();
+        }
+    }
+}

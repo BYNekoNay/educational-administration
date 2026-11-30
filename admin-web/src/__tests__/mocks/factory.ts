@@ -46,6 +46,7 @@ export function createAuthApiMocks() {
     },
     dashboardApi: {
       get: makeResolve({ cards: { activeStudents: 100, monthlyLessons: 50, monthlyRevenue: 50000, attendanceRate: 95 }, charts: { lessonTrend: [], revenueTrend: [], attendanceTrend: [] } }),
+      todos: makeResolve({ categories: [], items: [] }),
     },
     statisticsApi: {
       teacherWorkload: makeResolve([]),
@@ -166,6 +167,13 @@ export function createEduApiMocks() {
 
 export function createFinanceApiMocks() {
   return {
+    // 财务域只读下拉（财务角色对 /edu/* 403 后，SalaryList/PaymentList/RefundList 首屏改调的专用接口）
+    financeOptionApi: {
+      teachers: makeResolve([]),
+      courses: makeResolve([]),
+      students: makeResolve([]),
+      enrollments: makeResolve([]),
+    },
     paymentApi: {
       list: makeResolve(emptyPage),
       create: makeResolve({}),
@@ -174,11 +182,13 @@ export function createFinanceApiMocks() {
       list: makeResolve(emptyPage),
       create: makeResolve({}),
       audit: makeResolve({}),
+      stats: makeResolve({ pending: 0, approved: 0, rejected: 0, approvedAmount: 0 }),
     },
     lessonAccountApi: {
       list: makeResolve(emptyPage),
       get: makeResolve({}),
       adjust: makeResolve({}),
+      lookup: makeResolve({}),
     },
     lessonFlowApi: {
       list: makeResolve(emptyPage),

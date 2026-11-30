@@ -43,6 +43,10 @@
             <text class="hw-content">{{ h.content }}</text>
             <image v-if="h.attachmentDisplayUrl" :src="h.attachmentDisplayUrl" mode="aspectFit" class="hw-attachment" />
             <text class="hw-time">{{ h.createTime }}</text>
+            <view class="hw-review-entry" @click="goHomeworkReview(h)">
+              <text class="hw-review-progress">批改进度 {{ h.submittedCount ?? '-' }}/{{ h.rosterCount ?? '-' }} 已交<template v-if="h.reviewedCount"> · 已批 {{ h.reviewedCount }}</template></text>
+              <text class="hw-review-go">批改 ›</text>
+            </view>
           </view>
           <view class="input-section">
             <textarea v-model="hwContent" placeholder="输入作业内容..." class="wx-textarea" />
@@ -119,10 +123,42 @@ async function openLesson(lesson) {
     homeworks.value = await attachProtectedUrls(hR.data || [])
     if (currentLesson.value?.id !== lessonId) return
     students.value = sR.data || []
+    // 每份作业拉取批改进度（全部在班学员数 + 已交/已批数），失败静默降级为 '-'
+    loadHomeworkProgress(homeworks.value)
   } catch (e) {
     if (currentLesson.value?.id !== lessonId) return
     if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '加载失败'), icon: 'none' })
   }
+}
+
+/** 拉取每份作业的全班提交概况（listSubmissionsForTeacher），只保留计数 */
+async function loadHomeworkProgress(items) {
+  const lessonStudents = students.value || []
+  const total = lessonStudents.length
+  await Promise.all(items.map(async h => {
+    try {
+      const r = await api({ url: `/api/teacher/homeworks/${h.id}/submissions` })
+      if (currentLesson.value?.id !== lessonIdOf(h)) return
+      const rows = r.data || []
+      h.rosterCount = rows.length || total
+      h.submittedCount = rows.filter(row => Number(row.status) > 0).length
+      h.reviewedCount = rows.filter(row => Number(row.status) === 2).length
+    } catch (e) {
+      h.rosterCount = null
+      h.submittedCount = null
+    }
+  }))
+}
+
+function lessonIdOf(homework) {
+  // homework 对象不带 lessonId 时用当前课次兜底（面板内列表必然属于当前课次）
+  return homework.lessonId || currentLesson.value?.id
+}
+
+function goHomeworkReview(homework) {
+  uni.navigateTo({
+    url: `/pages/teacher/homework-review?homeworkId=${homework.id}&lessonId=${lessonIdOf(homework)}`
+  })
 }
 
 async function attachProtectedUrls(items) {
@@ -264,6 +300,13 @@ onMounted(async () => {
   border-radius: 8rpx;
   margin-bottom: 16rpx;
 }
+.hw-review-entry {
+  display: flex; justify-content: space-between; align-items: center;
+  margin-top: 16rpx; padding: 14rpx 20rpx;
+  background: #FFF; border: 1rpx solid #E8E0DA; border-radius: 8rpx;
+}
+.hw-review-progress { font-size: 24rpx; color: #8C7E74; }
+.hw-review-go { font-size: 26rpx; color: #0E7490; font-weight: 600; }
 .hw-content { font-size: 28rpx; color: #333; display: block; line-height: 1.5; }
 .hw-time { font-size: 24rpx; color: #888; margin-top: 12rpx; display: block; }
 .hw-attachment { width: 100%; height: 300rpx; margin-top: 16rpx; border-radius: 8rpx; }

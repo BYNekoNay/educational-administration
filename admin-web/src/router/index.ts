@@ -116,6 +116,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '考级管理', permission: 'menu:exam' }
       },
       {
+        path: 'edu/lead-trial',
+        name: 'LeadTrial',
+        component: () => import('@/views/edu/LeadTrial.vue'),
+        meta: { title: '潜客与试听', permission: 'menu:lead-trial' }
+      },
+      {
         path: 'edu/teachers',
         name: 'Teachers',
         component: () => import('@/views/edu/TeacherList.vue'),

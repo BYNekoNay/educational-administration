@@ -105,10 +105,11 @@ class ExamSignupConcurrencyTest {
         // 第一个人提交通过
         examService.updateExamSignup(signupWithStatus(7L, 2));
 
-        // 第二个人用陈旧快照想把状态改成"未通过"——必须被拒绝，而不是静默覆盖
+        // 第二个人用陈旧快照想把状态改成"未通过/已发证"——新状态机在校验阶段即拒绝
+        //（1→3 普通编辑被禁止，必须走颁发证书端点），而不是静默覆盖
         assertThatThrownBy(() -> examService.updateExamSignup(signupWithStatus(7L, 3)))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("状态已变更");
+                .hasMessageContaining("颁发证书");
     }
 
     @Test
@@ -118,7 +119,7 @@ class ExamSignupConcurrencyTest {
 
         assertThatThrownBy(() -> examService.updateExamSignup(signupWithStatus(7L, 3)))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("无效的状态变更");
+                .hasMessageContaining("颁发证书");
 
         // 校验失败时不应产生任何写入
         verify(examSignupMapper, never()).update(any(), any(LambdaUpdateWrapper.class));

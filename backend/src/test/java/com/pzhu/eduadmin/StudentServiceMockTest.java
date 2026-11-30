@@ -90,6 +90,12 @@ class StudentServiceMockTest {
     private EntityNameResolver nameResolver;
     @Mock
     private ExamSignupMapper examSignupMapper;
+    @Mock
+    private com.pzhu.eduadmin.modules.student.mapper.StudentStatusLogMapper studentStatusLogMapper;
+    @Mock
+    private com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper scheduleLessonMapper;
+    @Mock
+    private com.pzhu.eduadmin.modules.finance.mapper.LessonAccountMapper lessonAccountMapper;
 
     @InjectMocks
     private StudentServiceImpl studentService;
@@ -100,11 +106,22 @@ class StudentServiceMockTest {
         MapperBuilderAssistant assistant = new MapperBuilderAssistant(configuration, "");
         TableInfoHelper.initTableInfo(assistant, Student.class);
         TableInfoHelper.initTableInfo(assistant, ParentStudent.class);
+        // transferStudent/withdrawStudent 构建 Enrollment/ClassStudent lambda wrapper；
+        // V18 冲突检测构建 ScheduleLesson wrapper，resume 构建 LessonAccount wrapper。
+        // 单独运行本类时无其他测试类兜底，必须在此全部初始化 lambda 缓存
+        TableInfoHelper.initTableInfo(assistant, com.pzhu.eduadmin.modules.enrollment.entity.Enrollment.class);
+        TableInfoHelper.initTableInfo(assistant, ClassStudent.class);
+        TableInfoHelper.initTableInfo(assistant, ClassGroup.class);
+        TableInfoHelper.initTableInfo(assistant, com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson.class);
+        TableInfoHelper.initTableInfo(assistant, com.pzhu.eduadmin.modules.finance.entity.LessonAccount.class);
     }
 
     @BeforeEach
     void setUp() {
         CurrentUserHolder.set(new LoginUser(1L, "admin", "SUPER_ADMIN"));
+        // V18 转班冲突检测：默认无未来课次（空页），既有转班用例行为不变
+        lenient().when(scheduleLessonMapper.selectPage(any(), any()))
+                .thenReturn(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>());
     }
 
     @AfterEach
@@ -436,8 +453,11 @@ class StudentServiceMockTest {
         sourceClass.setCourseId(5L);
 
         when(studentMapper.selectById(1L)).thenReturn(student);
+        // V19 修复：existingTarget 查询由 selectOne 改为 selectList 取首条——
+        // 连续打桩：第一次返回在班记录（currentRecords），第二次返回空（目标班无历史行）
         when(classStudentMapper.selectList(any(LambdaQueryWrapper.class)))
-                .thenReturn(List.of(sourceRecord));
+                .thenReturn(List.of(sourceRecord))
+                .thenReturn(List.of());
         when(classGroupMapper.selectById(20L)).thenReturn(targetClass);
         when(classStudentMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(10L);
         when(classGroupMapper.selectById(10L)).thenReturn(sourceClass);
@@ -491,8 +511,10 @@ class StudentServiceMockTest {
         sourceClass.setCourseId(5L);
 
         when(studentMapper.selectById(1L)).thenReturn(student);
+        // V19 修复：existingTarget 查询改走 selectList——第二次调用返回空（目标班无历史行）
         when(classStudentMapper.selectList(any(LambdaQueryWrapper.class)))
-                .thenReturn(List.of(record1, record2));
+                .thenReturn(List.of(record1, record2))
+                .thenReturn(List.of());
         when(classGroupMapper.selectById(20L)).thenReturn(targetClass);
         when(classStudentMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(5L);
         when(classGroupMapper.selectById(11L)).thenReturn(sourceClass);

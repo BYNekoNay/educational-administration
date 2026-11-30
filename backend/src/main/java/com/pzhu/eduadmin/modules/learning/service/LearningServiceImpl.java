@@ -49,6 +49,11 @@ public class LearningServiceImpl implements LearningService {
     }
 
     @Override
+    public Homework getHomeworkById(Long id) {
+        return homeworkMapper.selectById(id);
+    }
+
+    @Override
     public List<Homework> getHomeworksByLessonId(Long lessonId) {
         return homeworkMapper.selectList(
                 new LambdaQueryWrapper<Homework>().eq(Homework::getLessonId, lessonId));

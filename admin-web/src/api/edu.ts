@@ -11,7 +11,10 @@ import type {
   Enrollment,
   ExamLevel,
   ExamSignup,
+  LeadFollowUpItem,
+  LeadInfoItem,
   LeaveRequest,
+  MakeupItem,
   NotifyScope,
   PageData,
   PageParams,
@@ -25,6 +28,7 @@ import type {
   TeacherDetail,
   TeacherInfo,
   TeacherListItem,
+  TrialBookingItem,
   UserInfo,
 } from '@/types'
 
@@ -45,7 +49,64 @@ export const studentApi = {
     request.post<void>(`/edu/students/${id}/transfer`, null, {
       params: fromClassId != null ? { targetClassId, fromClassId } : { targetClassId },
     }),
+  /** 停课（V18）：仅在读学员 */
+  suspend: (id: number, data: { reason: string; suspendDate?: string }) =>
+    request.post<unknown>(`/edu/students/${id}/suspend`, data),
+  /** 复课（V18）：仅停课学员；extendDays 缺省按停课天数自动顺延 */
+  resume: (id: number, data: { reason?: string; extendDays?: number }) =>
+    request.post<unknown>(`/edu/students/${id}/resume`, data),
+  /** 同课程转班（V18）：fromClassId 可省略（唯一在班自动选定） */
+  transferClass: (id: number, data: { fromClassId?: number; toClassId: number; reason?: string }) =>
+    request.post<unknown>(`/edu/students/${id}/transfer-class`, data),
+  /** 学籍异动记录（停课/复课/转班） */
+  statusLogs: (id: number) => request.get<unknown[]>(`/edu/students/${id}/status-logs`),
   withdraw: (id: number) => request.post<void>(`/edu/students/${id}/withdraw`),
+}
+
+/** 补课管理（V18） */
+export const makeupApi = {
+  page: (params?: PageParams & { studentId?: number; courseId?: number; status?: number }) =>
+    request.get<PageData<MakeupItem>>('/edu/makeups', { params }),
+  /** 根据已批准请假筛选同课程未来可插班课次 */
+  candidates: (leaveRequestId: number) =>
+    request.get<MakeupItem[]>(`/edu/makeups/candidates`, { params: { leaveRequestId } }),
+  create: (data: { leaveRequestId: number; targetScheduleId: number; remark?: string }) =>
+    request.post<MakeupItem>('/edu/makeups', data),
+  complete: (id: number) => request.put<MakeupItem>(`/edu/makeups/${id}/complete`),
+  cancel: (id: number) => request.put<MakeupItem>(`/edu/makeups/${id}/cancel`),
+}
+
+/** 潜客线索管理（V19） */
+export const leadApi = {
+  page: (params?: PageParams & { status?: number; sourceChannel?: number; courseId?: number }) =>
+    request.get<PageData<LeadInfoItem>>('/edu/leads', { params }),
+  create: (data: Partial<LeadInfoItem>) => request.post<LeadInfoItem>('/edu/leads', data),
+  update: (id: number, data: Partial<LeadInfoItem>) => request.put<LeadInfoItem>(`/edu/leads/${id}`, data),
+  close: (id: number) => request.put<LeadInfoItem>(`/edu/leads/${id}/close`),
+  followUps: (id: number) => request.get<LeadFollowUpItem[]>(`/edu/leads/${id}/follow-ups`),
+  addFollowUp: (id: number, data: { followMethod: number; content: string; nextFollowUpAt?: string }) =>
+    request.post<LeadFollowUpItem>(`/edu/leads/${id}/follow-ups`, data),
+  /** 一键转正：创建正式学员（可选同步待审核报名） */
+  convert: (id: number, data: { createEnrollment?: boolean; classId?: number }) =>
+    request.post<{ leadId: number; studentId: number; enrollmentId: number | null }>(
+      `/edu/leads/${id}/convert`, data),
+}
+
+/** 试听预约（V19） */
+export const trialApi = {
+  page: (params?: PageParams & { status?: number; courseId?: number }) =>
+    request.get<PageData<TrialBookingItem>>('/edu/trials', { params }),
+  create: (data: Partial<TrialBookingItem>) => request.post<TrialBookingItem>('/edu/trials', data),
+  confirm: (id: number, scheduleId?: number) =>
+    request.put<TrialBookingItem>(`/edu/trials/${id}/confirm`, null, {
+      params: scheduleId != null ? { scheduleId } : {},
+    }),
+  checkIn: (id: number, feedback?: string) =>
+    request.put<TrialBookingItem>(`/edu/trials/${id}/check-in`, null, {
+      params: feedback ? { feedback } : {},
+    }),
+  noShow: (id: number) => request.put<TrialBookingItem>(`/edu/trials/${id}/no-show`),
+  cancel: (id: number) => request.put<TrialBookingItem>(`/edu/trials/${id}/cancel`),
 }
 
 /** 课程管理 */
@@ -166,6 +227,9 @@ export const examApi = {
   signups: (params?: PageParams) => request.get<PageData<ExamSignup>>('/edu/exams/signups', { params }),
   signup: (data: Partial<ExamSignup>) => request.post<ExamSignup>('/edu/exams/signups', data),
   score: (id: number, data: Partial<ExamSignup>) => request.put<ExamSignup>(`/edu/exams/signups/${id}`, data),
+  /** 颁发/更换电子证书（V16）：{ certificateNo?, certificateFileUrl? }，状态置为已发证并通知家长 */
+  issueCertificate: (id: number, data: { certificateNo?: string; certificateFileUrl?: string }) =>
+    request.put<ExamSignup>(`/edu/exams/signups/${id}/certificate`, data),
 }
 
 /** 请假审核 */

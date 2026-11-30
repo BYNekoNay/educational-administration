@@ -2,7 +2,10 @@
   <div>
     <div class="page-header">
       <h3>学员管理</h3>
-      <el-button type="primary" @click="openDialog(null)">新增学员</el-button>
+      <div style="display: flex; gap: 8px">
+        <el-button @click="importVisible = true">批量导入</el-button>
+        <el-button type="primary" @click="openDialog(null)">新增学员</el-button>
+      </div>
     </div>
     <div style="margin-bottom:12px;display:flex;gap:8px">
       <el-input v-model="keyword" placeholder="搜索姓名/电话/学校/家长" clearable style="width:260px" @keyup.enter="handleSearch" />
@@ -26,18 +29,22 @@
       </el-table-column>
       <el-table-column prop="status" label="状态" width="80">
         <template #default="{ row }">
-          <!-- 后端枚举：1=在读, 4=已退班（无 2/3 取值） -->
-          <el-tag :type="row.status === 1 ? 'success' : row.status === 4 ? 'info' : 'warning'">
-            {{ row.status === 1 ? '在读' : row.status === 4 ? '退班' : '未知' }}
+          <!-- 后端枚举：1=在读, 2=停课（V18）, 4=已退班 -->
+          <el-tag :type="row.status === 1 ? 'success' : row.status === 2 ? 'warning' : row.status === 4 ? 'info' : 'danger'">
+            {{ row.status === 1 ? '在读' : row.status === 2 ? '停课' : row.status === 4 ? '退班' : '未知' }}
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="420" fixed="right">
+      <el-table-column label="操作" width="500" fixed="right">
         <template #default="{ row }">
           <div style="display: flex; gap: 4px; white-space: nowrap; align-items: center">
             <el-button size="small" @click="openDialog(row)">编辑</el-button>
             <el-button size="small" @click="openBindDialog(row)">绑定家长</el-button>
             <el-button size="small" type="warning" @click="openTransferDialog(row)">转班</el-button>
+            <!-- 停课/复课互斥按钮（V18） -->
+            <el-button v-if="row.status === 1" size="small" type="warning" @click="openSuspendDialog(row)">停课</el-button>
+            <el-button v-else-if="row.status === 2" size="small" type="success" @click="handleResume(row)">复课</el-button>
+            <el-button size="small" @click="openLogsDialog(row)">异动</el-button>
             <el-button size="small" type="danger" @click="handleWithdraw(row)">退班</el-button>
             <el-button size="small" type="danger" @click="handleDelete(row)">删除</el-button>
           </div>
@@ -126,12 +133,73 @@
               :value="c.id" />
           </el-select>
         </el-form-item>
+        <el-form-item label="转班原因">
+          <el-input v-model="transferReason" placeholder="选填，将记录到学籍异动" maxlength="255" />
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="transferVisible = false">取消</el-button>
         <el-button type="primary" @click="handleTransfer" :loading="transferring">确认转班</el-button>
       </template>
     </el-dialog>
+
+    <!-- 停课弹窗（V18） -->
+    <el-dialog title="学员停课" v-model="suspendVisible" width="400px">
+      <el-form label-width="80px">
+        <el-form-item label="学员">{{ currentStudent?.name }}</el-form-item>
+        <el-form-item label="停课原因" required>
+          <el-input v-model="suspendReason" type="textarea" :rows="2" maxlength="255" placeholder="如：出国旅行、身体原因等" />
+        </el-form-item>
+        <el-form-item label="开始日期">
+          <el-date-picker v-model="suspendDate" type="date" value-format="YYYY-MM-DD" style="width:100%" />
+        </el-form-item>
+      </el-form>
+      <el-alert type="info" :closable="false" show-icon title="停课期间不计课时消耗；复课时课时有效期按停课天数自动顺延" />
+      <template #footer>
+        <el-button @click="suspendVisible = false">取消</el-button>
+        <el-button type="warning" @click="handleSuspend" :loading="suspending">确认停课</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 异动记录弹窗（V18） -->
+    <el-dialog :title="`学籍异动记录 - ${currentStudent?.name || ''}`" v-model="logsVisible" width="640px">
+      <el-table :data="statusLogs" v-loading="logsLoading" size="small" border>
+        <el-table-column label="类型" width="70">
+          <template #default="{ row }">
+            <el-tag :type="row.changeType === 1 ? 'warning' : row.changeType === 2 ? 'success' : 'primary'" size="small">
+              {{ row.changeType === 1 ? '停课' : row.changeType === 2 ? '复课' : row.changeType === 3 ? '转班' : '未知' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="内容" min-width="220">
+          <template #default="{ row }">
+            <template v-if="row.changeType === 3">由「{{ row.fromClassName || row.fromClassId }}」转至「{{ row.toClassName || row.toClassId }}」</template>
+            <template v-else-if="row.changeType === 1">停课开始：{{ row.suspendStartDate || '-' }}</template>
+            <template v-else-if="row.changeType === 2">
+              复课{{ row.extendedDays ? `，顺延 ${row.extendedDays} 天` : '' }}
+            </template>
+            <div v-if="row.reason" style="color: var(--el-text-color-secondary); font-size: 12px">原因：{{ row.reason }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column prop="operatorName" label="操作人" width="90" />
+        <el-table-column label="时间" width="160">
+          <template #default="{ row }">{{ String(row.createdAt || '').replace('T', ' ').slice(0, 16) }}</template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button @click="logsVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- Excel 批量导入 -->
+    <ImportDialog
+      v-model="importVisible"
+      title="学员导入"
+      template-url="/edu/students/import-template"
+      import-url="/edu/students/import"
+      success-text="学员导入完成"
+      @success="loadData"
+    />
   </div>
 </template>
 
@@ -140,6 +208,7 @@ import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { showError } from '@/utils/error'
 import { studentApi, classApi } from '@/api/edu'
+import ImportDialog from './components/ImportDialog.vue'
 import type { ClassGroup, ParentBinding, Student, UserInfo } from '@/types'
 
 const loading = ref(false)
@@ -299,12 +368,68 @@ async function handleTransfer() {
   if (!transferTargetClassId.value) { ElMessage.warning('请选择目标班级'); return }
   transferring.value = true
   try {
-    await studentApi.transfer(currentStudent.value!.id!, transferTargetClassId.value)
-    ElMessage.success('转班成功')
+    // V18：走 transfer-class 端点（fromClassId 省略时后端自动选定唯一在班），写学籍异动并通知家长
+    await studentApi.transferClass(currentStudent.value!.id!, {
+      toClassId: transferTargetClassId.value,
+      reason: transferReason.value || undefined,
+    })
+    ElMessage.success('转班成功，已记录异动并通知家长')
     transferVisible.value = false
     loadData()
   } catch (e) { showError(e, '转班失败') }
   finally { transferring.value = false }
+}
+
+// ---- 停课/复课/异动（V18）----
+const suspendVisible = ref(false), suspending = ref(false)
+const suspendReason = ref(''), suspendDate = ref('')
+const logsVisible = ref(false), logsLoading = ref(false)
+const importVisible = ref(false)
+const statusLogs = ref<Record<string, unknown>[]>([])
+const transferReason = ref('')
+
+function openSuspendDialog(row: Student) {
+  currentStudent.value = row
+  suspendReason.value = ''
+  suspendDate.value = new Date().toISOString().slice(0, 10)
+  suspendVisible.value = true
+}
+
+async function handleSuspend() {
+  if (!suspendReason.value.trim()) { ElMessage.warning('请填写停课原因'); return }
+  suspending.value = true
+  try {
+    await studentApi.suspend(currentStudent.value!.id!, {
+      reason: suspendReason.value.trim(),
+      suspendDate: suspendDate.value || undefined,
+    })
+    ElMessage.success('已停课，已通知家长')
+    suspendVisible.value = false
+    loadData()
+  } catch (e) { showError(e, '停课失败') }
+  finally { suspending.value = false }
+}
+
+async function handleResume(row: Student) {
+  try {
+    await ElMessageBox.confirm(`确定为学员「${row.name}」办理复课？课时有效期将按停课天数自动顺延。`, '复课确认', { type: 'success' })
+  } catch { return /* canceled */ }
+  try {
+    await studentApi.resume(row.id!, {})
+    ElMessage.success('已复课，课时有效期已顺延并通知家长')
+    loadData()
+  } catch (e) { showError(e, '复课失败') }
+}
+
+async function openLogsDialog(row: Student) {
+  currentStudent.value = row
+  logsVisible.value = true
+  logsLoading.value = true
+  try {
+    const res = await studentApi.statusLogs(row.id!)
+    statusLogs.value = (res.data as Record<string, unknown>[]) || []
+  } catch (e) { showError(e, '异动记录加载失败') }
+  finally { logsLoading.value = false }
 }
 
 async function handleWithdraw(row: Student) {

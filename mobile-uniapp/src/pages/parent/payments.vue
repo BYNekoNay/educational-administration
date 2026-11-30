@@ -45,6 +45,10 @@
           <text class="detail-label">缴费时间</text>
           <text class="detail-value">{{ formatTime(p.payTime) }}</text>
         </view>
+        <view class="detail-row receipt-row">
+          <text class="detail-label">电子收据</text>
+          <text class="receipt-link" @click="goReceipt(p)">查看电子收据 ›</text>
+        </view>
       </view>
     </view>
   </view>
@@ -57,6 +61,10 @@ import StudentSwitcher from '@/components/StudentSwitcher.vue'
 
 const payments = ref([])
 const studentId = ref(getCurrentStudentId())
+
+function goReceipt(p) {
+  uni.navigateTo({ url: `/pages/parent/receipt?paymentId=${p.id}` })
+}
 
 const totalAmount = computed(() => {
   return payments.value
@@ -230,5 +238,17 @@ onMounted(loadData)
   font-size: 24rpx;
   color: #4D4139;
   font-weight: 500;
+}
+
+.receipt-row {
+  margin-top: 8rpx;
+  padding-top: 12rpx;
+  border-top: 1rpx dashed #E8E0DA;
+}
+
+.receipt-link {
+  font-size: 24rpx;
+  color: #0E7490;
+  font-weight: 600;
 }
 </style>

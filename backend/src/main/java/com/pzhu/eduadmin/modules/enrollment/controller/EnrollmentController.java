@@ -6,6 +6,7 @@ import com.pzhu.eduadmin.common.PageResult;
 import com.pzhu.eduadmin.common.Result;
 import com.pzhu.eduadmin.modules.enrollment.entity.Enrollment;
 import com.pzhu.eduadmin.modules.enrollment.service.EnrollmentService;
+import com.pzhu.eduadmin.modules.notification.service.ParentNotifyService;
 import com.pzhu.eduadmin.security.CurrentUserHolder;
 import com.pzhu.eduadmin.security.LoginUser;
 import com.pzhu.eduadmin.security.RequireRole;
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.*;
 public class EnrollmentController {
 
     private final EnrollmentService enrollmentService;
+    private final ParentNotifyService parentNotifyService;
 
     @GetMapping
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
@@ -104,6 +106,9 @@ public class EnrollmentController {
             throw new BusinessException(400, "驳回时必须填写备注");
         }
         LoginUser loginUser = CurrentUserHolder.get();
-        return Result.success(enrollmentService.audit(id, status, loginUser.getUserId(), remark));
+        Enrollment audited = enrollmentService.audit(id, status, loginUser.getUserId(), remark);
+        // 事务已提交（audit 为 @Transactional，返回即提交），通知家长；失败仅记日志不影响响应
+        parentNotifyService.notifyEnrollmentAudit(audited);
+        return Result.success(audited);
     }
 }

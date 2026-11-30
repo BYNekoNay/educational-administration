@@ -65,15 +65,16 @@
           </el-table-column>
           <el-table-column prop="status" label="状态" width="90" sortable="custom">
             <template #default="{ row }">
-              <el-tag :type="row.status === 1 ? 'info' : row.status === 2 ? 'success' : 'warning'" size="small">
-                {{ row.status === 1 ? '已报名' : row.status === 2 ? '已通过' : '未通过' }}
+              <el-tag :type="row.status === 1 ? 'info' : row.status === 2 ? 'warning' : 'success'" size="small">
+                {{ examStatusText(row.status) }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="80">
+          <el-table-column label="操作" width="150">
             <template #default="{ row }">
               <div style="display: flex; gap: 4px; white-space: nowrap; align-items: center">
                 <el-button size="small" @click="showSignupDialog(row)">编辑</el-button>
+                <el-button size="small" type="success" @click="showCertDialog(row)">证书</el-button>
               </div>
             </template>
           </el-table-column>
@@ -104,9 +105,9 @@
                 <UploadFile v-model="certificateFiles" action="/files/upload" accept=".jpg,.jpeg,.png,.pdf" :limit="1" tip="支持图片或 PDF，最大 10MB" />
               </el-form-item>
               <el-form-item label="状态">
-                <!-- 状态机仅允许 1→2(通过)/1→3(未通过)，已有结论的记录锁定状态 -->
+                <!-- 状态机仅允许 1→2/1→3，已有结论的记录锁定状态；3=已发证 走「证书」按钮颁发更规范 -->
                 <el-select v-model="signupForm.status" :disabled="signupForm.status !== 1">
-                  <el-option :value="1" label="已报名" /><el-option :value="2" label="已通过" /><el-option :value="3" label="未通过" />
+                  <el-option :value="1" label="已报名" /><el-option :value="2" label="已考试" /><el-option :value="3" label="已发证" />
                 </el-select>
               </el-form-item>
             </template>
@@ -114,6 +115,36 @@
           <template #footer>
             <el-button @click="signupVisible = false">取消</el-button>
             <el-button type="primary" @click="saveSignup" :loading="signupSaving">保存</el-button>
+          </template>
+        </el-dialog>
+
+        <!-- 颁发/查看证书弹窗（V16）：录证书编号 + 上传证书文件 → 发证（置状态3 + 通知家长） -->
+        <el-dialog title="颁发/查看证书" v-model="certVisible" width="440px">
+          <el-descriptions :column="1" border size="small" style="margin-bottom: 12px">
+            <el-descriptions-item label="考级项目">{{ certTarget?.examName || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="学员">{{ certTarget?.studentName || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="成绩">{{ certTarget?.score ?? '未录入' }}</el-descriptions-item>
+            <el-descriptions-item label="当前状态">{{ examStatusText(certTarget?.status) }}</el-descriptions-item>
+            <el-descriptions-item v-if="certTarget?.certificateIssuedAt" label="发证时间">
+              {{ String(certTarget.certificateIssuedAt).replace('T', ' ').slice(0, 16) }}
+            </el-descriptions-item>
+          </el-descriptions>
+          <el-form label-width="80px">
+            <el-form-item label="证书编号"><el-input v-model="certForm.certificateNo" placeholder="如 MZ2026-YJ-001" maxlength="60" /></el-form-item>
+            <el-form-item label="证书文件">
+              <UploadFile v-model="certFiles" action="/files/upload" accept=".jpg,.jpeg,.png,.pdf" :limit="1" tip="支持图片或 PDF，最大 10MB" />
+            </el-form-item>
+          </el-form>
+          <div v-if="certTarget?.certificateFileUrl" style="margin-bottom: 8px">
+            <el-link type="primary" @click="viewCertificate(certTarget.certificateFileUrl)">预览当前证书文件</el-link>
+          </div>
+          <template #footer>
+            <el-button @click="certVisible = false">取消</el-button>
+            <el-button
+              type="primary" :loading="certIssuing"
+              :disabled="certTarget?.status === 1"
+              @click="issueCertificate"
+            >{{ certTarget?.status === 3 ? '更新证书' : '颁发证书' }}</el-button>
           </template>
         </el-dialog>
       </el-tab-pane>
@@ -254,6 +285,48 @@ async function viewCertificate(url: string) {
     await openProtectedFile(url)
   } catch (e) {
     showError(e, '证书文件打开失败')
+  }
+}
+
+// ---- 颁发/查看证书（V16）----
+// 状态口径与 sql/schema.sql 一致：1-已报名，2-已考试，3-已发证
+function examStatusText(status?: number) {
+  return { 1: '已报名', 2: '已考试', 3: '已发证' }[status ?? 1] || '已报名'
+}
+
+const certVisible = ref(false), certIssuing = ref(false)
+const certTarget = ref<ExamSignup | null>(null)
+const certFiles = ref<string[]>([])
+const certForm = reactive<{ certificateNo: string }>({ certificateNo: '' })
+
+function showCertDialog(row: ExamSignup) {
+  certTarget.value = row
+  certForm.certificateNo = row.certificateNo || ''
+  certFiles.value = row.certificateFileUrl ? [row.certificateFileUrl] : []
+  certVisible.value = true
+}
+
+async function issueCertificate() {
+  const target = certTarget.value
+  if (!target?.id) return
+  const fileUrl = certFiles.value[0] || null
+  if (!certForm.certificateNo.trim() && !fileUrl) {
+    ElMessage.warning('证书编号与证书文件至少填写一项')
+    return
+  }
+  certIssuing.value = true
+  try {
+    await examApi.issueCertificate(target.id, {
+      certificateNo: certForm.certificateNo.trim() || undefined,
+      certificateFileUrl: fileUrl || undefined,
+    })
+    ElMessage.success(target.status === 3 ? '证书已更新，已通知家长' : '证书已颁发，已通知家长')
+    certVisible.value = false
+    loadSignups()
+  } catch (e) {
+    showError(e, '发证失败')
+  } finally {
+    certIssuing.value = false
   }
 }
 

@@ -7,7 +7,11 @@ import com.pzhu.eduadmin.common.PageResult;
 import com.pzhu.eduadmin.common.Result;
 import com.pzhu.eduadmin.modules.finance.entity.*;
 import com.pzhu.eduadmin.modules.finance.dto.LessonAccountAdjustRequest;
+import com.pzhu.eduadmin.modules.finance.dto.ParentRenewalRequest;
+import com.pzhu.eduadmin.modules.finance.dto.ParentRenewalResult;
+import com.pzhu.eduadmin.modules.finance.dto.PaymentReceiptVO;
 import com.pzhu.eduadmin.modules.finance.service.FinanceService;
+import com.pzhu.eduadmin.modules.notification.service.ParentNotifyService;
 import com.pzhu.eduadmin.modules.salary.entity.SalaryRule;
 import com.pzhu.eduadmin.modules.salary.service.SalaryService;
 import com.pzhu.eduadmin.modules.statistics.service.StatisticsService;
@@ -33,6 +37,7 @@ public class FinanceController {
     private final ParentStudentMapper parentStudentMapper;
     private final SalaryService salaryService;
     private final StatisticsService statisticsService;
+    private final ParentNotifyService parentNotifyService;
 
     // ---- 财务端 ----
     @GetMapping("/payments")
@@ -111,8 +116,11 @@ public class FinanceController {
             throw new BusinessException(400, "驳回时必须填写原因");
         }
         if (remark != null && remark.length() > 255) remark = remark.substring(0, 255);
-        return Result.success(financeService.auditRefund(id, status,
-                CurrentUserHolder.get().getUserId(), refundAmount, remark));
+        RefundRecord audited = financeService.auditRefund(id, status,
+                CurrentUserHolder.get().getUserId(), refundAmount, remark);
+        // 审核事务已提交（auditRefund 为 @Transactional，返回即 commit），通知学员绑定的家长；失败仅记日志
+        parentNotifyService.notifyRefundAudit(audited);
+        return Result.success(audited);
     }
 
     @GetMapping("/refunds/stats")
@@ -188,6 +196,43 @@ public class FinanceController {
             record.setPayTime(LocalDateTime.now());
         }
         return Result.success(financeService.createPayment(record));
+    }
+
+    // ---- 家长一键续费（V17） ----
+
+    /**
+     * 家长一键续费（POST /api/parent/renewals）。
+     * 请求体：{ studentId, courseId, lessons(1~200), payMethod? }
+     * 后端按课程单价精确计价（不信任前端金额）；同事务入账 + 流水；
+     * 事务提交后通知绑定家长（异常隔离）。
+     */
+    @PostMapping("/parent/renewals")
+    @RequireRole("PARENT")
+    public Result<ParentRenewalResult> parentRenewal(@Valid @RequestBody ParentRenewalRequest request) {
+        Long parentUserId = CurrentUserHolder.get().getUserId();
+        ParentRenewalResult result = financeService.parentRenewal(parentUserId, request);
+        // parentRenewal 为 @Transactional，返回即 commit；通知失败仅记日志
+        parentNotifyService.notifyRenewalSuccess(
+                financeService.getPaymentRecord(result.getPaymentId()),
+                result.getRemainingLessons(), result.getCourseName());
+        return Result.success(result);
+    }
+
+    // ---- 电子缴费收据（V17） ----
+
+    /** 家长端电子收据：缴费记录学员须与当前家长绑定；未支付/不存在明确报错 */
+    @GetMapping("/parent/payments/{id}/receipt")
+    @RequireRole("PARENT")
+    public Result<PaymentReceiptVO> parentReceipt(@PathVariable Long id) {
+        Long parentUserId = CurrentUserHolder.get().getUserId();
+        return Result.success(financeService.getParentPaymentReceipt(parentUserId, id));
+    }
+
+    /** 管理后台电子收据（打印/核对用） */
+    @GetMapping("/payments/{id}/receipt")
+    @RequireRole({"SUPER_ADMIN", "FINANCE"})
+    public Result<PaymentReceiptVO> financeReceipt(@PathVariable Long id) {
+        return Result.success(financeService.getPaymentReceipt(id));
     }
 
     // ---- 薪资规则（M1） ----

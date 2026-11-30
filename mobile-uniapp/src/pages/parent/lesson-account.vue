@@ -53,20 +53,61 @@
         </view>
       </view>
 
-      <!-- Remaining stat -->
+      <!-- Remaining stat + 一键续费 -->
       <view class="remaining-row">
         <view class="remaining-info">
           <text class="remaining-value" :class="remainingColorClass(a)">{{ a.remainingLessons }}</text>
           <text class="remaining-label">剩余课时</text>
         </view>
-        <view class="remaining-badge" v-if="a.remainingLessons <= 0">
-          <text class="badge-text">已用完</text>
+        <view class="remaining-actions">
+          <view class="remaining-badge" v-if="a.remainingLessons <= 0">
+            <text class="badge-text">已用完</text>
+          </view>
+          <view class="remaining-badge badge-low" v-else-if="a.remainingLessons <= 3">
+            <text class="badge-text">即将用完</text>
+          </view>
+          <view class="remaining-badge badge-ok" v-else>
+            <text class="badge-text">正常</text>
+          </view>
+          <button
+            v-if="a.coursePrice != null && a.courseTotalLessons > 0"
+            class="btn-primary renew-btn"
+            @click="openRenew(a)"
+          >一键续费</button>
         </view>
-        <view class="remaining-badge badge-low" v-else-if="a.remainingLessons <= 3">
-          <text class="badge-text">即将用完</text>
+      </view>
+    </view>
+
+    <!-- 一键续费弹窗 -->
+    <view v-if="renewTarget" class="overlay" @click="renewTarget = null">
+      <view class="renew-panel" @click.stop>
+        <view class="renew-header">
+          <text class="renew-title">一键续费</text>
+          <text class="renew-close" @click="renewTarget = null">×</text>
         </view>
-        <view class="remaining-badge badge-ok" v-else>
-          <text class="badge-text">正常</text>
+        <scroll-view scroll-y class="renew-body">
+          <text class="renew-course">{{ renewTarget.courseName || ('课程 #' + renewTarget.courseId) }}</text>
+          <text class="renew-meta">单价 ¥{{ unitPrice(renewTarget) }}/课时 · 当前剩余 {{ renewTarget.remainingLessons }} 课时</text>
+          <text class="renew-label">选择课时档位</text>
+          <view class="chips">
+            <text
+              v-for="opt in quickLessons"
+              :key="opt" class="chip"
+              :class="{ active: lessons === opt }"
+              @click="lessons = opt"
+            >{{ opt }} 节</text>
+          </view>
+          <input v-model.number="lessons" type="number" placeholder="或自定义课时数（1~200）" class="renew-input" />
+          <view class="amount-row">
+            <text class="amount-label">应付金额</text>
+            <text class="amount-value">¥{{ payable }}</text>
+          </view>
+          <text class="amount-tip">金额按课程单价由机构统一核算，模拟支付不产生真实扣款</text>
+        </scroll-view>
+        <view class="renew-actions">
+          <button class="btn-primary" :disabled="renewing" @click="doRenew">
+            {{ renewing ? '支付中...' : '确认并模拟支付' }}
+          </button>
         </view>
       </view>
     </view>
@@ -156,6 +197,59 @@ function remainingColorClass(a) {
 function onStudentChange(id) {
   studentId.value = id
   loadData()
+}
+
+// ---- 一键续费 ----
+const renewTarget = ref(null)
+const lessons = ref(20)
+const renewing = ref(false)
+const quickLessons = [10, 20, 40]
+
+function unitPrice(a) {
+  if (!a.coursePrice || !a.courseTotalLessons) return '--'
+  return (Number(a.coursePrice) / a.courseTotalLessons).toFixed(2)
+}
+
+const payable = computed(() => {
+  const n = Number(lessons.value)
+  if (!renewTarget.value || !Number.isFinite(n) || n < 1 || n > 200) return '--'
+  const price = renewTarget.value.coursePrice
+  const total = renewTarget.value.courseTotalLessons
+  if (!price || !total) return '--'
+  return ((Number(price) / total) * n).toFixed(2)
+})
+
+function openRenew(a) {
+  renewTarget.value = a
+  lessons.value = 20
+}
+
+async function doRenew() {
+  const a = renewTarget.value
+  if (!a) return
+  const n = Number(lessons.value)
+  if (!Number.isFinite(n) || n < 1 || n > 200) {
+    return uni.showToast({ title: '课时数须为 1~200 的整数', icon: 'none' })
+  }
+  renewing.value = true
+  try {
+    const r = await api({
+      url: '/api/finance/parent/renewals',
+      method: 'POST',
+      data: { studentId: studentId.value, courseId: a.courseId, lessons: n, payMethod: 'WECHAT' }
+    })
+    uni.showToast({ title: '续费成功', icon: 'success' })
+    renewTarget.value = null
+    await loadData()
+    // 续费后直达电子收据页（后端返回 paymentId）
+    if (r.data && r.data.paymentId) {
+      uni.navigateTo({ url: `/pages/parent/receipt?paymentId=${r.data.paymentId}` })
+    }
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '续费失败'), icon: 'none' })
+  } finally {
+    renewing.value = false
+  }
 }
 
 async function loadData() {
@@ -378,6 +472,79 @@ onMounted(loadData)
   padding: 6rpx 20rpx;
   border-radius: 20rpx;
 }
+
+.remaining-actions {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+}
+
+.renew-btn {
+  font-size: 24rpx;
+  padding: 8rpx 24rpx;
+  line-height: 1.6;
+}
+
+/* ─── 一键续费弹窗 ─── */
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,.4);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  z-index: 999;
+}
+.renew-panel {
+  width: 100%;
+  max-height: 85vh;
+  background: #FFF;
+  border-radius: 24rpx 24rpx 0 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.renew-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 32rpx 32rpx 8rpx;
+}
+.renew-title { font-size: 32rpx; font-weight: 700; color: #2D2A26; }
+.renew-close { font-size: 40rpx; color: #C4B8AE; padding: 8rpx; }
+.renew-body { padding: 0 32rpx; }
+.renew-course { font-size: 30rpx; font-weight: 600; color: #2D2A26; display: block; margin-top: 8rpx; }
+.renew-meta { font-size: 24rpx; color: #8C7E74; display: block; margin: 8rpx 0 20rpx; }
+.renew-label { font-size: 24rpx; color: #8C7E74; display: block; margin-bottom: 12rpx; }
+.chips { display: flex; gap: 16rpx; margin-bottom: 20rpx; }
+.chip {
+  font-size: 28rpx;
+  color: #8C7E74;
+  background: #F5F0ED;
+  padding: 12rpx 36rpx;
+  border-radius: 999rpx;
+}
+.chip.active { background: #0E7490; color: #FFF; }
+.renew-input {
+  width: 100%;
+  padding: 16rpx 20rpx;
+  box-sizing: border-box;
+  border: 1rpx solid #E8E0DA;
+  border-radius: 8rpx;
+  font-size: 26rpx;
+}
+.amount-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-top: 24rpx;
+  padding-top: 20rpx;
+  border-top: 1rpx dashed #E8E0DA;
+}
+.amount-label { font-size: 26rpx; color: #8C7E74; }
+.amount-value { font-size: 44rpx; font-weight: 700; color: #D97706; }
+.amount-tip { font-size: 22rpx; color: #C4B8AE; display: block; margin-top: 8rpx; }
+.renew-actions { padding: 24rpx 32rpx 48rpx; }
 
 .badge-ok {
   background: #E0F5F9;

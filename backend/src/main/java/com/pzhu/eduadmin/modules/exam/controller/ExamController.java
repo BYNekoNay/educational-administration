@@ -9,6 +9,7 @@ import com.pzhu.eduadmin.modules.exam.entity.ExamSignup;
 import com.pzhu.eduadmin.modules.exam.service.ExamService;
 import com.pzhu.eduadmin.modules.notification.entity.Notification;
 import com.pzhu.eduadmin.modules.notification.service.NotificationService;
+import com.pzhu.eduadmin.modules.notification.service.ParentNotifyService;
 import com.pzhu.eduadmin.modules.student.entity.ParentStudent;
 import com.pzhu.eduadmin.modules.student.mapper.ParentStudentMapper;
 import com.pzhu.eduadmin.security.RequireRole;
@@ -18,6 +19,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Map;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -30,6 +32,7 @@ public class ExamController {
     private final ExamService examService;
     private final NotificationService notificationService;
     private final ParentStudentMapper parentStudentMapper;
+    private final ParentNotifyService parentNotifyService;
 
     @GetMapping("/levels")
     public Result<PageResult<ExamLevel>> listExamLevels(PageQuery query) {
@@ -120,6 +123,22 @@ public class ExamController {
     public Result<ExamSignup> updateExamSignup(@PathVariable Long id, @RequestBody ExamSignup signup) {
         signup.setId(id);
         return Result.success(examService.updateExamSignup(signup));
+    }
+
+    /**
+     * 颁发/更换电子证书：录入证书编号与证书文件（/api/files/ 上传路径，至少一项），
+     * 状态置为 3-已发证并记录发证时间；随后通知学员绑定的家长（异常隔离）。
+     * 请求体：{ certificateNo?, certificateFileUrl? }
+     */
+    @PutMapping("/signups/{id}/certificate")
+    public Result<ExamSignup> issueCertificate(@PathVariable Long id,
+                                               @RequestBody Map<String, String> body) {
+        String certificateNo = body != null ? body.get("certificateNo") : null;
+        String certificateFileUrl = body != null ? body.get("certificateFileUrl") : null;
+        ExamSignup issued = examService.issueCertificate(id, certificateNo, certificateFileUrl);
+        // issueCertificate 为 @Transactional，返回即 commit；通知失败仅记日志
+        parentNotifyService.notifyExamCertIssued(issued);
+        return Result.success(issued);
     }
 
     @GetMapping("/archives")

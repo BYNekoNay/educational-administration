@@ -1,0 +1,146 @@
+<template>
+  <view class="page-wrap">
+    <StudentSwitcher @change="onStudentChange" />
+    <text class="page-title">考级与证书</text>
+    <text class="page-sub">考级成绩与电子证书查询</text>
+
+    <view v-if="!studentId" class="empty-state"><text>请先绑定学员</text></view>
+    <template v-else>
+      <view v-if="signups.length === 0" class="empty-state"><text>暂无考级记录</text></view>
+      <view v-else class="cell-group">
+        <view v-for="s in signups" :key="s.id" class="cell">
+          <view class="cell-body">
+            <view class="exam-head">
+              <text class="exam-name">{{ s.examName || ('考级项目' + s.examId) }}</text>
+              <text class="tag" :class="statusTagClass(s.status)">{{ statusText(s.status) }}</text>
+            </view>
+            <text class="exam-meta">报名时间：{{ fmtTime(s.createTime) }}</text>
+            <text v-if="s.score" class="exam-score">成绩：{{ s.score }}</text>
+            <!-- 已发证：证书信息 + 预览/下载 -->
+            <view v-if="Number(s.status) === 3" class="cert-box">
+              <view class="cert-row">
+                <text class="cert-label">证书编号</text>
+                <text class="cert-value">{{ s.certificateNo || '—' }}</text>
+              </view>
+              <view class="cert-row">
+                <text class="cert-label">发证时间</text>
+                <text class="cert-value">{{ fmtTime(s.certificateIssuedAt) || '—' }}</text>
+              </view>
+              <view v-if="s.certificateFileUrl" class="cert-actions">
+                <button class="btn-secondary cert-btn" @click="previewCert(s)">在线预览</button>
+                <button class="btn-secondary cert-btn" @click="downloadCert(s)">下载证书</button>
+              </view>
+            </view>
+            <text v-else-if="Number(s.status) === 2" class="exam-hint">成绩已录入，证书颁发后将在此展示</text>
+          </view>
+        </view>
+      </view>
+    </template>
+  </view>
+</template>
+
+<script setup>
+import { ref, onMounted } from 'vue'
+import { api, downloadProtectedFile, getCurrentStudentId } from '@/utils/request'
+import { getErrorMessage } from '@/utils/error'
+import StudentSwitcher from '@/components/StudentSwitcher.vue'
+
+const studentId = ref(getCurrentStudentId())
+const signups = ref([])
+
+function onStudentChange(id) {
+  studentId.value = id
+  loadData()
+}
+
+function statusText(s) {
+  return { 1: '已报名', 2: '已考试', 3: '已发证' }[Number(s) || 1] || '已报名'
+}
+function statusTagClass(s) {
+  return { 1: 'tag-info', 2: 'tag-warning', 3: 'tag-success' }[Number(s) || 1] || 'tag-info'
+}
+function fmtTime(t) {
+  if (!t) return ''
+  return String(t).replace('T', ' ').slice(0, 16)
+}
+
+async function loadData() {
+  if (!studentId.value) return
+  const sid = studentId.value
+  try {
+    const r = await api({ url: `/api/parent/students/${sid}/exams` })
+    if (sid !== studentId.value) return
+    signups.value = r.data || []
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '加载失败'), icon: 'none' })
+  }
+}
+
+/** 在线预览：取受保护文件地址后用 uni.previewImage 展示（PDF 走下载） */
+async function previewCert(signup) {
+  try {
+    const url = await downloadProtectedFile(signup.certificateFileUrl)
+    if (!url) return uni.showToast({ title: '证书文件不存在', icon: 'none' })
+    const isImage = /\.(png|jpe?g|gif|webp)$/i.test(signup.certificateFileUrl || '')
+    if (isImage) {
+      uni.previewImage({ urls: [url] })
+    } else {
+      // 非图片（PDF 等）H5 端直接打开预览地址
+      // #ifdef H5
+      window.open(url, '_blank')
+      // #endif
+      // #ifndef H5
+      uni.showToast({ title: '请在电脑端查看该格式证书', icon: 'none' })
+      // #endif
+    }
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '预览失败'), icon: 'none' })
+  }
+}
+
+/** 下载证书：H5 触发浏览器下载 */
+async function downloadCert(signup) {
+  try {
+    const url = await downloadProtectedFile(signup.certificateFileUrl)
+    if (!url) return uni.showToast({ title: '证书文件不存在', icon: 'none' })
+    // #ifdef H5
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `certificate-${signup.certificateNo || signup.id}.pdf`
+    a.rel = 'noopener'
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    // #endif
+    // #ifndef H5
+    uni.showToast({ title: '小程序端请在证书预览中长按保存', icon: 'none' })
+    // #endif
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '下载失败'), icon: 'none' })
+  }
+}
+
+onMounted(loadData)
+</script>
+
+<style scoped>
+@import '@/styles/content.css';
+
+.page-sub { font-size: 24rpx; color: #8C7E74; }
+
+.exam-head { display: flex; justify-content: space-between; align-items: center; }
+.exam-name { font-size: 30rpx; font-weight: 600; color: #2D2A26; }
+.exam-meta { font-size: 24rpx; color: #8C7E74; margin-top: 8rpx; display: block; }
+.exam-score { font-size: 26rpx; color: #0E7490; font-weight: 600; margin-top: 8rpx; display: block; }
+.exam-hint { font-size: 24rpx; color: #8C7E74; margin-top: 12rpx; display: block; }
+
+.cert-box {
+  margin-top: 16rpx; padding: 20rpx; border-radius: 8rpx;
+  background: #E8F5E9; border-left: 6rpx solid #10B981;
+}
+.cert-row { display: flex; justify-content: space-between; padding: 4rpx 0; }
+.cert-label { font-size: 24rpx; color: #4d6b52; }
+.cert-value { font-size: 26rpx; color: #2D2A26; font-weight: 600; }
+.cert-actions { display: flex; gap: 16rpx; margin-top: 16rpx; }
+.cert-btn { font-size: 26rpx; }
+</style>

@@ -5,6 +5,74 @@
       <span class="page-sub">机构核心运营指标一览</span>
     </div>
 
+    <!-- 待办工作台：按角色聚合待办计数与最新摘要，点击直达对应业务页（带筛选状态） -->
+    <el-card v-if="todoVisible" shadow="hover" class="todo-card">
+      <div class="todo-header">
+        <h3 class="todo-title">待办工作台</h3>
+        <span class="todo-sub">仅显示您有权处理的待办</span>
+      </div>
+      <div class="todo-chips">
+        <div
+          v-for="c in todoCategories"
+          :key="c.key"
+          class="todo-chip"
+          :class="{ 'is-clickable': isTodoClickable(c) }"
+          @click="goTodo(c)"
+        >
+          <span class="todo-chip-label">{{ c.label }}</span>
+          <span class="todo-chip-count" :class="{ 'has-count': c.count > 0 }">{{ c.count }}</span>
+        </div>
+      </div>
+      <div v-if="todoItems.length" class="todo-items">
+        <div
+          v-for="(it, idx) in todoItems"
+          :key="`${it.key}-${it.bizId}-${idx}`"
+          class="todo-item"
+          :class="{ 'is-clickable': isTodoClickable(it) }"
+          @click="goTodo(it)"
+        >
+          <el-tag size="small" :type="todoTagType(it.key)" class="todo-item-tag">{{ todoCategoryLabel(it.key) }}</el-tag>
+          <span class="todo-item-title">{{ it.title }}</span>
+          <span class="todo-item-detail">{{ it.detail }}</span>
+          <span class="todo-item-time">{{ formatTodoTime(it.createTime) }}</span>
+        </div>
+      </div>
+      <div v-else class="todo-empty">暂无待办事项</div>
+    </el-card>
+
+    <!-- 招生转化漏斗（V19）：各阶段人数与转化率 + 来源渠道分布 -->
+    <el-card v-if="funnelVisible" shadow="hover" class="todo-card">
+      <div class="todo-header">
+        <h3 class="todo-title">招生转化漏斗</h3>
+        <span class="todo-sub">潜客线索 → 试听 → 成交</span>
+      </div>
+      <div class="funnel-stages">
+        <div class="funnel-stage">
+          <div class="funnel-stage-label">总线索</div>
+          <div class="funnel-stage-value">{{ funnel?.totalLeads ?? 0 }}</div>
+        </div>
+        <div class="funnel-arrow">→</div>
+        <div class="funnel-stage">
+          <div class="funnel-stage-label">已约试听</div>
+          <div class="funnel-stage-value">{{ funnel?.bookedTrials ?? 0 }}</div>
+          <div class="funnel-stage-rate">预约率 {{ percent(funnel?.bookingRate) }}</div>
+        </div>
+        <div class="funnel-arrow">→</div>
+        <div class="funnel-stage">
+          <div class="funnel-stage-label">已到店试听</div>
+          <div class="funnel-stage-value">{{ funnel?.visitedTrials ?? 0 }}</div>
+          <div class="funnel-stage-rate">到店率 {{ percent(funnel?.visitRate) }}</div>
+        </div>
+        <div class="funnel-arrow">→</div>
+        <div class="funnel-stage">
+          <div class="funnel-stage-label">已转化成交</div>
+          <div class="funnel-stage-value">{{ funnel?.converted ?? 0 }}</div>
+          <div class="funnel-stage-rate">总转化率 {{ percent(funnel?.conversionRate) }}</div>
+        </div>
+      </div>
+      <div v-if="funnelSourceText" class="funnel-source">来源分布：{{ funnelSourceText }}</div>
+    </el-card>
+
     <!-- 统计卡片 -->
     <el-row :gutter="20">
       <el-col :span="6">
@@ -151,6 +219,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, onUnmounted, nextTick } from 'vue'
+import { useRouter } from 'vue-router'
 import * as echarts from 'echarts'
 import { dashboardApi, statisticsApi } from '@/api/auth'
 import { ElMessage } from 'element-plus'
@@ -159,9 +228,10 @@ import { showError } from '@/utils/error'
 import ExportButton from '@/components/ExportButton.vue'
 import RiskWarningPanel from './components/RiskWarningPanel.vue'
 import { useAuthStore } from '@/stores/auth'
-import type { AttendanceTrendPoint, DashboardCards, LessonTrendPoint, RevenueTrendPoint } from '@/types'
+import type { AttendanceTrendPoint, DashboardCards, LeadFunnel, LessonTrendPoint, RevenueTrendPoint, TodoBoard, TodoCategory, TodoItem } from '@/types'
 
 const authStore = useAuthStore()
+const router = useRouter()
 // 与后端 ExportController 的 @RequireRole({"SUPER_ADMIN","FINANCE"}) 对齐
 const canExport = computed(() => ['SUPER_ADMIN', 'FINANCE'].includes(authStore.roleCode))
 // 经营数据域：只有明确的教务角色才隐藏（而不是「非超管财务就隐藏」），
@@ -198,6 +268,85 @@ async function loadDashboard() {
   } catch (e) {
     showError(e, '看板数据加载失败')
   }
+}
+
+// ==================== 待办工作台 ====================
+// 后端 /api/admin/dashboard/todos 按角色裁剪分类；加载失败静默降级隐藏区块（不阻塞看板）
+const todoCategories = ref<TodoCategory[]>([])
+const todoItems = ref<TodoItem[]>([])
+const todoVisible = computed(() => todoCategories.value.length > 0)
+
+const TODO_FALLBACK_LABELS: Record<string, string> = {
+  enrollment: '待审核报名', leave: '待审批请假', adjust: '待审核调课',
+  refund: '待审核退费', trial: '待确认试听', risk: '高风险待跟进',
+}
+
+// ==================== 招生转化漏斗（V19） ====================
+// 加载失败静默降级隐藏区块（老后端无此接口不阻塞看板）
+const funnel = ref<LeadFunnel | null>(null)
+const funnelVisible = computed(() => !!funnel.value)
+
+const funnelSourceText = computed(() => {
+  const d = funnel.value?.sourceDistribution
+  if (!d) return ''
+  const parts: string[] = []
+  if (d.onlineH5 != null) parts.push(`线上H5 ${d.onlineH5}`)
+  if (d.referral != null) parts.push(`转介绍 ${d.referral}`)
+  if (d.walkIn != null) parts.push(`自然进店 ${d.walkIn}`)
+  if (d.other != null) parts.push(`其他 ${d.other}`)
+  return parts.join(' · ')
+})
+
+async function loadFunnel() {
+  try {
+    const res = await dashboardApi.leadFunnel()
+    funnel.value = res.data || null
+  } catch (e) {
+    console.warn('招生漏斗加载失败', e)
+  }
+}
+
+async function loadTodos() {
+  try {
+    const res = await dashboardApi.todos()
+    const board: TodoBoard | undefined = res.data
+    todoCategories.value = (board?.categories || []).filter(c => c.visible)
+    todoItems.value = board?.items || []
+  } catch (e) {
+    // 老后端无此接口/网络异常时不弹错误提示，仅隐藏区块
+    console.warn('待办工作台加载失败', e)
+  }
+}
+
+function todoCategoryLabel(key: string): string {
+  const hit = todoCategories.value.find(c => c.key === key)
+  return hit?.label || TODO_FALLBACK_LABELS[key] || key
+}
+
+function todoTagType(key: string): 'primary' | 'warning' | 'danger' {
+  if (key === 'enrollment' || key === 'trial') return 'primary'
+  if (key === 'leave' || key === 'adjust') return 'warning'
+  return 'danger'
+}
+
+function isTodoClickable(target: TodoCategory | TodoItem): boolean {
+  // 风险面板内嵌本页，虽无路由但可点击切换页签
+  return !!target.route || target.key === 'risk'
+}
+
+function goTodo(target: TodoCategory | TodoItem) {
+  if (!target.route) {
+    if (target.key === 'risk') analysisTab.value = 'risk'
+    return
+  }
+  router.push({ path: target.route, query: (target.query || {}) as Record<string, string> })
+}
+
+function formatTodoTime(t: string | null): string {
+  if (!t) return ''
+  // 后端 LocalDateTime 序列化为 ISO（2026-11-30T09:00:00），归一为 MM-dd HH:mm 展示
+  const normalized = t.replace('T', ' ')
+  return normalized.length >= 16 ? normalized.slice(5, 16) : normalized
 }
 
 function initLessonChart(data: LessonTrendPoint[]) {
@@ -296,6 +445,8 @@ function handleResize() {
 onMounted(() => {
   loadDashboard()
   loadAnalytics()
+  loadTodos()
+  loadFunnel()
   window.addEventListener('resize', handleResize)
 })
 onUnmounted(() => {
@@ -356,4 +507,60 @@ onUnmounted(() => {
   background: var(--brand-gradient);
 }
 .page-sub { font-size: var(--text-sm); color: var(--neutral-400); }
+
+/* 待办工作台：计数芯片 + 最新待办列表，暖色系与看板卡片风格一致 */
+.todo-card { margin-bottom: var(--space-5); }
+.todo-header { display: flex; align-items: baseline; gap: var(--space-3); margin-bottom: var(--space-3); }
+.todo-title { margin: 0; font-size: var(--text-lg); font-weight: var(--font-semibold); color: var(--neutral-700); }
+.todo-sub { font-size: var(--text-xs); color: var(--neutral-400); }
+.todo-chips { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+.todo-chip {
+  display: flex; align-items: center; gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--neutral-200); border-radius: 8px; min-width: 132px;
+}
+.todo-chip.is-clickable { cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.todo-chip.is-clickable:hover { border-color: var(--brand-primary); background: var(--neutral-50); }
+.todo-chip-label { font-size: var(--text-sm); color: var(--neutral-600); }
+.todo-chip-count { font-size: var(--text-lg); font-weight: var(--font-bold); color: var(--neutral-300); }
+.todo-chip-count.has-count { color: var(--accent-rose); }
+.todo-items { margin-top: var(--space-3); border-top: 1px solid var(--neutral-100); }
+.todo-item {
+  display: flex; align-items: center; gap: var(--space-2);
+  padding: var(--space-2) 2px; font-size: var(--text-sm);
+  border-bottom: 1px solid var(--neutral-100);
+}
+.todo-item.is-clickable { cursor: pointer; transition: background 0.15s; }
+.todo-item.is-clickable:hover { background: var(--neutral-50); }
+.todo-item-tag { flex-shrink: 0; }
+.todo-item-title { color: var(--neutral-700); font-weight: var(--font-medium); white-space: nowrap; }
+.todo-item-detail { color: var(--neutral-400); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todo-item-time { color: var(--neutral-300); font-size: var(--text-xs); white-space: nowrap; }
+.todo-empty { color: var(--neutral-400); font-size: var(--text-sm); padding: var(--space-2) 0; }
+
+/* 招生转化漏斗（V19）：横向阶段块 + 比率注释，暖色系与看板一致 */
+.funnel-stages {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+}
+.funnel-stage {
+  flex: 1;
+  background: var(--neutral-50, #FAF8F5);
+  border: 1px solid var(--neutral-200, #E8E0DA);
+  border-radius: 12px;
+  padding: 14px 10px;
+  text-align: center;
+}
+.funnel-stage-label { font-size: var(--text-xs); color: var(--neutral-400); }
+.funnel-stage-value { font-size: 28px; font-weight: 700; color: var(--brand-primary); margin: 6px 0 2px; }
+.funnel-stage-rate { font-size: 11px; color: var(--color-success); }
+.funnel-arrow {
+  align-self: center;
+  color: var(--neutral-300);
+  font-size: 20px;
+  padding: 0 2px;
+}
+.funnel-source { font-size: var(--text-xs); color: var(--neutral-400); }
 </style>

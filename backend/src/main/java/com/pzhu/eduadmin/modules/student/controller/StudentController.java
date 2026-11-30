@@ -4,16 +4,29 @@ import com.pzhu.eduadmin.common.BusinessException;
 import com.pzhu.eduadmin.common.PageQuery;
 import com.pzhu.eduadmin.common.PageResult;
 import com.pzhu.eduadmin.common.Result;
+import com.pzhu.eduadmin.common.excel.ImportResult;
 import com.pzhu.eduadmin.modules.student.dto.ParentBindingVO;
+import com.pzhu.eduadmin.modules.student.dto.ResumeRequest;
+import com.pzhu.eduadmin.modules.student.dto.SuspendRequest;
+import com.pzhu.eduadmin.modules.student.dto.TransferRequest;
 import com.pzhu.eduadmin.modules.student.entity.ParentStudent;
 import com.pzhu.eduadmin.modules.student.entity.Student;
+import com.pzhu.eduadmin.modules.student.entity.StudentStatusLog;
+import com.pzhu.eduadmin.modules.student.service.StudentImportService;
 import com.pzhu.eduadmin.modules.student.service.StudentService;
+import com.pzhu.eduadmin.modules.notification.service.ParentNotifyService;
 import com.pzhu.eduadmin.modules.user.entity.User;
+import com.pzhu.eduadmin.security.CurrentUserHolder;
 import com.pzhu.eduadmin.security.RequireRole;
 import jakarta.validation.Valid;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 @RestController
@@ -23,6 +36,8 @@ import java.util.List;
 public class StudentController {
 
     private final StudentService studentService;
+    private final StudentImportService studentImportService;
+    private final ParentNotifyService parentNotifyService;
 
     @GetMapping
     public Result<PageResult<Student>> list(PageQuery query) {
@@ -101,5 +116,57 @@ public class StudentController {
     @PostMapping("/{id}/withdraw")
     public Result<java.util.Map<String, Object>> withdraw(@PathVariable Long id) {
         return Result.success(studentService.withdrawStudent(id));
+    }
+
+    // ==================== 学员生命周期（V18） ====================
+
+    /** 停课：仅在读学员；写异动日志；事务提交后通知家长 */
+    @PostMapping("/{id}/suspend")
+    public Result<StudentStatusLog> suspend(@PathVariable Long id, @Valid @RequestBody SuspendRequest request) {
+        Long operatorId = CurrentUserHolder.get() != null ? CurrentUserHolder.get().getUserId() : null;
+        StudentStatusLog log = studentService.suspendStudent(id, request, operatorId);
+        parentNotifyService.notifyStudentLifecycle(log);
+        return Result.success(log);
+    }
+
+    /** 复课：仅停课学员；顺延课时有效期；写异动日志；事务提交后通知家长 */
+    @PostMapping("/{id}/resume")
+    public Result<StudentStatusLog> resume(@PathVariable Long id, @Valid @RequestBody ResumeRequest request) {
+        Long operatorId = CurrentUserHolder.get() != null ? CurrentUserHolder.get().getUserId() : null;
+        StudentStatusLog log = studentService.resumeStudent(id, request, operatorId);
+        parentNotifyService.notifyStudentLifecycle(log);
+        return Result.success(log);
+    }
+
+    /** 同课程转班：复用既有转班校验 + 学员级排课冲突检测；写异动日志；事务提交后通知家长 */
+    @PostMapping("/{id}/transfer-class")
+    public Result<StudentStatusLog> transferClass(@PathVariable Long id, @Valid @RequestBody TransferRequest request) {
+        Long operatorId = CurrentUserHolder.get() != null ? CurrentUserHolder.get().getUserId() : null;
+        StudentStatusLog log = studentService.transferClass(id, request, operatorId);
+        parentNotifyService.notifyStudentLifecycle(log);
+        return Result.success(log);
+    }
+
+    /** 异动记录（管理端） */
+    @GetMapping("/{id}/status-logs")
+    public Result<List<StudentStatusLog>> statusLogs(@PathVariable Long id) {
+        return Result.success(studentService.getStatusLogs(id));
+    }
+
+    // ---- Excel 批量导入（V3 收官批次）----
+
+    /** 学员导入模板下载（标准 .xlsx，含表头与示例行） */
+    @GetMapping("/import-template")
+    public void importTemplate(HttpServletResponse response) throws IOException {
+        response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        String fileName = URLEncoder.encode("学员导入模板.xlsx", StandardCharsets.UTF_8);
+        response.setHeader("Content-Disposition", "attachment; filename*=UTF-8''" + fileName);
+        response.getOutputStream().write(studentImportService.generateTemplate());
+    }
+
+    /** 学员批量导入：合法行落库，非法行返回行号与原因 */
+    @PostMapping("/import")
+    public Result<ImportResult> importStudents(@RequestParam("file") MultipartFile file) {
+        return Result.success(studentImportService.importStudents(file));
     }
 }

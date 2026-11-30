@@ -1,0 +1,296 @@
+package com.pzhu.eduadmin;
+
+import com.pzhu.eduadmin.common.EntityNameResolver;
+import com.pzhu.eduadmin.modules.attendance.entity.Attendance;
+import com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest;
+import com.pzhu.eduadmin.modules.course.mapper.ClassGroupMapper;
+import com.pzhu.eduadmin.modules.enrollment.entity.Enrollment;
+import com.pzhu.eduadmin.modules.exam.entity.ExamSignup;
+import com.pzhu.eduadmin.modules.finance.entity.LessonAccount;
+import com.pzhu.eduadmin.modules.finance.entity.RefundRecord;
+import com.pzhu.eduadmin.modules.finance.mapper.LessonAccountMapper;
+import com.pzhu.eduadmin.modules.learning.entity.HomeworkSubmission;
+import com.pzhu.eduadmin.modules.notification.entity.Notification;
+import com.pzhu.eduadmin.modules.notification.service.NotificationService;
+import com.pzhu.eduadmin.modules.notification.service.ParentNotifyService;
+import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
+import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
+import com.pzhu.eduadmin.modules.student.entity.ParentStudent;
+import com.pzhu.eduadmin.modules.student.mapper.ParentStudentMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.stream.Collectors;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * ParentNotifyService 单元测试（1A 补齐）。
+ * 覆盖：四类业务事件 + 作业批改 + 考级发证的收件人、dedupe key、异常隔离。
+ */
+@ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
+@DisplayName("家长站内通知聚合服务")
+class ParentNotifyServiceTest {
+
+    @Mock private NotificationService notificationService;
+    @Mock private ParentStudentMapper parentStudentMapper;
+    @Mock private ScheduleLessonMapper scheduleLessonMapper;
+    @Mock private ClassGroupMapper classGroupMapper;
+    @Mock private LessonAccountMapper lessonAccountMapper;
+    @Mock private EntityNameResolver nameResolver;
+
+    private ParentNotifyService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new ParentNotifyService(notificationService, parentStudentMapper,
+                scheduleLessonMapper, classGroupMapper, lessonAccountMapper, nameResolver);
+        // 两个绑定家长 7 / 9
+        lenient().when(parentStudentMapper.selectList(any())).thenReturn(List.of(
+                parentStudent(7L, 5L), parentStudent(9L, 5L)));
+        lenient().when(nameResolver.getStudentName(5L)).thenReturn("张小明");
+        lenient().when(nameResolver.getCourseName(10L)).thenReturn("钢琴基础");
+        lenient().when(notificationService.sendOnce(anyLong(), any(Notification.class), anyString()))
+                .thenReturn(true);
+    }
+
+    private ParentStudent parentStudent(Long parentId, Long studentId) {
+        ParentStudent ps = new ParentStudent();
+        ps.setParentUserId(parentId);
+        ps.setStudentId(studentId);
+        return ps;
+    }
+
+    // ==================== 考勤扣课时 ====================
+
+    @Test
+    @DisplayName("考勤到课：逐绑定家长发送，dedupe key 含课次/学员/状态/家长")
+    void notifyAttendance_sendsPerParentWithDedupe() {
+        Attendance a = new Attendance();
+        a.setId(88L);
+        a.setLessonId(1L);
+        a.setStudentId(5L);
+        a.setStatus(1);
+        a.setDeductLessons(BigDecimal.ONE);
+
+        ScheduleLesson lesson = new ScheduleLesson();
+        lesson.setId(1L);
+        lesson.setClassId(100L);
+        when(scheduleLessonMapper.selectByIdsIncludeDeleted(any())).thenReturn(List.of(lesson));
+        when(classGroupMapper.selectCourseIdByIdIncludeDeleted(100L)).thenReturn(10L);
+        LessonAccount account = new LessonAccount();
+        account.setRemainingLessons(new BigDecimal("8.00"));
+        when(lessonAccountMapper.selectOne(any())).thenReturn(account);
+
+        service.notifyAttendance(a);
+
+        verify(notificationService, times(2)).sendOnce(anyLong(), any(Notification.class),
+                contains("ATTEND:1:5:1:"));
+        verify(notificationService).sendOnce(eq(7L), any(Notification.class),
+                eq("ATTEND:1:5:1:7"));
+        verify(notificationService).sendOnce(eq(9L), any(Notification.class),
+                eq("ATTEND:1:5:1:9"));
+    }
+
+    @Test
+    @DisplayName("考勤请假/缺勤不扣课时：不发通知")
+    void notifyAttendance_skipsNonDeductStatus() {
+        Attendance a = new Attendance();
+        a.setLessonId(1L);
+        a.setStudentId(5L);
+        a.setStatus(3);
+        a.setDeductLessons(BigDecimal.ZERO);
+
+        service.notifyAttendance(a);
+
+        verify(notificationService, never()).sendOnce(anyLong(), any(Notification.class), anyString());
+    }
+
+    @Test
+    @DisplayName("考勤通知异常隔离：课次查询抛异常不上抛")
+    void notifyAttendance_isolatesExceptions() {
+        Attendance a = new Attendance();
+        a.setLessonId(1L);
+        a.setStudentId(5L);
+        a.setStatus(1);
+        when(scheduleLessonMapper.selectByIdsIncludeDeleted(any()))
+                .thenThrow(new RuntimeException("db down"));
+
+        assertThatCode(() -> service.notifyAttendance(a)).doesNotThrowAnyException();
+        verify(notificationService, never()).sendOnce(anyLong(), any(Notification.class), anyString());
+    }
+
+    // ==================== 请假审批 ====================
+
+    @Test
+    @DisplayName("请假审批：只通知提交请假的家长本人，key 含审批状态")
+    void notifyLeaveAudit_notifiesSubmitterOnly() {
+        LeaveRequest lr = new LeaveRequest();
+        lr.setId(66L);
+        lr.setParentUserId(7L);
+        lr.setStudentId(5L);
+        lr.setLessonDate(LocalDate.of(2026, 12, 1));
+        lr.setStatus(2);
+        lr.setAuditRemark("情况属实，同意");
+
+        service.notifyLeaveAudit(lr);
+
+        verify(notificationService, times(1)).sendOnce(eq(7L), any(Notification.class),
+                eq("LEAVE_AUDIT:66:2"));
+        verify(notificationService, never()).sendOnce(eq(9L), any(Notification.class), anyString());
+    }
+
+    // ==================== 报名审核 ====================
+
+    @Test
+    @DisplayName("报名审核：parentUserId 为空时回退学员绑定家长")
+    void notifyEnrollmentAudit_fallsBackToBoundParents() {
+        Enrollment e = new Enrollment();
+        e.setId(33L);
+        e.setStudentId(5L);
+        e.setCourseId(10L);
+        e.setParentUserId(null);
+        e.setStatus(2);
+
+        service.notifyEnrollmentAudit(e);
+
+        verify(notificationService, times(2)).sendOnce(anyLong(), any(Notification.class),
+                contains("ENROLL_AUDIT:33:2:"));
+    }
+
+    @Test
+    @DisplayName("报名审核：有发起家长时只通知发起人，不重复发绑定家长")
+    void notifyEnrollmentAudit_prefersEnrollmentParent() {
+        Enrollment e = new Enrollment();
+        e.setId(34L);
+        e.setStudentId(5L);
+        e.setCourseId(10L);
+        e.setParentUserId(7L);
+        e.setStatus(4);
+        e.setAuditRemark("时间冲突");
+
+        service.notifyEnrollmentAudit(e);
+
+        verify(notificationService, times(1)).sendOnce(eq(7L), any(Notification.class),
+                eq("ENROLL_AUDIT:34:4:7"));
+        verify(notificationService, never()).sendOnce(eq(9L), any(Notification.class), anyString());
+    }
+
+    // ==================== 作业批改（1B） ====================
+
+    @Test
+    @DisplayName("作业批改：逐绑定家长发送，key 幂等含 submissionId")
+    void notifyHomeworkReviewed_dedupesPerParent() {
+        HomeworkSubmission s = new HomeworkSubmission();
+        s.setId(101L);
+        s.setStudentId(5L);
+        s.setScore("A");
+        s.setTeacherComment("完成质量高");
+
+        service.notifyHomeworkReviewed(s);
+
+        verify(notificationService, times(2)).sendOnce(anyLong(), any(Notification.class),
+                contains("HOMEWORK_REVIEW:101:"));
+        verify(notificationService).sendOnce(eq(7L), any(Notification.class),
+                eq("HOMEWORK_REVIEW:101:7"));
+    }
+
+    // ==================== 考级发证（1B） ====================
+
+    @Test
+    @DisplayName("考级发证：逐绑定家长发送，key 幂等含 signupId")
+    void notifyExamCertIssued_dedupesPerParent() {
+        ExamSignup signup = new ExamSignup();
+        signup.setId(202L);
+        signup.setStudentId(5L);
+        signup.setExamName("美术一级");
+        signup.setScore(new BigDecimal("85.50"));
+        signup.setCertificateNo("MZ2026-YJ-001");
+
+        service.notifyExamCertIssued(signup);
+
+        verify(notificationService, times(2)).sendOnce(anyLong(), any(Notification.class),
+                contains("EXAM_CERT:202:"));
+        verify(notificationService).sendOnce(eq(9L), any(Notification.class),
+                eq("EXAM_CERT:202:9"));
+    }
+
+    // ==================== 退费审核 ====================
+
+    @Test
+    @DisplayName("退费审核：通知绑定家长，key 含审核状态")
+    void notifyRefundAudit_notifiesBoundParents() {
+        RefundRecord r = new RefundRecord();
+        r.setId(55L);
+        r.setStudentId(5L);
+        r.setStatus(2);
+        r.setAmount(new BigDecimal("1200"));
+        r.setAuditRemark("同意退费");
+
+        service.notifyRefundAudit(r);
+
+        verify(notificationService, times(2)).sendOnce(anyLong(), any(Notification.class),
+                contains("REFUND_AUDIT:55:2:"));
+    }
+
+    // ==================== 通用：异常隔离 ====================
+
+    @Test
+    @DisplayName("sendOnce 抛异常不向上传播（逐家长隔离）")
+    void sendOnceFailure_isIsolated() {
+        HomeworkSubmission s = new HomeworkSubmission();
+        s.setId(102L);
+        s.setStudentId(5L);
+        when(notificationService.sendOnce(anyLong(), any(Notification.class), anyString()))
+                .thenThrow(new RuntimeException("insert failed"));
+
+        assertThatCode(() -> service.notifyHomeworkReviewed(s)).doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("家长通知内容包含学员名与关键业务字段，两个家长各收一份")
+    void notificationContent_carriesBusinessFields() {
+        HomeworkSubmission s = new HomeworkSubmission();
+        s.setId(103L);
+        s.setStudentId(5L);
+        s.setScore("B+");
+        s.setTeacherComment("书写工整");
+
+        service.notifyHomeworkReviewed(s);
+
+        org.mockito.ArgumentCaptor<Notification> captor =
+                org.mockito.ArgumentCaptor.forClass(Notification.class);
+        org.mockito.ArgumentCaptor<String> keyCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(notificationService, atLeastOnce())
+                .sendOnce(anyLong(), captor.capture(), keyCaptor.capture());
+        List<Notification> sent = captor.getAllValues();
+        assertThat(sent).isNotEmpty();
+        assertThat(sent.get(0).getContent()).contains("张小明").contains("B+").contains("书写工整");
+        assertThat(sent.get(0).getType()).isEqualTo("HOMEWORK_REVIEWED");
+        // 逐家长一份，dedupe key 各自带家长 id
+        assertThat(keyCaptor.getAllValues())
+                .containsExactlyInAnyOrder("HOMEWORK_REVIEW:103:7", "HOMEWORK_REVIEW:103:9");
+    }
+}

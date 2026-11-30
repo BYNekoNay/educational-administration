@@ -108,6 +108,10 @@ export interface PaymentRecord {
   lessonCount: number | null
   amount: number | null
   payType?: number
+  /** 电子收据编号（RCPT-8位流水，V17） */
+  receiptNo?: string | null
+  /** 缴费类别：1-新报，2-续费（V17） */
+  payCategory?: number
   payTime?: string | null
   operatorId?: number | null
   operatorRole?: string | null
@@ -424,6 +428,34 @@ export interface DashboardStats {
   [key: string]: unknown
 }
 
+/** 待办工作台分类（后端 DashboardTodoService.TodoCategory） */
+export interface TodoCategory {
+  key: string
+  label: string
+  count: number
+  visible: boolean
+  /** null = 不跳路由（如风险面板，前端切换页签） */
+  route: string | null
+  query: Record<string, unknown>
+}
+
+/** 待办工作台摘要条目（后端 DashboardTodoService.TodoItem） */
+export interface TodoItem {
+  key: string
+  bizId: number | null
+  title: string
+  detail: string
+  createTime: string | null
+  route: string | null
+  query: Record<string, unknown>
+}
+
+/** 待办工作台聚合响应 */
+export interface TodoBoard {
+  categories: TodoCategory[]
+  items: TodoItem[]
+}
+
 // ==================== 流失预警 ====================
 
 /** 流失预警汇总（后端 RiskSummaryVO） */
@@ -574,6 +606,8 @@ export interface ExamSignup {
   score?: number | null
   certificateNo?: string | null
   certificateFileUrl?: string | null
+  /** 发证时间（V16，ISO 字符串） */
+  certificateIssuedAt?: string | null
   /** 1=已报名，2=已考试，3=已发证 */
   status?: number
   studentName?: string
@@ -584,6 +618,137 @@ export interface ExamSignup {
 export interface ExamSignupForm extends Omit<Partial<ExamSignup>, 'examId' | 'studentId'> {
   examId: number | null
   studentId: number | null
+}
+
+/** 电子缴费收据（V17，家长端与管理后台共用） */
+export interface PaymentReceipt {
+  receiptNo?: string
+  paymentNo?: number
+  orgName?: string
+  campus?: string
+  contactPhone?: string
+  address?: string
+  studentName?: string
+  courseName?: string
+  payCategoryText?: string
+  lessonCount?: number
+  unitPrice?: number | null
+  amount?: number
+  payTypeText?: string
+  payTime?: string
+  status?: 'VALID' | 'INVALID'
+}
+
+/** 补课安排（V18，管理端分页/家长端列表/候选课次共用） */
+export interface MakeupItem {
+  id?: number
+  leaveRequestId?: number
+  studentId?: number
+  studentName?: string
+  courseName?: string
+  targetScheduleId?: number
+  classId?: number
+  className?: string
+  teacherName?: string
+  classroomId?: number
+  classroomName?: string
+  targetDate?: string
+  startTime?: string
+  endTime?: string
+  /** 0-待补课，1-已完成，2-已取消；候选课次为空 */
+  status?: number
+  remark?: string
+  completedAt?: string
+  createdAt?: string
+}
+
+/** 学籍异动日志（V18） */
+export interface StudentStatusLogItem {
+  id?: number
+  studentId?: number
+  changeType?: 1 | 2 | 3
+  fromStatus?: number
+  toStatus?: number
+  fromClassId?: number
+  toClassId?: number
+  fromClassName?: string
+  toClassName?: string
+  suspendStartDate?: string
+  suspendEndDate?: string
+  extendedDays?: number
+  reason?: string
+  operatorName?: string
+  createdAt?: string
+}
+
+/** 潜客线索（V19） */
+export interface LeadInfoItem {
+  id?: number
+  studentName?: string
+  parentName?: string
+  parentPhone?: string
+  ageOrGrade?: string
+  interestedCourseId?: number
+  courseName?: string
+  /** 1-线上H5，2-老生转介绍，3-自然进店，4-其他 */
+  sourceChannel?: number
+  /** 0-新线索，1-跟进中，2-已约试听，3-已试听，4-已转化，5-已关闭 */
+  status?: number
+  advisorUserId?: number
+  advisorName?: string
+  nextFollowUpAt?: string
+  convertedStudentId?: number
+  convertedEnrollmentId?: number
+  remark?: string
+  createdAt?: string
+}
+
+/** 线索跟进记录（V19） */
+export interface LeadFollowUpItem {
+  id?: number
+  leadId?: number
+  operatorId?: number
+  /** 1-电话，2-微信，3-到店，4-其他 */
+  followMethod?: number
+  content?: string
+  nextFollowUpAt?: string
+  createdAt?: string
+}
+
+/** 试听预约（V19） */
+export interface TrialBookingItem {
+  id?: number
+  leadId?: number
+  parentUserId?: number
+  studentName?: string
+  parentName?: string
+  parentPhone?: string
+  courseId?: number
+  scheduleId?: number
+  preferredDate?: string
+  /** 0-待确认，1-已确认，2-已到店试听，3-爽约，4-已取消 */
+  status?: number
+  feedback?: string
+  operatorId?: number
+  checkedInAt?: string
+  createdAt?: string
+}
+
+/** 招生转化漏斗（V19） */
+export interface LeadFunnel {
+  totalLeads?: number
+  bookedTrials?: number
+  visitedTrials?: number
+  converted?: number
+  bookingRate?: number
+  visitRate?: number
+  conversionRate?: number
+  sourceDistribution?: {
+    onlineH5?: number
+    referral?: number
+    walkIn?: number
+    other?: number
+  }
 }
 
 export interface LoginResult {
