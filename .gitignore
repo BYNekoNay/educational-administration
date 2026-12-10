@@ -1,4 +1,11 @@
 # ============================================
+# AI 编码工具本地数据 / 分享包
+# ============================================
+.trae/
+.trae-html-share-packages/
+.screenshots/
+
+# ============================================
 # IDE / Editor
 # ============================================
 .idea/
@@ -74,6 +81,9 @@ __pycache__/
 admin-web/org-err.txt
 admin-web/test-err.txt
 admin-web/test-result.txt
+admin-web/login-result.json
+admin-web/role-debug.json
+admin-web/test-output.json
 backend/db*.txt
 backend/test-*.txt
 sql_out.txt

@@ -43,6 +43,7 @@
               <text class="cell-title">{{ s.studentName || '学员' + s.studentId }}</text>
             </view>
             <view class="cell-footer">
+              <text class="contact-link" @click.stop="showParentContact(s.studentId, s.studentName)">联系家长</text>
               <picker :range="statusOpts" @change="e => setStatus(s.studentId, e.detail.value)">
                 <view class="picker-label" :class="statusClass(statusMap[s.studentId] - 1)">
                   {{ statusMap[s.studentId] !== undefined ? statusOpts[statusMap[s.studentId] - 1] : '点击选择' }}
@@ -74,6 +75,30 @@
         </view>
       </view>
     </view>
+
+    <!-- 联系家长：按任教关系单条查看，后端 60 次/分限流并留审计 -->
+    <view v-if="contactVisible" class="overlay" @click="closeParentContact">
+      <view class="contact-panel" @click.stop>
+        <view class="contact-header">
+          <text class="contact-title">联系家长</text>
+          <view class="ic ic-sm ic-close contact-close" @click="closeParentContact"></view>
+        </view>
+        <text class="contact-student">{{ contactStudent?.studentName || ('学员' + contactStudent?.studentId) }}</text>
+        <view v-if="contactLoading" class="contact-loading"><text>加载中...</text></view>
+        <view v-else-if="parents.length === 0" class="contact-empty">
+          <text>该学员暂未绑定家长联系方式</text>
+        </view>
+        <view v-else class="contact-list">
+          <view v-for="p in parents" :key="p.parentUserId" class="contact-item">
+            <view class="contact-info">
+              <text class="contact-name">{{ p.parentName || '家长' }}</text>
+              <text class="contact-phone">{{ p.phone || '未留电话' }}</text>
+            </view>
+            <button v-if="p.phone" class="btn-secondary contact-call" @click="callPhone(p.phone)">拨打</button>
+          </view>
+        </view>
+      </view>
+    </view>
   </view>
 </template>
 
@@ -92,6 +117,44 @@ const makeupStudents = ref([])
 const makeupSubmitting = ref(false)
 // 提交防重锁：涉课时扣减，提交进行中禁止重复触发
 const submitting = ref(false)
+
+// 联系家长弹层：只展示姓名与电话，不提供批量导出
+const contactVisible = ref(false)
+const contactLoading = ref(false)
+const contactStudent = ref(null)
+const parents = ref([])
+
+function closeParentContact() {
+  contactVisible.value = false
+  contactLoading.value = false
+  contactStudent.value = null
+  parents.value = []
+}
+
+async function showParentContact(studentId, studentName) {
+  contactStudent.value = { studentId, studentName }
+  parents.value = []
+  contactVisible.value = true
+  contactLoading.value = true
+  try {
+    const r = await api({ url: `/api/teacher/students/${studentId}/parent-contact` })
+    // 竞态守卫：请求期间可能已切换到其他学员
+    if (contactStudent.value?.studentId !== studentId) return
+    parents.value = r.data || []
+  } catch (e) {
+    if (contactStudent.value?.studentId !== studentId) return
+    if (!e || !e._handled) {
+      uni.showToast({ title: getErrorMessage(e, '加载家长联系方式失败'), icon: 'none' })
+    }
+  } finally {
+    if (contactStudent.value?.studentId === studentId) contactLoading.value = false
+  }
+}
+
+function callPhone(phone) {
+  if (!phone) return
+  uni.makePhoneCall({ phoneNumber: phone })
+}
 
 function statusClass(i) {
   if (i === 0) return 'status-normal'
@@ -350,4 +413,80 @@ onMounted(async () => {
 }
 .att-bulk { padding: 8rpx 24rpx 12rpx; }
 .bulk-btn { width: 100%; }
+
+/* ─── 联系家长 ─── */
+.contact-link {
+  font-size: 24rpx;
+  color: #0E7490;
+  margin-right: 20rpx;
+  padding: 8rpx 0;
+}
+.contact-panel {
+  width: 100%;
+  max-height: 70vh;
+  background: #FFF;
+  border-radius: 24rpx 24rpx 0 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 40rpx;
+}
+.contact-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 32rpx 32rpx 4rpx;
+}
+.contact-title {
+  font-size: 32rpx;
+  font-weight: 700;
+  color: #2D2A26;
+}
+.contact-close {
+  font-size: 36rpx;
+  color: #C4B8AE;
+  padding: 8rpx;
+}
+.contact-student {
+  font-size: 24rpx;
+  color: #0E7490;
+  padding: 0 32rpx 20rpx;
+}
+.contact-loading,
+.contact-empty {
+  padding: 60rpx 32rpx;
+  text-align: center;
+  color: #8C7E74;
+  font-size: 26rpx;
+}
+.contact-list {
+  padding: 0 32rpx;
+}
+.contact-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 24rpx 0;
+  border-bottom: 1rpx solid #F5F0ED;
+}
+.contact-info { flex: 1; min-width: 0; }
+.contact-name {
+  display: block;
+  font-size: 30rpx;
+  color: #2D2A26;
+}
+.contact-phone {
+  display: block;
+  font-size: 26rpx;
+  color: #0E7490;
+  margin-top: 6rpx;
+}
+.contact-call {
+  margin: 0;
+  padding: 0 24rpx;
+  height: 60rpx;
+  line-height: 60rpx;
+  font-size: 26rpx;
+  flex-shrink: 0;
+}
 </style>

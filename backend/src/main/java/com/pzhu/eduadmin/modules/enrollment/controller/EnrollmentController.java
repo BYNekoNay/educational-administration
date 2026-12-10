@@ -5,7 +5,10 @@ import com.pzhu.eduadmin.common.PageQuery;
 import com.pzhu.eduadmin.common.PageResult;
 import com.pzhu.eduadmin.common.Result;
 import com.pzhu.eduadmin.modules.enrollment.dto.ApproveAndPayRequest;
+import com.pzhu.eduadmin.modules.enrollment.dto.EnrollmentContractRequest;
 import com.pzhu.eduadmin.modules.enrollment.entity.Enrollment;
+import com.pzhu.eduadmin.modules.enrollment.entity.EnrollmentContract;
+import com.pzhu.eduadmin.modules.enrollment.service.EnrollmentContractService;
 import com.pzhu.eduadmin.modules.enrollment.service.EnrollmentPaymentFacade;
 import com.pzhu.eduadmin.modules.enrollment.service.EnrollmentService;
 import com.pzhu.eduadmin.modules.notification.service.ParentNotifyService;
@@ -26,6 +29,7 @@ public class EnrollmentController {
     private final EnrollmentService enrollmentService;
     private final EnrollmentPaymentFacade enrollmentPaymentFacade;
     private final ParentNotifyService parentNotifyService;
+    private final EnrollmentContractService enrollmentContractService;
 
     @GetMapping
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
@@ -130,5 +134,36 @@ public class EnrollmentController {
         // 事务已提交（audit 为 @Transactional，返回即提交），通知家长；失败仅记日志不影响响应
         parentNotifyService.notifyEnrollmentAudit(audited);
         return Result.success(audited);
+    }
+
+    // ==================== 报名合同/协议归档 ====================
+
+    @GetMapping("/{id}/contracts")
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    public Result<java.util.List<EnrollmentContract>> listContracts(@PathVariable Long id) {
+        return Result.success(enrollmentContractService.listByEnrollment(id));
+    }
+
+    @PostMapping("/{id}/contracts")
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    public Result<EnrollmentContract> createContract(@PathVariable Long id,
+                                                     @RequestBody EnrollmentContractRequest request) {
+        LoginUser loginUser = CurrentUserHolder.get();
+        return Result.success(enrollmentContractService.create(id, request, loginUser.getUserId()));
+    }
+
+    @PutMapping("/{id}/contracts/{contractId}")
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    public Result<EnrollmentContract> updateContract(@PathVariable Long id,
+                                                     @PathVariable Long contractId,
+                                                     @RequestBody EnrollmentContractRequest request) {
+        return Result.success(enrollmentContractService.updateStatus(id, contractId, request));
+    }
+
+    @DeleteMapping("/{id}/contracts/{contractId}")
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    public Result<Void> deleteContract(@PathVariable Long id, @PathVariable Long contractId) {
+        enrollmentContractService.delete(id, contractId);
+        return Result.success();
     }
 }

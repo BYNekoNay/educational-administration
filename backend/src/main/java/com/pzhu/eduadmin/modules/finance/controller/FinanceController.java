@@ -12,8 +12,6 @@ import com.pzhu.eduadmin.modules.finance.dto.ParentRenewalResult;
 import com.pzhu.eduadmin.modules.finance.dto.PaymentReceiptVO;
 import com.pzhu.eduadmin.modules.finance.service.FinanceService;
 import com.pzhu.eduadmin.modules.notification.service.ParentNotifyService;
-import com.pzhu.eduadmin.modules.salary.entity.SalaryRule;
-import com.pzhu.eduadmin.modules.salary.service.SalaryService;
 import com.pzhu.eduadmin.modules.statistics.service.StatisticsService;
 import com.pzhu.eduadmin.modules.student.entity.ParentStudent;
 import com.pzhu.eduadmin.modules.student.mapper.ParentStudentMapper;
@@ -36,7 +34,6 @@ public class FinanceController {
 
     private final FinanceService financeService;
     private final ParentStudentMapper parentStudentMapper;
-    private final SalaryService salaryService;
     private final StatisticsService statisticsService;
     private final ParentNotifyService parentNotifyService;
 
@@ -253,25 +250,8 @@ public class FinanceController {
         return Result.success(financeService.getPaymentReceipt(id));
     }
 
-    // ---- 薪资规则（M1） ----
-
-    @GetMapping("/salary-rules")
-    @RequireRole({"SUPER_ADMIN", "FINANCE"})
-    public Result<PageResult<SalaryRule>> listSalaryRules(PageQuery query) {
-        return Result.success(PageResult.of(salaryService.pageSalaryRules((int) query.getPageNum(), (int) query.getPageSize(),
-                query.getKeyword(), query.getSortField(), query.getSortOrder())));
-    }
-
-    @PostMapping("/salary-rules")
-    @RequireRole({"SUPER_ADMIN", "FINANCE"})
-    @RequirePermission({"menu:salary"})
-    public Result<SalaryRule> createSalaryRule(@Valid @RequestBody SalaryRule rule) {
-        // Mass assignment protection: strip server-controlled fields
-        rule.setId(null);
-        rule.setCreateTime(null);
-        rule.setUpdateTime(null);
-        return Result.success(salaryService.createSalaryRule(rule));
-    }
+    // ---- 薪资规则 ----
+    // 原 /salary-rules 与 /salaries/rules 重复，已删除；统一使用 SalaryController 的 /api/finance/salaries/rules。
 
     // ---- 营收统计（M3） ----
 

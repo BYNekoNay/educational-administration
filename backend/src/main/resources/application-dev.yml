@@ -2,3 +2,12 @@ spring:
   config:
     activate:
       on-profile: dev
+
+# 当前 ECS 仍使用 dev profile，但生产环境不保留 DEBUG：
+# - DEBUG 会打印 MyBatis SQL 与参数明文（手机号、备注等敏感信息会进 journal）
+# - 排查问题可临时用 LOGGING_LEVEL_COM_PZHU_EDUADMIN=debug 覆盖，用完即撤
+logging:
+  level:
+    com.pzhu.eduadmin: info
+    org.mybatis: warn
+    org.apache.ibatis: warn

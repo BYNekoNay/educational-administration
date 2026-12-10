@@ -13,7 +13,13 @@ import com.pzhu.eduadmin.modules.course.entity.Course;
 import com.pzhu.eduadmin.modules.course.mapper.ClassGroupMapper;
 import com.pzhu.eduadmin.modules.course.mapper.ClassStudentMapper;
 import com.pzhu.eduadmin.modules.course.mapper.CourseMapper;
+import com.pzhu.eduadmin.modules.attendance.entity.Attendance;
+import com.pzhu.eduadmin.modules.attendance.mapper.AttendanceMapper;
+import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
+import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
 import com.pzhu.eduadmin.modules.enrollment.entity.Enrollment;
+import com.pzhu.eduadmin.modules.enrollment.entity.EnrollmentContract;
+import com.pzhu.eduadmin.modules.enrollment.mapper.EnrollmentContractMapper;
 import com.pzhu.eduadmin.modules.enrollment.mapper.EnrollmentMapper;
 import com.pzhu.eduadmin.modules.finance.entity.*;
 import com.pzhu.eduadmin.modules.finance.dto.LessonAccountAdjustRequest;
@@ -75,6 +81,16 @@ public class FinanceServiceImpl implements FinanceService {
     private final PromotionMapper promotionMapper;
     private final PromotionRedemptionMapper promotionRedemptionMapper;
     private final SysConfigService sysConfigService;
+
+    /** 欠费核销所需（可选依赖，便于既有单测）；生产由 Spring 注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AttendanceMapper attendanceMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ScheduleLessonMapper scheduleLessonMapper;
+
+    /** 退费通过后终止关联合同（可选依赖）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private EnrollmentContractMapper enrollmentContractMapper;
 
     private static final Map<String, SFunction<PaymentRecord, ?>> PAYMENT_SORT_MAP = Map.of(
             "id", PaymentRecord::getId, "payTime", PaymentRecord::getPayTime, "amount", PaymentRecord::getAmount, "lessonCount", PaymentRecord::getLessonCount
@@ -297,6 +313,9 @@ public class FinanceServiceImpl implements FinanceService {
         flow.setRemark(record.getRemark());
         lessonFlowMapper.insert(flow);
 
+        // P1 欠费核销：本次缴费到账后，优先核销该学员该课程的历史欠费课时（先欠先销）
+        settleArrears(record, account);
+
         if (enrollment.getClassId() != null) {
             ClassGroup classGroup = classGroupMapper.selectById(enrollment.getClassId());
             if (classGroup == null) throw new BusinessException(404, "所属班级不存在或已删除");
@@ -395,19 +414,110 @@ public class FinanceServiceImpl implements FinanceService {
                 ? account.getRemainingLessons() : BigDecimal.ZERO;
         BigDecimal beforeTotal = account.getTotalLessons() != null
                 ? account.getTotalLessons() : BigDecimal.ZERO;
+        // 续费有效期顺延：max(当前有效期, 今天) + 课程有效期（年）。
+        // 已过期账户从今天重新起算，避免续费后仍是过期状态导致无法扣课。
+        int validYears = sysConfigService.getInt("lesson_account.default_valid_years", 1);
+        LocalDate baseDate = account.getExpireDate() != null && account.getExpireDate().isAfter(LocalDate.now())
+                ? account.getExpireDate() : LocalDate.now();
+        LocalDate newExpireDate = baseDate.plusYears(validYears);
         int rows = lessonAccountMapper.update(null, new LambdaUpdateWrapper<LessonAccount>()
                 .eq(LessonAccount::getId, account.getId())
                 .eq(LessonAccount::getVersion, currentVersion)
                 .setSql("remaining_lessons = remaining_lessons + " + add.toPlainString()
                         + ", total_lessons = total_lessons + " + add.toPlainString()
-                        + ", version = version + 1"));
+                        + ", version = version + 1")
+                .set(LessonAccount::getExpireDate, newExpireDate));
         if (rows == 0) {
             throw new BusinessException(409, "课时账户更新冲突，请重试");
         }
         account.setRemainingLessons(beforeRemaining.add(add));
         account.setTotalLessons(beforeTotal.add(add));
+        account.setExpireDate(newExpireDate);
         account.setVersion(currentVersion + 1);
         return account;
+    }
+
+    /**
+     * 欠费自动核销（P1）：缴费/续费到账后，按考勤产生时间从早到晚核销该学员该课程的历史欠费。
+     *
+     * <p>核销动作：从本次充值的可用课时中扣除欠费课时、把 attendance.arrear_lessons 置 0、
+     * 同步累加 attendance.deduct_lessons（表示该次课最终已扣足），并写 source_type=6
+     * （欠费核销）的课时流水作为结算凭据。账龄报表只统计 arrear_lessons&gt;0，因此核销后自动出账。</p>
+     */
+    private void settleArrears(PaymentRecord record, LessonAccount account) {
+        if (attendanceMapper == null || scheduleLessonMapper == null || account == null) {
+            return;
+        }
+        List<ClassGroup> classes = classGroupMapper.selectList(new LambdaQueryWrapper<ClassGroup>()
+                .eq(ClassGroup::getCourseId, record.getCourseId()));
+        if (classes.isEmpty()) return;
+        List<Long> classIds = classes.stream().map(ClassGroup::getId).collect(Collectors.toList());
+        List<ScheduleLesson> lessons = scheduleLessonMapper.selectList(new LambdaQueryWrapper<ScheduleLesson>()
+                .in(ScheduleLesson::getClassId, classIds)
+                .select(ScheduleLesson::getId));
+        if (lessons.isEmpty()) return;
+        List<Long> lessonIds = lessons.stream().map(ScheduleLesson::getId).collect(Collectors.toList());
+        List<Attendance> arrears = attendanceMapper.selectList(new LambdaQueryWrapper<Attendance>()
+                .eq(Attendance::getStudentId, record.getStudentId())
+                .in(Attendance::getLessonId, lessonIds)
+                .gt(Attendance::getArrearLessons, BigDecimal.ZERO)
+                .orderByAsc(Attendance::getCreateTime));
+        if (arrears.isEmpty()) return;
+
+        BigDecimal creditedRemaining = account.getRemainingLessons() == null
+                ? BigDecimal.ZERO : account.getRemainingLessons();
+        BigDecimal available = creditedRemaining;
+        BigDecimal totalSettled = BigDecimal.ZERO;
+        for (Attendance arrear : arrears) {
+            if (available.compareTo(BigDecimal.ZERO) <= 0) break;
+            BigDecimal owed = arrear.getArrearLessons();
+            BigDecimal settle = owed.min(available);
+            if (settle.compareTo(BigDecimal.ZERO) <= 0) continue;
+            BigDecimal remainingArrear = owed.subtract(settle);
+            attendanceMapper.update(null,
+                    new LambdaUpdateWrapper<Attendance>()
+                            .eq(Attendance::getId, arrear.getId())
+                            .set(Attendance::getArrearLessons, remainingArrear)
+                            .setSql("deduct_lessons = deduct_lessons + " + settle.toPlainString()));
+            available = available.subtract(settle);
+            totalSettled = totalSettled.add(settle);
+        }
+        if (totalSettled.compareTo(BigDecimal.ZERO) <= 0) return;
+
+        int currentVersion = account.getVersion() == null ? 0 : account.getVersion();
+        int rows = lessonAccountMapper.update(null,
+                new LambdaUpdateWrapper<LessonAccount>()
+                        .eq(LessonAccount::getId, account.getId())
+                        .eq(LessonAccount::getVersion, currentVersion)
+                        .ge(LessonAccount::getRemainingLessons, totalSettled)
+                        .setSql("remaining_lessons = remaining_lessons - " + totalSettled.toPlainString()
+                                + ", version = version + 1"));
+        if (rows == 0) {
+            throw new BusinessException(409, "欠费核销失败：课时账户余额已变更，请重试");
+        }
+
+        LessonFlow flow = new LessonFlow();
+        flow.setAccountId(account.getId());
+        flow.setStudentId(record.getStudentId());
+        flow.setSourceType(6); // 欠费核销
+        flow.setSourceId(record.getId());
+        flow.setChangeAmount(totalSettled.negate());
+        flow.setChangeType(2);
+        flow.setBeforeBalance(creditedRemaining);
+        flow.setAfterBalance(available);
+        flow.setRemark("缴费自动核销历史欠费 " + totalSettled.stripTrailingZeros().toPlainString() + " 课时");
+        lessonFlowMapper.insert(flow);
+
+        account.setRemainingLessons(available);
+        account.setVersion(currentVersion + 1);
+        try {
+            operationLogService.log("财务管理", "欠费自动核销（学员="
+                    + nameResolver.getStudentName(record.getStudentId())
+                    + "，核销=" + totalSettled.stripTrailingZeros().toPlainString()
+                    + "，缴费id=" + record.getId() + "）");
+        } catch (Exception e) {
+            log.warn("欠费核销日志写入失败", e);
+        }
     }
 
     /**
@@ -617,6 +727,8 @@ public class FinanceServiceImpl implements FinanceService {
             // V23：退费前记录课时是否完全未消耗，用于判断是否回退优惠券配额
             boolean lessonsUntouched = lessonsUntouched(record);
             executeRefundApproval(record, finalAmount);
+            // 退费通过（尤其全额）：关联报名合同置「已终止」并写入退费单ID
+            terminateContracts(record);
             // V23：撤销该笔缴费的优惠核销（默认不退配额）
             revokePromotionRedemption(record, lessonsUntouched);
 
@@ -819,6 +931,28 @@ public class FinanceServiceImpl implements FinanceService {
                                 // 此前该路径只改 status 不写 update_time，导致全额退费退班永久漏计
                                 .set(ClassStudent::getUpdateTime, java.time.LocalDateTime.now()));
             }
+        }
+    }
+
+    /**
+     * 退费审核通过：把该报名的合同置为「已终止(4)」并关联退费单，保留合同归档与审计链。
+     * 合同状态仅做终止标记，不物理删除；后续如需重签由教务新建合同。
+     */
+    private void terminateContracts(RefundRecord record) {
+        if (enrollmentContractMapper == null || record.getEnrollmentId() == null) {
+            return;
+        }
+        List<EnrollmentContract> contracts = enrollmentContractMapper.selectList(
+                new LambdaQueryWrapper<EnrollmentContract>()
+                        .eq(EnrollmentContract::getEnrollmentId, record.getEnrollmentId())
+                        .ne(EnrollmentContract::getStatus, 4));
+        for (EnrollmentContract contract : contracts) {
+            contract.setStatus(4);
+            contract.setRefundRecordId(record.getId());
+            contract.setRemark(contract.getRemark() == null
+                    ? "学员退费，合同终止（退费单 " + record.getId() + "）"
+                    : contract.getRemark() + "；学员退费，合同终止（退费单 " + record.getId() + "）");
+            enrollmentContractMapper.updateById(contract);
         }
     }
 

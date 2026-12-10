@@ -79,6 +79,50 @@ refund links, and readable attachments. When the uploads archive is empty, the
 default equivalent assertion verifies that the restored database has no
 attachment references. It does not query Compose or mount production volumes.
 
+## Host deployment (systemd + host MySQL)
+
+The current ECS deployment runs the backend as the `eduadmin` systemd service
+with MySQL installed on the host, so the Docker Compose scripts above do not
+apply. Use the host scripts instead:
+
+```bash
+# 部署（仓库 → 服务器）
+install -d -m 700 /opt/eduadmin/scripts /opt/eduadmin/backup
+install -m 750 deploy/scripts/eduadmin-host-backup.sh /opt/eduadmin/scripts/
+install -m 750 deploy/scripts/eduadmin-host-restore.sh /opt/eduadmin/scripts/
+install -m 644 deploy/scripts/eduadmin-backup.cron /etc/cron.d/eduadmin-backup
+
+# 手动执行一次
+/opt/eduadmin/scripts/eduadmin-host-backup.sh
+```
+
+- Credentials: the scripts source `/etc/eduadmin/eduadmin.env`
+  (`SPRING_DATASOURCE_USERNAME` / `DB_PASSWORD`). When no password is present
+  they fall back to the host `root` account over the local socket.
+- Artifacts: `/opt/eduadmin/backup/eduadmin-db-<UTC>.sql.gz` plus `.sha256`, and
+  `eduadmin-uploads-<UTC>.tar.gz` when `/opt/eduadmin/uploads` exists.
+- Retention: keeps the newest `EDUADMIN_BACKUP_RETENTION` (default 14) copies.
+- Logs: `/var/log/eduadmin/backup.log`; failures emit an `ALERT` line and syslog
+  entry. Set `EDUADMIN_ALERT_WEBHOOK` to a JSON webhook
+  (`{"text": "..."}`) for real alerting; without it, alerting is log-only.
+- Drill (no impact on the production database):
+
+```bash
+/opt/eduadmin/scripts/eduadmin-host-restore.sh --drill \
+  /opt/eduadmin/backup/eduadmin-db-YYYYMMDDTHHMMSSZ.sql.gz
+```
+
+- Production restore (explicit, destructive):
+
+```bash
+RESTORE_TARGET=production /opt/eduadmin/scripts/eduadmin-host-restore.sh --yes \
+  /opt/eduadmin/backup/eduadmin-db-YYYYMMDDTHHMMSSZ.sql.gz
+```
+
+The restore script verifies the `.sha256`, stops `eduadmin`, imports the dump,
+and restarts the service. If the import fails it leaves the service stopped and
+requires manual recovery to avoid serving a partial database.
+
 Each database assertion must return exactly `1`. Deployments with customized
 schemas may provide equivalent read-only SQL through
 `RESTORE_DRILL_LOGIN_SQL`, `RESTORE_DRILL_LESSON_BALANCE_SQL`,

@@ -130,6 +130,7 @@ CREATE TABLE schedule_lesson (
   start_time TIME NOT NULL,
   end_time TIME NOT NULL,
   status TINYINT NOT NULL DEFAULT 1,
+  attendance_pending TINYINT NOT NULL DEFAULT 0,
   source_lesson_id BIGINT,
   period_id BIGINT,
   period_count INT DEFAULT 1,
@@ -145,6 +146,8 @@ CREATE TABLE attendance (
   student_id BIGINT NOT NULL,
   status TINYINT NOT NULL,
   deduct_lessons DECIMAL(6,2) NOT NULL DEFAULT 0,
+  required_lessons DECIMAL(6,2) NOT NULL DEFAULT 0,
+  arrear_lessons DECIMAL(6,2) NOT NULL DEFAULT 0,
   check_time DATETIME,
   remark VARCHAR(255),
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -257,6 +260,66 @@ CREATE TABLE room_booking (
   is_deleted TINYINT NOT NULL DEFAULT 0
 );
 
+DROP TABLE IF EXISTS enrollment_contract;
+CREATE TABLE enrollment_contract (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  enrollment_id BIGINT NOT NULL,
+  student_id BIGINT NOT NULL,
+  file_url VARCHAR(255) NOT NULL,
+  file_name VARCHAR(255),
+  status TINYINT NOT NULL DEFAULT 1,
+  remark VARCHAR(255),
+  uploader_id BIGINT,
+  signed_time DATETIME,
+  refund_record_id BIGINT,
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0
+);
+
+DROP TABLE IF EXISTS salary_rule;
+CREATE TABLE salary_rule (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  teacher_id BIGINT NOT NULL,
+  course_id BIGINT NOT NULL,
+  lesson_unit_price DECIMAL(10,2) NOT NULL,
+  substitute_rate DECIMAL(4,2) NOT NULL DEFAULT 1.00,
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT uk_teacher_course UNIQUE (teacher_id, course_id)
+);
+
+DROP TABLE IF EXISTS teacher_salary;
+CREATE TABLE teacher_salary (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  teacher_id BIGINT NOT NULL,
+  salary_month VARCHAR(7) NOT NULL,
+  lesson_count DECIMAL(6,2) NOT NULL DEFAULT 0,
+  substitute_count DECIMAL(6,2) NOT NULL DEFAULT 0,
+  base_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+  substitute_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+  bonus_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+  total_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+  status TINYINT NOT NULL DEFAULT 1,
+  calc_snapshot_time DATETIME NOT NULL,
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT uk_teacher_month UNIQUE (teacher_id, salary_month)
+);
+
+DROP TABLE IF EXISTS salary_adjustment;
+CREATE TABLE salary_adjustment (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  teacher_salary_id BIGINT NOT NULL,
+  adjust_amount DECIMAL(10,2) NOT NULL,
+  reason VARCHAR(255) NOT NULL,
+  operator_id BIGINT NOT NULL,
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0
+);
+
 DROP TABLE IF EXISTS period;
 CREATE TABLE period (
   id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -308,7 +371,9 @@ MERGE INTO sys_config (config_key, config_value, value_type, group_code, descrip
   ('reminder.low_lesson_threshold', '3', 'DECIMAL', 'BUSINESS', '低课时预警阈值（节）', 1),
   ('reminder.expiry_warning_days', '7', 'INT', 'BUSINESS', '课时到期提醒提前天数（天）', 1),
   ('reminder.lesson_ahead_max_minutes', '120', 'INT', 'BUSINESS', '上课提醒最远提前分钟数', 1),
-  ('reminder.lesson_ahead_min_minutes', '30', 'INT', 'BUSINESS', '上课提醒最近提前分钟数', 1);
+  ('reminder.lesson_ahead_min_minutes', '30', 'INT', 'BUSINESS', '上课提醒最近提前分钟数', 1),
+  ('notification.outbound_channel', 'SMS', 'STRING', 'BUSINESS', '通知外发通道：NONE/SMS/WECHAT（未配置真实凭据时以 [模拟] 标注）', 1),
+  ('enrollment.contract_required', 'false', 'BOOLEAN', 'BUSINESS', '开启后未签署报名合同禁止排课与上课', 1);
 
 DROP TABLE IF EXISTS notification;
 CREATE TABLE notification (

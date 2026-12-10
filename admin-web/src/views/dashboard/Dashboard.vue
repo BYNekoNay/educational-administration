@@ -170,6 +170,7 @@
           <el-table :data="teacherWorkload" border stripe>
             <el-table-column prop="teacherName" label="教师" />
             <el-table-column prop="lessonCount" label="完成课次" />
+            <el-table-column prop="pendingAttendanceCount" label="已结课未考勤" />
           </el-table>
         </el-tab-pane>
         <el-tab-pane label="学员流失率" name="loss">

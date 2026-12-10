@@ -26,6 +26,12 @@ public class Attendance {
 
     private BigDecimal deductLessons;
 
+    /** 本次考勤应扣课时（欠费核对口径） */
+    private BigDecimal requiredLessons;
+
+    /** 本次考勤未扣到的欠费课时 */
+    private BigDecimal arrearLessons;
+
     private LocalDateTime checkTime;
 
     @Size(max = 255, message = "备注长度不能超过255")

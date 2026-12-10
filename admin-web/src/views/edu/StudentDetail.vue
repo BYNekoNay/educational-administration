@@ -209,7 +209,7 @@ function goBack() { router.push('/edu/students') }
 
 const ENROLL_STATUS: Record<number, string> = { 1: '待审核', 2: '待缴费', 3: '已完成', 4: '已拒绝', 5: '已失效', 6: '已退费' }
 const FLOW_TYPE: Record<number, string> = { 1: '充值', 2: '考勤消费', 3: '回冲', 4: '退费', 5: '人工调整' }
-const ATT_STATUS: Record<number, string> = { 1: '到课', 2: '迟到', 3: '请假', 4: '缺勤' }
+const ATT_STATUS: Record<number, string> = { 1: '到课', 2: '迟到', 3: '请假', 4: '缺勤', 5: '已作废' }
 const LEAVE_STATUS: Record<number, string> = { 1: '待审核', 2: '已通过', 3: '已拒绝' }
 const CHANGE_TYPE: Record<number, string> = { 1: '停课', 2: '复课', 3: '转班' }
 

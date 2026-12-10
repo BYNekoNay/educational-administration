@@ -29,6 +29,9 @@ public class ScheduleLesson {
 
     private Integer status;
 
+    /** 结课考勤待补录：0-否 1-是 */
+    private Integer attendancePending;
+
     private Long sourceLessonId;
 
     /** 课节时段ID（半封闭模式），null 表示自由时间排课 */

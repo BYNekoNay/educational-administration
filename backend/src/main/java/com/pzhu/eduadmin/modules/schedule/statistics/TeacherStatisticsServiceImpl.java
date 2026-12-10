@@ -77,6 +77,20 @@ public class TeacherStatisticsServiceImpl implements TeacherStatisticsService {
                         .in(ScheduleLesson::getStatus, 1, 2));
 
         long lessonCount = lessons.size();
+        // P2：教师端拆分「已排课时 / 已完成课时」；已完成 = status=2 且存在有效考勤。
+        Set<Long> lessonIds = lessons.stream().map(ScheduleLesson::getId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Set<Long> attendedLessonIds = new HashSet<>();
+        if (!lessonIds.isEmpty()) {
+            attendanceMapper.selectList(new LambdaQueryWrapper<com.pzhu.eduadmin.modules.attendance.entity.Attendance>()
+                            .in(com.pzhu.eduadmin.modules.attendance.entity.Attendance::getLessonId, lessonIds)
+                            .in(com.pzhu.eduadmin.modules.attendance.entity.Attendance::getStatus, List.of(1, 2, 3, 4))
+                            .select(com.pzhu.eduadmin.modules.attendance.entity.Attendance::getLessonId))
+                    .forEach(a -> attendedLessonIds.add(a.getLessonId()));
+        }
+        long completedLessonCount = lessons.stream()
+                .filter(l -> Integer.valueOf(2).equals(l.getStatus()) && attendedLessonIds.contains(l.getId()))
+                .count();
         double totalHours = lessons.stream()
                 .mapToLong(l -> {
                     try {
@@ -84,11 +98,12 @@ public class TeacherStatisticsServiceImpl implements TeacherStatisticsService {
                     } catch (Exception ex) { return 60; } // 默认1小时
                 }).sum() / 60.0;
 
-        long studentCount = countDistinctStudents(
-                lessons.stream().map(ScheduleLesson::getId).collect(java.util.stream.Collectors.toSet()));
+        long studentCount = countDistinctStudents(lessonIds);
 
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("lessonCount", lessonCount);
+        m.put("scheduledLessonCount", lessonCount);
+        m.put("completedLessonCount", completedLessonCount);
         m.put("totalHours", totalHours);
         m.put("studentCount", studentCount);
         return m;

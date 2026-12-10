@@ -70,11 +70,17 @@
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="150">
+          <el-table-column label="操作" width="220">
             <template #default="{ row }">
               <div style="display: flex; gap: 4px; white-space: nowrap; align-items: center">
                 <el-button size="small" @click="showSignupDialog(row)">编辑</el-button>
                 <el-button size="small" type="success" @click="showCertDialog(row)">证书</el-button>
+                <el-tooltip :content="signupCancelReason(row)" :disabled="!signupCancelReason(row)">
+                  <span>
+                    <el-button size="small" type="danger" :disabled="!!signupCancelReason(row)"
+                               @click="cancelSignup(row)">撤销</el-button>
+                  </span>
+                </el-tooltip>
               </div>
             </template>
           </el-table-column>
@@ -278,6 +284,27 @@ async function saveSignup() {
     }
     ElMessage.success('保存成功'); signupVisible.value = false; loadSignups()
   } catch (e) { showError(e, '保存失败') } finally { signupSaving.value = false }
+}
+
+/** 撤销限制说明：已录成绩/已发证的结论性数据必须先走更正流程 */
+function signupCancelReason(row: ExamSignup): string {
+  if (row.status === 3) return '已发证不可撤销'
+  if (row.score != null) return '已录入成绩不可撤销'
+  if (row.status !== 1) return '仅「已报名」可撤销'
+  return ''
+}
+
+async function cancelSignup(row: ExamSignup) {
+  try {
+    await ElMessageBox.confirm(
+      `确认撤销学员「${row.studentName || ''}」的考级报名？撤销后如需参加需重新报名。`,
+      '撤销报名', { confirmButtonText: '确认撤销', cancelButtonText: '取消', type: 'warning' })
+  } catch { return /* canceled */ }
+  try {
+    await examApi.deleteSignup(row.id as number)
+    ElMessage.success('报名已撤销')
+    loadSignups()
+  } catch (e) { showError(e, '撤销失败') }
 }
 
 async function viewCertificate(url: string) {

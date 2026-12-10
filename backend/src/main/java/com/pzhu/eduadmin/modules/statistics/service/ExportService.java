@@ -47,6 +47,8 @@ public class ExportService {
             String[] headers = {"ID", "报名ID", "学员ID", "课程ID", "课时数", "金额", "支付方式", "缴费时间", "备注"};
             Row headerRow = sheet.createRow(0);
             CellStyle headerStyle = headerStyle(wb);
+            CellStyle countStyle = numberStyle(wb, "0.##");
+            CellStyle moneyStyle = numberStyle(wb, "0.00");
             for (int i = 0; i < headers.length; i++) {
                 Cell cell = headerRow.createCell(i);
                 cell.setCellValue(headers[i]);
@@ -59,8 +61,12 @@ public class ExportService {
                 row.createCell(1).setCellValue(r.getEnrollmentId());
                 row.createCell(2).setCellValue(r.getStudentId());
                 row.createCell(3).setCellValue(r.getCourseId());
-                row.createCell(4).setCellValue(r.getLessonCount() != null ? r.getLessonCount().doubleValue() : 0);
-                row.createCell(5).setCellValue(r.getAmount() != null ? r.getAmount().doubleValue() : 0);
+                Cell lessonCell = row.createCell(4);
+                lessonCell.setCellValue(r.getLessonCount() != null ? r.getLessonCount().doubleValue() : 0);
+                lessonCell.setCellStyle(countStyle);
+                Cell amountCell = row.createCell(5);
+                amountCell.setCellValue(r.getAmount() != null ? r.getAmount().doubleValue() : 0);
+                amountCell.setCellStyle(moneyStyle);
                 // 防止 payType 为 null 时自动拆箱 NPE
                 Integer pt = r.getPayType();
                 row.createCell(6).setCellValue(pt != null && pt == 1 ? "现金" : pt != null && pt == 2 ? "模拟支付" : "其他");
@@ -90,6 +96,7 @@ public class ExportService {
             String[] headers = {"ID", "学员ID", "来源类型", "变动课时", "变动前", "变动后", "备注", "时间"};
             Row headerRow = sheet.createRow(0);
             CellStyle hs = headerStyle(wb);
+            CellStyle countStyle = numberStyle(wb, "0.##");
             for (int i = 0; i < headers.length; i++) { Cell c = headerRow.createCell(i); c.setCellValue(headers[i]); c.setCellStyle(hs); }
 
             String[] sourceTypes = {"", "充值", "消费", "回冲", "退费", "人工调整"};
@@ -100,9 +107,16 @@ public class ExportService {
                 row.createCell(1).setCellValue(r.getStudentId());
                 int st = r.getSourceType() != null ? r.getSourceType() : 0;
                 row.createCell(2).setCellValue(st >= 1 && st <= 5 ? sourceTypes[st] : "其他");
-                row.createCell(3).setCellValue(r.getChangeAmount() != null ? r.getChangeAmount().doubleValue() : 0);
-                row.createCell(4).setCellValue(r.getBeforeBalance() != null ? r.getBeforeBalance().doubleValue() : 0);
-                row.createCell(5).setCellValue(r.getAfterBalance() != null ? r.getAfterBalance().doubleValue() : 0);
+                for (int col = 3; col <= 5; col++) {
+                    Cell cell = row.createCell(col);
+                    double value = col == 3
+                            ? (r.getChangeAmount() != null ? r.getChangeAmount().doubleValue() : 0)
+                            : col == 4
+                            ? (r.getBeforeBalance() != null ? r.getBeforeBalance().doubleValue() : 0)
+                            : (r.getAfterBalance() != null ? r.getAfterBalance().doubleValue() : 0);
+                    cell.setCellValue(value);
+                    cell.setCellStyle(countStyle);
+                }
                 row.createCell(6).setCellValue(r.getRemark() != null ? r.getRemark() : "");
                 row.createCell(7).setCellValue(r.getCreateTime() != null ? r.getCreateTime().toString() : "");
             }
@@ -136,6 +150,8 @@ public class ExportService {
             String[] headers = {"ID", "教师ID", "月份", "主讲课时", "代课课时", "基础工资", "代课金额", "奖金", "应发工资", "状态", "核算时间"};
             Row headerRow = sheet.createRow(0);
             CellStyle hs = headerStyle(wb);
+            CellStyle countStyle = numberStyle(wb, "0.##");
+            CellStyle moneyStyle = numberStyle(wb, "0.00");
             for (int i = 0; i < headers.length; i++) { Cell c = headerRow.createCell(i); c.setCellValue(headers[i]); c.setCellStyle(hs); }
 
             // status=3 为"已发放"，原数组该位置为空导致已发放薪资导出为空白单元格
@@ -146,12 +162,24 @@ public class ExportService {
                 row.createCell(0).setCellValue(r.getId());
                 row.createCell(1).setCellValue(r.getTeacherId());
                 row.createCell(2).setCellValue(r.getSalaryMonth());
-                row.createCell(3).setCellValue(r.getLessonCount() != null ? r.getLessonCount().doubleValue() : 0);
-                row.createCell(4).setCellValue(r.getSubstituteCount() != null ? r.getSubstituteCount().doubleValue() : 0);
-                row.createCell(5).setCellValue(r.getBaseAmount() != null ? r.getBaseAmount().doubleValue() : 0);
-                row.createCell(6).setCellValue(r.getSubstituteAmount() != null ? r.getSubstituteAmount().doubleValue() : 0);
-                row.createCell(7).setCellValue(r.getBonusAmount() != null ? r.getBonusAmount().doubleValue() : 0);
-                row.createCell(8).setCellValue(r.getTotalAmount() != null ? r.getTotalAmount().doubleValue() : 0);
+                Cell mainCountCell = row.createCell(3);
+                mainCountCell.setCellValue(r.getLessonCount() != null ? r.getLessonCount().doubleValue() : 0);
+                mainCountCell.setCellStyle(countStyle);
+                Cell subCountCell = row.createCell(4);
+                subCountCell.setCellValue(r.getSubstituteCount() != null ? r.getSubstituteCount().doubleValue() : 0);
+                subCountCell.setCellStyle(countStyle);
+                Cell baseCell = row.createCell(5);
+                baseCell.setCellValue(r.getBaseAmount() != null ? r.getBaseAmount().doubleValue() : 0);
+                baseCell.setCellStyle(moneyStyle);
+                Cell subAmountCell = row.createCell(6);
+                subAmountCell.setCellValue(r.getSubstituteAmount() != null ? r.getSubstituteAmount().doubleValue() : 0);
+                subAmountCell.setCellStyle(moneyStyle);
+                Cell bonusCell = row.createCell(7);
+                bonusCell.setCellValue(r.getBonusAmount() != null ? r.getBonusAmount().doubleValue() : 0);
+                bonusCell.setCellStyle(moneyStyle);
+                Cell totalCell = row.createCell(8);
+                totalCell.setCellValue(r.getTotalAmount() != null ? r.getTotalAmount().doubleValue() : 0);
+                totalCell.setCellStyle(moneyStyle);
                 int st = r.getStatus() != null ? r.getStatus() : 0;
                 row.createCell(9).setCellValue(st >= 1 && st <= 4 ? statusLabels[st] : "");
                 row.createCell(10).setCellValue(r.getCalcSnapshotTime() != null ? r.getCalcSnapshotTime().toString() : "");
@@ -180,6 +208,8 @@ public class ExportService {
                 c.setCellValue(headers[i]);
                 c.setCellStyle(hs);
             }
+            CellStyle countStyle = numberStyle(wb, "0.##");
+            CellStyle rateStyle = numberStyle(wb, "0.##");
             String[] levels = {"", "低风险", "中风险", "高风险"};
             String[] followStates = {"待跟进", "已跟进", "暂不跟进"};
             for (int i = 0; i < records.size(); i++) {
@@ -196,9 +226,15 @@ public class ExportService {
                 row.createCell(6).setCellValue(r.getLastAttendDate() != null ? r.getLastAttendDate().toString() : "");
                 row.createCell(7).setCellValue((r.getAbsentCount28d() != null ? r.getAbsentCount28d() : 0)
                         + "/" + (r.getScheduledCount28d() != null ? r.getScheduledCount28d() : 0));
-                row.createCell(8).setCellValue(r.getAbsenceRate28d() != null ? r.getAbsenceRate28d() : 0.0);
-                row.createCell(9).setCellValue(r.getRemainingLessons() != null ? r.getRemainingLessons().doubleValue() : 0);
-                row.createCell(10).setCellValue(r.getTotalLessons() != null ? r.getTotalLessons().doubleValue() : 0);
+                Cell rateCell = row.createCell(8);
+                rateCell.setCellValue(r.getAbsenceRate28d() != null ? r.getAbsenceRate28d() : 0.0);
+                rateCell.setCellStyle(rateStyle);
+                Cell remainCell = row.createCell(9);
+                remainCell.setCellValue(r.getRemainingLessons() != null ? r.getRemainingLessons().doubleValue() : 0);
+                remainCell.setCellStyle(countStyle);
+                Cell totalLessonCell = row.createCell(10);
+                totalLessonCell.setCellValue(r.getTotalLessons() != null ? r.getTotalLessons().doubleValue() : 0);
+                totalLessonCell.setCellStyle(countStyle);
                 row.createCell(11).setCellValue(r.getExpireDate() != null ? r.getExpireDate().toString() : "");
                 row.createCell(12).setCellValue(r.getSuggestedAction() != null ? r.getSuggestedAction() : "");
                 Integer fs = r.getFollowUpStatus();
@@ -235,6 +271,13 @@ public class ExportService {
         String ascii = "export.xlsx";
         response.setHeader("Content-Disposition",
                 "attachment; filename=\"" + ascii + "\"; filename*=UTF-8''" + URLEncoder.encode(filename, StandardCharsets.UTF_8));
+    }
+
+    /** 数值格式：金额统一 0.00 两位小数，课时/比率用 0.## 去掉多余尾零 */
+    private CellStyle numberStyle(Workbook wb, String pattern) {
+        CellStyle style = wb.createCellStyle();
+        style.setDataFormat(wb.createDataFormat().getFormat(pattern));
+        return style;
     }
 
     private CellStyle headerStyle(SXSSFWorkbook wb) {

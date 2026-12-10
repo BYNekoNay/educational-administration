@@ -13,6 +13,7 @@ import com.pzhu.eduadmin.modules.schedule.dto.AdjustRequestVO;
 import com.pzhu.eduadmin.modules.schedule.dto.AutoScheduleRequest;
 import com.pzhu.eduadmin.modules.schedule.dto.QuickAdjustRequest;
 import com.pzhu.eduadmin.modules.schedule.service.ScheduleImportService;
+import com.pzhu.eduadmin.modules.schedule.service.LessonCompletionService;
 import com.pzhu.eduadmin.modules.schedule.service.ScheduleService;
 import com.pzhu.eduadmin.modules.notification.entity.Notification;
 import com.pzhu.eduadmin.modules.notification.service.NotificationService;
@@ -45,6 +46,7 @@ public class ScheduleController {
 
     private final ScheduleService scheduleService;
     private final ScheduleImportService scheduleImportService;
+    private final LessonCompletionService lessonCompletionService;
     private final UserMapper userMapper;
     private final UserService userService;
     private final NotificationService notificationService;
@@ -81,20 +83,6 @@ public class ScheduleController {
                 (int) query.getPageNum(), (int) query.getPageSize(),
                 query.getKeyword(), query.getSortField(), query.getSortOrder(),
                 courseId, classId, teacherId, classroomId, status, dateFrom, dateTo)));
-    }
-
-    /** 教师端：查看自己的课表（复用排课接口，自动取 teacherId） */
-    @GetMapping("/teacher/schedules")
-    @RequireRole({"TEACHER", "SUPER_ADMIN", "EDU_ADMIN"})
-    public Result<PageResult<ScheduleLesson>> teacherSchedules(
-            PageQuery query,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateFrom,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateTo) {
-        Long teacherId = CurrentUserHolder.get().getUserId();
-        return Result.success(PageResult.of(scheduleService.pageScheduleLessons(
-                (int) query.getPageNum(), (int) query.getPageSize(),
-                query.getKeyword(), query.getSortField(), query.getSortOrder(),
-                null, null, teacherId, null, null, dateFrom, dateTo)));
     }
 
     @GetMapping("/schedules/{id}")
@@ -176,6 +164,14 @@ public class ScheduleController {
         lesson.setCreateTime(null);
         lesson.setUpdateTime(null);
         return Result.success(scheduleService.updateLesson(lesson));
+    }
+
+    /** 教务确认结课：待上课 → 已完成；已完成为幂等返回。 */
+    @PostMapping("/schedules/{id}/complete")
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    @RequirePermission({"menu:schedule"})
+    public Result<ScheduleLesson> completeLesson(@PathVariable Long id) {
+        return Result.success(lessonCompletionService.confirmComplete(id));
     }
 
     /** P1 教务快速调课：直接更新原课次时间（免审批），成功后通知该班教师与学员家长 */

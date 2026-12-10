@@ -52,7 +52,7 @@ const detailVisible = ref(false)
 const detailLesson = ref(null)
 const detailStudents = ref([])
 
-function statusText(s) { return { 1: '到课', 2: '迟到', 3: '请假', 4: '缺勤' }[s] || '未考勤' }
+function statusText(s) { return { 1: '到课', 2: '迟到', 3: '请假', 4: '缺勤', 5: '已作废' }[s] || '未考勤' }
 function statusStyle(s) { return { 1: 's-present', 2: 's-late', 3: 's-leave', 4: 's-absent' }[s] || '' }
 function attendanceSummary(item) {
   const c = item.completed || item.lessonDate

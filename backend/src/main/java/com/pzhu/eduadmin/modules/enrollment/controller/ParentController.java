@@ -4,14 +4,14 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.pzhu.eduadmin.common.PageQuery;
 import com.pzhu.eduadmin.common.PageResult;
 import com.pzhu.eduadmin.common.Result;
-import com.pzhu.eduadmin.modules.course.entity.ClassGroup;
 import com.pzhu.eduadmin.modules.course.entity.Course;
 import com.pzhu.eduadmin.modules.course.mapper.CourseMapper;
-import com.pzhu.eduadmin.modules.enrollment.dto.ClassConflictVO;
 import com.pzhu.eduadmin.modules.enrollment.dto.ParentClassVO;
 import com.pzhu.eduadmin.modules.enrollment.dto.ParentEnrollmentSnapshotVO;
 import com.pzhu.eduadmin.modules.enrollment.entity.Enrollment;
+import com.pzhu.eduadmin.modules.enrollment.entity.EnrollmentContract;
 import com.pzhu.eduadmin.modules.enrollment.mapper.EnrollmentMapper;
+import com.pzhu.eduadmin.modules.enrollment.service.EnrollmentContractService;
 import com.pzhu.eduadmin.modules.enrollment.service.EnrollmentService;
 import com.pzhu.eduadmin.modules.finance.entity.PaymentRecord;
 import com.pzhu.eduadmin.modules.finance.service.FinanceService;
@@ -51,6 +51,7 @@ public class ParentController {
     private final FinanceService financeService;
     private final StudentService studentService;
     private final RateLimitService rateLimitService;
+    private final EnrollmentContractService enrollmentContractService;
 
     @GetMapping("/courses")
     public Result<List<Course>> listCourses() {
@@ -127,67 +128,6 @@ public class ParentController {
     public Result<ParentEnrollmentSnapshotVO> getEnrollmentSnapshot(@RequestParam Long studentId) {
         Long parentUserId = CurrentUserHolder.get().getUserId();
         return Result.success(enrollmentService.getParentEnrollmentSnapshot(parentUserId, studentId));
-    }
-
-    /**
-     * 查询指定学员在当前课程下是否有活跃报名记录（排除终态）
-     * 前端用于"已报名"标签显示
-     */
-    @GetMapping("/enrollments/check/{studentId}/{courseId}")
-    public Result<Boolean> checkEnrollmentExists(
-            @PathVariable Long studentId,
-            @PathVariable Long courseId) {
-        LoginUser loginUser = CurrentUserHolder.get();
-        // 验证家长与学员的绑定关系
-        Long bindingCount = parentStudentMapper.selectCount(
-                new LambdaQueryWrapper<ParentStudent>()
-                        .eq(ParentStudent::getParentUserId, loginUser.getUserId())
-                        .eq(ParentStudent::getStudentId, studentId));
-        if (bindingCount == 0) {
-            throw new BusinessException(403, "无权查看该学员信息");
-        }
-        Long count = enrollmentMapper.selectCount(
-                new LambdaQueryWrapper<Enrollment>()
-                        .eq(Enrollment::getStudentId, studentId)
-                        .eq(Enrollment::getCourseId, courseId)
-                        .notIn(Enrollment::getStatus, List.of(4, 5, 6)));  // 已退费(6)也属终态
-        return Result.success(count > 0);
-    }
-
-    /**
-     * 检测学员在当前课程的各开班中是否存在时间冲突。
-     * 前端用于班级列表灰显 + 冲突标记。
-     * 返回：冲突班级的 classId → ClassConflictVO 列表
-     */
-    @GetMapping("/enrollments/conflicts/{studentId}")
-    public Result<List<ClassConflictVO>> checkConflicts(
-            @PathVariable Long studentId,
-            @RequestParam Long courseId) {
-        LoginUser loginUser = CurrentUserHolder.get();
-        // 验证家长与学员的绑定关系
-        Long bindingCount = parentStudentMapper.selectCount(
-                new LambdaQueryWrapper<ParentStudent>()
-                        .eq(ParentStudent::getParentUserId, loginUser.getUserId())
-                        .eq(ParentStudent::getStudentId, studentId));
-        if (bindingCount == 0) {
-            throw new BusinessException(403, "无权查看该学员信息");
-        }
-
-        List<ClassGroup> classes = courseMapper.selectClassGroupsByCourseId(courseId);
-        if (classes.isEmpty()) return Result.success(Collections.emptyList());
-
-        List<ClassConflictVO> conflicts = new ArrayList<>();
-        for (ClassGroup cg : classes) {
-            Map<String, Object> conflictInfo = enrollmentService.detectTimeConflict(studentId, cg.getId());
-            if (conflictInfo != null) {
-                conflicts.add(new ClassConflictVO(
-                        cg.getId(),
-                        cg.getClassName(),
-                        (String) conflictInfo.get("conflictClassName"),
-                        (String) conflictInfo.get("conflictDetail")));
-            }
-        }
-        return Result.success(conflicts);
     }
 
     /**
@@ -313,5 +253,12 @@ public class ParentController {
             payments = payments.subList(0, 200);
         }
         return Result.success(payments);
+    }
+
+    /** 家长查看自己子女的报名合同/协议（只读，下载走 /api/files 鉴权）。 */
+    @GetMapping("/contracts")
+    public Result<List<EnrollmentContract>> listContracts(@RequestParam(required = false) Long studentId) {
+        Long parentUserId = CurrentUserHolder.get().getUserId();
+        return Result.success(enrollmentContractService.listByParent(parentUserId, studentId));
     }
 }

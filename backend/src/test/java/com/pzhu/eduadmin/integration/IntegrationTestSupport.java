@@ -103,7 +103,8 @@ abstract class IntegrationTestSupport {
             "lesson_flow", "refund_record", "payment_record", "attendance", "lesson_account",
             "class_student", "schedule_lesson", "enrollment", "class_group", "course",
             "student", "parent_student", "user", "classroom", "room_booking", "period",
-            "operation_log", "notification");
+            "operation_log", "notification", "salary_adjustment", "teacher_salary", "salary_rule",
+            "enrollment_contract");
 
     @BeforeEach
     void resetDatabase() {

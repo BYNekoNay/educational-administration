@@ -24,7 +24,13 @@ public interface ExamService {
 
     ExamSignup updateExamSignup(ExamSignup signup);
 
-    /** 证书归档：查询已通过(status=2)的报名 */
+    /**
+     * 撤销（软删除）考级报名：仅允许「已报名(1) 且未录入成绩/未发证」的记录。
+     * 已录成绩或已发证需先走更正/换证流程，避免抹掉结论性数据。
+     */
+    void cancelExamSignup(Long signupId);
+
+    /** 证书归档：查询已考试(status=2)的报名 */
     Page<ExamSignup> pageArchives(int pageNum, int pageSize, String keyword);
 
     /**

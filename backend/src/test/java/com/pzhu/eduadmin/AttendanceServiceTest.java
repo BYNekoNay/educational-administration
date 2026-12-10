@@ -100,8 +100,8 @@ class AttendanceServiceTest {
     }
 
     @Test
-    @DisplayName("课时余额为0时应阻止到课考勤提交")
-    void shouldRejectAttendanceWhenBalanceZero() {
+    @DisplayName("课时余额为0时允许考勤并落欠费（不再直接阻断）")
+    void shouldRecordArrearWhenBalanceZero() {
         ScheduleLesson lesson = new ScheduleLesson();
         lesson.setId(1L); lesson.setTeacherId(2L); lesson.setClassId(1L);
         lesson.setClassroomId(1L); lesson.setStatus(1);
@@ -122,9 +122,10 @@ class AttendanceServiceTest {
         account.setRemainingLessons(BigDecimal.ZERO); account.setVersion(0);
         when(lessonAccountMapper.selectOne(any())).thenReturn(account);
 
-        assertThatThrownBy(() -> attendanceService.submit(attendance))
-                .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("课时余额为0");
+        Attendance saved = attendanceService.submit(attendance);
+        assertThat(saved.getDeductLessons()).isEqualByComparingTo("0");
+        assertThat(saved.getRequiredLessons()).isEqualByComparingTo("1");
+        assertThat(saved.getArrearLessons()).isEqualByComparingTo("1");
     }
 
     @Test
@@ -188,6 +189,36 @@ class AttendanceServiceTest {
 
         Attendance result = attendanceService.submit(newAttendance);
         assertThat(result.getStatus()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("调课回冲：原考勤标记为已作废(5)并清空欠费，而非仅扣课置 0")
+    void reverseDeductByLessonId_marksVoid() {
+        Attendance old = new Attendance();
+        old.setId(10L); old.setLessonId(1L); old.setStudentId(1L);
+        old.setStatus(1); old.setDeductLessons(BigDecimal.ONE);
+        old.setRequiredLessons(BigDecimal.ONE);
+        old.setArrearLessons(BigDecimal.ZERO);
+        when(attendanceMapper.selectList(any())).thenReturn(List.of(old));
+
+        ScheduleLesson lesson = new ScheduleLesson();
+        lesson.setId(1L); lesson.setClassId(1L); lesson.setTeacherId(2L);
+        when(scheduleLessonMapper.selectByIdsIncludeDeleted(any())).thenReturn(List.of(lesson));
+        when(classGroupMapper.selectCourseIdByIdIncludeDeleted(1L)).thenReturn(5L);
+
+        LessonAccount account = new LessonAccount();
+        account.setId(1L); account.setStudentId(1L); account.setCourseId(5L);
+        account.setRemainingLessons(BigDecimal.TEN); account.setVersion(0);
+        when(lessonAccountMapper.selectOne(any())).thenReturn(account);
+        when(lessonAccountMapper.update(any(), any())).thenReturn(1);
+        when(attendanceMapper.updateById(any(Attendance.class))).thenReturn(1);
+
+        attendanceService.reverseDeductByLessonId(1L, 2L);
+
+        assertThat(old.getStatus()).isEqualTo(5);
+        assertThat(old.getDeductLessons()).isEqualByComparingTo("0");
+        assertThat(old.getRequiredLessons()).isEqualByComparingTo("0");
+        assertThat(old.getArrearLessons()).isEqualByComparingTo("0");
     }
 
     @Test

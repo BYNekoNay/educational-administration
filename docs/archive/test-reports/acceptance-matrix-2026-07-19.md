@@ -134,4 +134,4 @@
 
 - 后端测试: 484 通过（472 单元 + 12 集成）, 0 失败 (`mvn test`)
 - 前端测试: 26 文件 118 用例通过 (`vitest --run`)
-- 验收脚本: `scripts/acceptance_test.sh`
+- 验收脚本: `deploy/acceptance_test.sh`（历史路径为 `scripts/acceptance_test.sh`）

@@ -78,6 +78,12 @@ public class SysConfigServiceImpl implements SysConfigService {
     }
 
     @Override
+    public String getString(String key, String defaultValue) {
+        String value = getValue(key);
+        return value == null || value.isBlank() ? defaultValue : value.trim();
+    }
+
+    @Override
     public boolean getBoolean(String key, boolean defaultValue) {
         String value = getValue(key);
         if (value == null) return defaultValue;

@@ -109,19 +109,19 @@ npm run build:h5
 
 ## 数据库
 
-共 **52 张表**，覆盖 9 个业务模块；Flyway 迁移 **V6~V27**（基线 V5，发布门禁 `EXPECTED_SCHEMA_VERSION=27`）：
+共 **53 张表**，覆盖 9 个业务模块；Flyway 迁移 **V6~V32**（基线 V5，发布门禁 `EXPECTED_SCHEMA_VERSION` 由迁移目录自动解析，当前为 32）：
 
 | 模块 | 核心表 |
 |------|--------|
 | 用户权限 | user, role, permission, sys_menu, role_permission |
 | 潜客招生 | lead_info, lead_follow_up, trial_booking |
-| 学员课程 | student, student_status_log, parent_student, course, class_group, class_student, enrollment |
+| 学员课程 | student, student_status_log, parent_student, course, class_group, class_student, enrollment, enrollment_contract |
 | 排课调课 | classroom, room_booking, period, schedule_lesson, schedule_adjust_request, teacher_leave, schedule_lock |
 | 考勤学情 | attendance, leave_request, makeup_lesson, homework, homework_submission, learning_record, class_moment, student_growth_report |
 | 课时流水 | lesson_account, lesson_flow |
 | 财务薪资 | payment_record, refund_record, teacher_course, salary_rule, teacher_salary, salary_adjustment, course_package, promotion, promotion_redemption |
 | 考级通知 | exam_level, exam_signup, notice, notification |
-| 运营管理 | statistics_snapshot, student_risk_followup, student_risk_followup_log, operation_log, organization, sys_config, file_asset |
+| 运营管理 | statistics_snapshot（已废弃，仅留表结构）, student_risk_followup, student_risk_followup_log, operation_log, organization, sys_config, file_asset |
 
 > ⚠️ 结构变更双轨制：`sql/schema.sql` 与 Flyway 迁移、集成测试 `schema-h2.sql`、发布门禁 `EXPECTED_SCHEMA_VERSION` 四处必须同步，详见 `docs/10-数据库规范.md`。
 
@@ -161,12 +161,12 @@ npx vitest run
 ### 验收测试
 
 ```bash
-bash scripts/acceptance_test.sh
+bash deploy/acceptance_test.sh http://localhost:8080
 ```
 
-五角色验收矩阵 38/38 通过（32 个授权端点 + 6 个越权拒绝，明细见 `docs/acceptance-matrix-2026-07-19.md`）。
+五角色验收矩阵 38/38 通过（32 个授权端点 + 6 个越权拒绝，明细见 `docs/archive/test-reports/acceptance-matrix-2026-07-19.md`）。
 
-详见 `docs/acceptance-matrix-2026-07-19.md` 和 `docs/ui-test-report-final-2026-09-10.md`（69 条浏览器自动化验收用例）。历史分层测试报告见 `docs/archive/test-reports/`。
+详见 `docs/archive/test-reports/acceptance-matrix-2026-07-19.md` 和 `docs/archive/test-reports/ui-test-report-final-2026-09-10.md`（69 条浏览器自动化验收用例）。历史分层测试报告见 `docs/archive/test-reports/`。
 
 ## 项目结构
 
@@ -186,22 +186,20 @@ educational-administration/
 │   └── src/pages/
 │       ├── parent/     # 家长端页面
 │       └── teacher/    # 教师端页面
-├── scripts/            # 辅助脚本（验收 / 端到端冒烟）
-│   ├── acceptance_test.sh   # 五角色权限验收
-│   └── test_*.py            # 接口与前端冒烟脚本
+├── scripts/            # 本地辅助脚本（接口 / 前端冒烟）
+│   └── test_*.py
+├── deploy/             # 部署与验收（含生产只读验收门禁 acceptance_test.sh）
 ├── sql/                # 数据库脚本
 │   ├── schema.sql      # DDL 建表
 │   ├── data.sql        # 演示数据
 │   └── reset.sql       # 一键重置
 └── docs/               # 毕业设计文档
-    ├── 00-17 毕业设计系列文档
+    ├── 00-23 毕业设计系列文档
     ├── thesis/         # 毕业论文（md + docx）
-    ├── paper/          # 课程设计报告 + Mermaid 配图
+    ├── evidence/       # 各角色界面证据截图
     ├── defence/        # 答辩材料（讲稿/演示动线/问答预案）
     ├── screenshots/    # 界面截图
-    ├── archive/        # 保留的必要历史审计与测试佐证
-    ├── acceptance-matrix-2026-07-19.md
-    └── ui-test-report-final-2026-09-10.md
+    └── archive/        # 历史审计与测试佐证（含 test-reports/）
 ```
 
 ## 交付版本

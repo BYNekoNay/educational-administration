@@ -89,7 +89,7 @@ class NotificationReadAllAndAdjustAuditTest {
         when(scheduleService.auditAdjustRequest(1L, 2, 1L, "ok")).thenReturn(request);
 
         ScheduleController controller = new ScheduleController(
-                scheduleService, scheduleImportService, userMapper, userService, notificationService);
+                scheduleService, scheduleImportService, null, userMapper, userService, notificationService);
         controller.auditAdjustRequest(1L, 2, "ok");
 
         ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);

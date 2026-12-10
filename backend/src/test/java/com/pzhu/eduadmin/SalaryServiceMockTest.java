@@ -39,6 +39,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -413,5 +415,51 @@ class SalaryServiceMockTest {
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("已发放");
         verify(salaryMapper, never()).update(any(), any(LambdaUpdateWrapper.class));
+    }
+
+    // ==================== P1：已完成但无有效考勤 ====================
+
+    @Test
+    @DisplayName("无有效考勤课次 — 默认阻断，force=true 可继续且课时为 0")
+    void calculateSalary_blocksLessonsWithoutAttendance() {
+        ScheduleLesson lesson = new ScheduleLesson();
+        lesson.setId(301L);
+        lesson.setClassId(10L);
+        lesson.setTeacherId(1L);
+        lesson.setStatus(2);
+        lesson.setLessonDate(LocalDate.of(2026, 8, 5));
+
+        SalaryRule rule = new SalaryRule();
+        rule.setId(1L);
+        rule.setTeacherId(1L);
+        rule.setCourseId(100L);
+        rule.setLessonUnitPrice(new BigDecimal("100"));
+        rule.setSubstituteRate(BigDecimal.ONE);
+
+        // 主讲查询返回 1 条、代课查询返回空；考勤为空 → 该课次属于「无有效考勤」
+        when(lessonMapper.selectList(any())).thenReturn(List.of(lesson)).thenReturn(List.of());
+        when(attendanceMapper.selectList(any())).thenReturn(List.of());
+        when(ruleMapper.selectList(any())).thenReturn(List.of(rule));
+        when(classGroupMapper.selectCourseIdByIdIncludeDeleted(10L)).thenReturn(100L);
+
+        assertThatThrownBy(() -> salaryService.calculateSalary("2026-08", 1L, BigDecimal.ZERO))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("未录入有效考勤");
+        verify(salaryMapper, never()).insert(any(TeacherSalary.class));
+
+        // 强制核算：允许写入，但无考勤课次不计课时/金额
+        when(lessonMapper.selectList(any())).thenReturn(List.of(lesson)).thenReturn(List.of());
+        when(salaryMapper.selectOne(any())).thenReturn(null);
+        when(salaryMapper.insert(any(TeacherSalary.class))).thenReturn(1);
+        when(nameResolver.getUserDisplayName(1L)).thenReturn("张老师");
+
+        TeacherSalary result = salaryService.calculateSalary("2026-08", 1L, BigDecimal.ZERO, true);
+        assertThat(result.getLessonCount()).isEqualByComparingTo(BigDecimal.ZERO);
+        assertThat(result.getTotalAmount()).isEqualByComparingTo(BigDecimal.ZERO);
+        verify(salaryMapper).insert(any(TeacherSalary.class));
+        // 审计留痕：单人核算写日志，强制核算需标注并带忽略课次数
+        verify(operationLogService).log(eq("薪资管理"), argThat(msg ->
+                msg.contains("2026-08") && msg.contains("张老师") && msg.contains("强制核算")
+                        && msg.contains("忽略无考勤课次=1")));
     }
 }

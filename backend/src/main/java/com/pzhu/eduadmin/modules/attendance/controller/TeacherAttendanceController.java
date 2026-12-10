@@ -12,6 +12,7 @@ import com.pzhu.eduadmin.modules.notification.service.ParentNotifyService;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest;
 import com.pzhu.eduadmin.modules.schedule.dto.AdjustRequestVO;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
+import com.pzhu.eduadmin.modules.schedule.service.LessonCompletionService;
 import com.pzhu.eduadmin.modules.schedule.service.ScheduleService;
 import com.pzhu.eduadmin.modules.student.dto.MakeupVO;
 import com.pzhu.eduadmin.modules.student.service.MakeupService;
@@ -35,6 +36,7 @@ public class TeacherAttendanceController {
     private final LeaveRequestService leaveRequestService;
     private final ParentNotifyService parentNotifyService;
     private final MakeupService makeupService;
+    private final LessonCompletionService lessonCompletionService;
 
     @GetMapping({"/lessons", "/schedules"})
     @RequireRole({"TEACHER", "SUPER_ADMIN", "EDU_ADMIN"})
@@ -97,6 +99,12 @@ public class TeacherAttendanceController {
         MakeupVO completed = makeupService.completeMakeup(id, user.getUserId());
         parentNotifyService.notifyMakeupCompleted(completed);
         return Result.success(completed);
+    }
+
+    @PostMapping("/lessons/{lessonId}/complete")
+    @RequireRole({"TEACHER", "SUPER_ADMIN", "EDU_ADMIN"})
+    public Result<ScheduleLesson> completeLesson(@PathVariable Long lessonId) {
+        return Result.success(lessonCompletionService.confirmComplete(lessonId));
     }
 
     @PostMapping("/lessons/{lessonId}/attendances")

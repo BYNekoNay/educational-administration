@@ -11,6 +11,8 @@ import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
 import com.pzhu.eduadmin.modules.student.entity.ParentStudent;
 import com.pzhu.eduadmin.modules.student.mapper.ParentStudentMapper;
 import com.pzhu.eduadmin.modules.system.service.SysConfigService;
+import com.pzhu.eduadmin.modules.user.entity.User;
+import com.pzhu.eduadmin.modules.user.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -35,6 +37,7 @@ public class ReminderService {
     private final LessonAccountMapper lessonAccountMapper;
     private final NotificationService notificationService;
     private final SysConfigService sysConfigService;
+    private final UserMapper userMapper;
 
     @Scheduled(cron = "0 */10 * * * ?", zone = "Asia/Shanghai")
     public void sendLessonReminders() {
@@ -54,7 +57,8 @@ public class ReminderService {
                     LocalDateTime start = LocalDateTime.of(lesson.getLessonDate(), lesson.getStartTime());
                     if (start.isBefore(now.plusMinutes(minAheadMinutes)) || start.isAfter(deadline)) continue;
 
-                    String content = lesson.getLessonDate() + " " + lesson.getStartTime() + " 即将上课";
+                    String content = NotificationTemplates.format(
+                            NotificationTemplates.CLASS_REMINDER, lesson.getLessonDate(), lesson.getStartTime());
                     if (lesson.getTeacherId() != null) {
                         sendOnce(lesson.getTeacherId(), "CLASS_REMINDER", "上课提醒", content, lesson.getId());
                     }
@@ -83,13 +87,13 @@ public class ReminderService {
             int expiryWarningDays = sysConfigService.getInt("reminder.expiry_warning_days", 7);
             BigDecimal lowLessonThreshold = sysConfigService.getDecimal(
                     "reminder.low_lesson_threshold", new BigDecimal("3"));
-            // 分离"即将到期/已过期"和"课时不足"两种提醒条件。
-            // 条件: 剩余课时>0 且 ((有到期日且 7 天内到期或已过期) 或 剩余课时<=3)。
+            // 条件: 剩余课时>=0 且 ((有到期日且 7 天内到期或已过期) 或 剩余课时<=阈值)。
+            // 阈值包含 0：课时耗尽后仍需提醒续费（此前 >0 会漏掉刚好扣完的账户）。
             // 去掉 expireDate>=today 下限，否则已过期但剩余课时>3 的账户两个分支都不命中，
             // 与 M30「已过期但有剩余课时仍需通知家长」的意图矛盾。
             List<LessonAccount> accounts = lessonAccountMapper.selectList(
                     new LambdaQueryWrapper<LessonAccount>()
-                            .gt(LessonAccount::getRemainingLessons, BigDecimal.ZERO)
+                            .ge(LessonAccount::getRemainingLessons, BigDecimal.ZERO)
                             .and(w -> w
                                     .and(inner -> inner
                                             .isNotNull(LessonAccount::getExpireDate)
@@ -101,8 +105,9 @@ public class ReminderService {
             for (LessonAccount account : accounts) {
                 try {
                     // 不再跳过已过期但有剩余课时的账户，家长仍需收到通知
-                    String content = "剩余课时 " + account.getRemainingLessons()
-                            + (account.getExpireDate() != null ? "，有效期至 " + account.getExpireDate() : "");
+                    String content = NotificationTemplates.format(NotificationTemplates.LESSON_EXPIRY,
+                            account.getRemainingLessons(),
+                            account.getExpireDate() != null ? "，有效期至 " + account.getExpireDate() : "");
                     for (Long parentId : parentUserIds(Set.of(account.getStudentId()))) {
                         sendOnce(parentId, "LESSON_EXPIRY", "课时到期提醒", content, account.getId());
                     }
@@ -112,6 +117,76 @@ public class ReminderService {
             }
         } catch (Exception e) {
             log.error("定时任务 sendLessonExpiryReminders 执行异常", e);
+        }
+    }
+
+    /** 低课时阈值（含 0）。 */
+    public BigDecimal getLowBalanceThreshold() {
+        return sysConfigService.getDecimal("reminder.low_lesson_threshold", new BigDecimal("3"));
+    }
+
+    /**
+     * 考勤扣课后余额 ≤ 阈值立即通知家长续费（P1）。
+     * 去重键按天，避免同一天多次考勤重复轰炸。
+     */
+    public void notifyLowBalance(LessonAccount account, BigDecimal remainingAfter) {
+        if (account == null || remainingAfter == null) return;
+        BigDecimal threshold = getLowBalanceThreshold();
+        if (remainingAfter.compareTo(threshold) > 0) return;
+        String content = NotificationTemplates.format(NotificationTemplates.LOW_BALANCE,
+                remainingAfter.stripTrailingZeros().toPlainString(),
+                threshold.stripTrailingZeros().toPlainString());
+        for (Long parentId : parentUserIds(Set.of(account.getStudentId()))) {
+            sendOnce(parentId, "LESSON_LOW", "课时不足提醒", content, account.getId());
+        }
+    }
+
+    /**
+     * 课时不足落欠费后的通知（P1）：家长提醒 + 教务续费任务。
+     */
+    public void notifyLessonArrear(Long studentId, Long classId, BigDecimal required,
+                                   BigDecimal actual, BigDecimal arrear, Long attendanceId) {
+        if (arrear == null || arrear.compareTo(BigDecimal.ZERO) <= 0) return;
+        String content = NotificationTemplates.format(NotificationTemplates.LESSON_ARREAR,
+                required.stripTrailingZeros().toPlainString(),
+                actual.stripTrailingZeros().toPlainString(),
+                arrear.stripTrailingZeros().toPlainString());
+        for (Long parentId : parentUserIds(Set.of(studentId))) {
+            sendOnce(parentId, "LESSON_LOW", "课时不足提醒", content, attendanceId);
+        }
+        // 生成续费任务：通知教务/财务角色，进入待办与通知中心
+        List<User> admins = userMapper.selectList(
+                new LambdaQueryWrapper<User>()
+                        .eq(User::getStatus, 1)
+                        .in(User::getRoleCode, "SUPER_ADMIN", "EDU_ADMIN", "FINANCE"));
+        for (User admin : admins) {
+            Notification task = new Notification();
+            task.setUserId(admin.getId());
+            task.setType("RENEWAL_TASK");
+            task.setTitle("续费任务：学员课时不足");
+            task.setContent(content + (classId != null ? "（班级id=" + classId + "）" : ""));
+            task.setRelatedId(attendanceId);
+            notificationService.sendOnce(admin.getId(), task,
+                    "RENEWAL_TASK:" + admin.getId() + ":" + attendanceId);
+        }
+    }
+
+    /**
+     * 结课考勤待补录预警（P1）：通知教务/超管生成待办，提醒补录缺勤学员考勤。
+     * 去重键按天，避免同一天多次触发。
+     */
+    public void notifyAttendancePending(Long lessonId, LocalDate lessonDate, List<String> missingNames) {
+        if (lessonId == null) return;
+        String names = missingNames == null || missingNames.isEmpty()
+                ? "部分学员" : String.join("、", missingNames);
+        String content = NotificationTemplates.format(NotificationTemplates.ATTENDANCE_PENDING,
+                lessonDate != null ? lessonDate : "该", names);
+        List<User> admins = userMapper.selectList(
+                new LambdaQueryWrapper<User>()
+                        .eq(User::getStatus, 1)
+                        .in(User::getRoleCode, "SUPER_ADMIN", "EDU_ADMIN"));
+        for (User admin : admins) {
+            sendOnce(admin.getId(), "ATTENDANCE_PENDING", "结课考勤待补录", content, lessonId);
         }
     }
 

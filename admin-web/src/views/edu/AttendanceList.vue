@@ -22,6 +22,11 @@
           <el-table-column prop="deductLessons" label="扣课时" width="80" />
           <el-table-column prop="checkTime" label="考勤时间" width="170" sortable="custom" />
           <el-table-column prop="remark" label="备注" min-width="120" />
+          <el-table-column label="操作" width="110" fixed="right">
+            <template #default="{ row }">
+              <el-button link type="primary" @click="showParentContact(row)">联系家长</el-button>
+            </template>
+          </el-table-column>
         </el-table>
         <el-pagination
           v-model:current-page="pageNum" :total="total" v-model:page-size="pageSize"
@@ -153,6 +158,25 @@
       </template>
     </el-dialog>
 
+    <!-- 联系家长：管理端按学员读取绑定家长姓名与电话 -->
+    <el-dialog v-model="contactVisible" title="联系家长" width="420px" destroy-on-close>
+      <div v-loading="contactLoading">
+        <el-descriptions :column="1" border size="small" style="margin-bottom: 12px">
+          <el-descriptions-item label="学员">{{ contactStudent?.studentName || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="课次">{{ contactStudent?.lessonInfo || '-' }}</el-descriptions-item>
+        </el-descriptions>
+        <el-empty v-if="!contactLoading && contactParents.length === 0" description="该学员暂未绑定家长联系方式" :image-size="70" />
+        <div v-else>
+          <div v-for="p in contactParents" :key="p.parentUserId" class="contact-row">
+            <span class="contact-name">
+              {{ p.realName || p.username || '家长' }}<span v-if="p.relation" class="contact-relation">（{{ p.relation }}）</span>
+            </span>
+            <span class="contact-phone">{{ p.phone || '未留电话' }}</span>
+          </div>
+        </div>
+      </div>
+    </el-dialog>
+
     <!-- 新增考勤弹窗 -->
     <el-dialog v-model="dialogVisible" title="新增考勤记录" width="500px">
       <el-form :model="form" label-width="80px">
@@ -219,8 +243,9 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { Plus } from '@element-plus/icons-vue'
 import { attendanceApi, scheduleApi, studentApi, leaveRequestApi, classApi, makeupApi } from '@/api/edu'
+import { showError } from '@/utils/error'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import type { Attendance, ClassStudent, LeaveRequest, ScheduleLesson, Student } from '@/types'
+import type { Attendance, ClassStudent, LeaveRequest, ParentBinding, ScheduleLesson, Student } from '@/types'
 
 // ─── 考勤管理 ───
 const activeTab = ref('attendance')
@@ -246,8 +271,30 @@ const studentList = ref<Student[]>([])
 const allStudents = ref<Student[]>([])
 const form = ref({ lessonId: null as number | null, studentId: null as number | null, status: 1, remark: '' })
 
+// ─── 联系家长 ───
+const contactVisible = ref(false)
+const contactLoading = ref(false)
+const contactStudent = ref<Attendance | null>(null)
+const contactParents = ref<ParentBinding[]>([])
+
+async function showParentContact(row: Attendance) {
+  contactStudent.value = row
+  contactParents.value = []
+  contactVisible.value = true
+  if (!row.studentId) return
+  contactLoading.value = true
+  try {
+    const res = await studentApi.listParents(row.studentId)
+    contactParents.value = res.data || []
+  } catch (e) {
+    showError(e, '加载家长联系方式失败')
+  } finally {
+    contactLoading.value = false
+  }
+}
+
 function statusType(s: number) { return s === 1 ? 'success' : s === 2 ? 'warning' : s === 3 ? 'info' : 'danger' }
-function statusText(s: number) { return { 1: '到课', 2: '迟到', 3: '请假', 4: '缺勤' }[s] || s }
+function statusText(s: number) { return { 1: '到课', 2: '迟到', 3: '请假', 4: '缺勤', 5: '已作废' }[s] || s }
 
 function scheduleOptionLabel(s: ScheduleLesson): string {
   const cn = s.className || ''
@@ -313,6 +360,23 @@ function showAddDialog() {
   dialogVisible.value = true
   // 确保下拉数据已加载
   if (scheduleList.value.length === 0) loadOptions()
+}
+
+/**
+ * 薪资页「去补录」入口：带 ?lessonId= 跳转时直接打开新增考勤弹窗并预选课次。
+ * 历史课次可能不在首页下拉里，先按 id 补齐选项。
+ */
+async function openAddDialogForLesson(lessonId: number) {
+  if (!scheduleList.value.some((s) => s.id === lessonId)) {
+    try {
+      const res = await scheduleApi.getById(lessonId)
+      if (res.data) scheduleList.value.push(res.data)
+    } catch {
+      /* 课次不存在/无权限时保持下拉为空，用户可手动选择 */
+    }
+  }
+  showAddDialog()
+  form.value.lessonId = lessonId
 }
 
 async function handleSubmit() {
@@ -397,17 +461,18 @@ watch(activeTab, (val) => {
 })
 
 // ─── 通用 ───
-function showError(e: unknown, msg: string) {
-  const err = e as { response?: { data?: { message?: string } }; message?: string } | null
-  const detail = err?.response?.data?.message || err?.message || ''
-  ElMessage.error(detail ? `${msg}: ${detail}` : msg)
-}
+// showError 统一取自 utils/error：拦截器已弹出的错误带 handled 标记，避免二次提示
 
-onMounted(() => {
+onMounted(async () => {
   // 待办工作台跳转携带 ?tab=leaveAudit：直接落到「请假审核」页签
   // ?. 防御：单测环境无 router 插件时 useRoute() 返回 undefined，不能让挂载崩溃
-  if (useRoute()?.query?.tab === 'leaveAudit') activeTab.value = 'leaveAudit'
-  loadOptions(); loadData()
+  const route = useRoute()
+  if (route?.query?.tab === 'leaveAudit') activeTab.value = 'leaveAudit'
+  await loadOptions()
+  loadData()
+  // 薪资页「去补录」跳转携带 ?lessonId=：直接打开新增考勤弹窗
+  const lessonId = Number(route?.query?.lessonId)
+  if (Number.isFinite(lessonId) && lessonId > 0) openAddDialogForLesson(lessonId)
 })
 
 // ==================== 补课管理（V18） ====================
@@ -500,4 +565,9 @@ watch(activeTab, (tab) => {
 .page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px }
 .page-header h3 { margin: 0 }
 .deduct-rule { color: var(--el-text-color-secondary); font-size: 13px }
+.contact-row { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--el-border-color-lighter); }
+.contact-row:last-child { border-bottom: none; }
+.contact-name { font-size: 14px; color: var(--el-text-color-primary); }
+.contact-relation { color: var(--el-text-color-secondary); font-size: 12px; }
+.contact-phone { font-size: 14px; color: var(--el-color-primary); }
 </style>

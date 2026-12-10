@@ -114,7 +114,9 @@ public class ExamController {
                 Notification n = new Notification();
                 n.setType("EXAM_NOTICE");
                 n.setTitle("考级报名通知");
-                n.setContent("学员已报名" + examName + "考级");
+                // 项目名可能已含「考级」（如“中央音乐学院钢琴考级”），避免出现“考级考级”
+                String examSuffix = examName.contains("考级") ? "" : "考级";
+                n.setContent("学员已报名" + examName + examSuffix);
                 n.setRelatedId(signup.getId());
                 notificationService.sendToUsers(parentUserIds, n);
             }
@@ -132,6 +134,16 @@ public class ExamController {
     }
 
     /**
+     * 撤销考级报名（软删除）。已录入成绩或已发证会被 409 拦截并说明原因。
+     */
+    @DeleteMapping("/signups/{id}")
+    @RequirePermission({"menu:exam"})
+    public Result<Void> cancelExamSignup(@PathVariable Long id) {
+        examService.cancelExamSignup(id);
+        return Result.success();
+    }
+
+    /**
      * 颁发/更换电子证书：录入证书编号与证书文件（/api/files/ 上传路径，至少一项），
      * 状态置为 3-已发证并记录发证时间；随后通知学员绑定的家长（异常隔离）。
      * 请求体：{ certificateNo?, certificateFileUrl? }
@@ -146,12 +158,5 @@ public class ExamController {
         // issueCertificate 为 @Transactional，返回即 commit；通知失败仅记日志
         parentNotifyService.notifyExamCertIssued(issued);
         return Result.success(issued);
-    }
-
-    @GetMapping("/archives")
-    public Result<PageResult<ExamSignup>> listArchives(PageQuery query) {
-        return Result.success(PageResult.of(examService.pageArchives(
-                (int) query.getPageNum(), (int) query.getPageSize(),
-                query.getKeyword())));
     }
 }

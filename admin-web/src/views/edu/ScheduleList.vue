@@ -39,6 +39,7 @@
         <template #default="{ row }">
           <el-tag v-if="row.status===1" type="warning">待上课</el-tag>
           <el-tag v-else-if="row.status===2" type="success">已完成</el-tag>
+          <el-tag v-if="row.status===2 && row.attendancePending===1" type="warning" size="small" style="margin-left:4px">待补录</el-tag>
           <el-tag v-else-if="row.status===3" type="info">已取消</el-tag>
           <template v-else-if="row.status===4">
             <el-tag type="danger">已调课</el-tag>
@@ -46,11 +47,14 @@
           </template>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="130" fixed="right">
+      <el-table-column label="操作" width="200" fixed="right">
         <template #default="{ row }">
           <div style="display: flex; gap: 4px; white-space: nowrap; align-items: center">
             <el-tooltip :content="row.status !== 1 ? '仅待上课课次可编辑' : ''" :disabled="row.status === 1">
               <el-button size="small" :disabled="row.status !== 1" @click="openDialog(row)">编辑</el-button>
+            </el-tooltip>
+            <el-tooltip :content="row.status !== 1 ? '仅待上课课次可结课' : ''" :disabled="row.status === 1">
+              <el-button size="small" type="success" :disabled="row.status !== 1" @click="handleComplete(row)">结课</el-button>
             </el-tooltip>
             <el-tooltip :content="row.status !== 1 ? '仅待上课课次可删除' : ''" :disabled="row.status === 1">
               <el-button size="small" type="danger" :disabled="row.status !== 1" @click="handleDelete(row)">删除</el-button>
@@ -367,6 +371,19 @@ async function handleSave() {
   } catch (e) {
     showError(e, isEdit.value ? '更新失败' : '创建失败')
   } finally { saving.value = false }
+}
+
+async function handleComplete(row: ScheduleLesson) {
+  try {
+    await ElMessageBox.confirm('确认该课次已完成？结课后将计入教师薪资与课时统计。', '确认结课', { type: 'warning' })
+  } catch { return }
+  try {
+    await scheduleApi.complete(row.id!)
+    ElMessage.success('已确认结课')
+    loadData()
+  } catch (e) {
+    showError(e, '结课失败')
+  }
 }
 
 async function handleDelete(row: ScheduleLesson) {

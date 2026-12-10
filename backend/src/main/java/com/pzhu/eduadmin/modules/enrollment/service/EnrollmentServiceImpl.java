@@ -200,6 +200,16 @@ public class EnrollmentServiceImpl implements EnrollmentService {
             if (classGroup.getStatus() == null || classGroup.getStatus() != 1) {
                 throw new BusinessException(409, "该班级未开放，无法报名");
             }
+            // 班级容量校验：与缴费/转班口径一致，避免线索转正绕过容量限制
+            if (classGroup.getMaxStudentCount() != null && classGroup.getMaxStudentCount() > 0) {
+                Long activeCount = classStudentMapper.selectCount(
+                        new LambdaQueryWrapper<ClassStudent>()
+                                .eq(ClassStudent::getClassId, enrollment.getClassId())
+                                .eq(ClassStudent::getStatus, 1));
+                if (activeCount >= classGroup.getMaxStudentCount()) {
+                    throw new BusinessException(409, "该班级已满员（" + classGroup.getMaxStudentCount() + "人），无法报名");
+                }
+            }
         }
 
         // 时间冲突检测：检查学员已报名班级与目标班级是否存在排课时间重叠

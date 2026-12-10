@@ -667,15 +667,18 @@ public class StudentServiceImpl implements StudentService {
         if (updated == 0) {
             throw new BusinessException(409, "学员状态已变更，请刷新后重试");
         }
-        // 顺延带有效期的课时账户（未过期账户 expire_date 整体后移；乐观锁 @Version 防并发）
-        if (days > 0) {
-            List<com.pzhu.eduadmin.modules.finance.entity.LessonAccount> accounts = lessonAccountMapper.selectList(
-                    new LambdaQueryWrapper<com.pzhu.eduadmin.modules.finance.entity.LessonAccount>()
-                            .eq(com.pzhu.eduadmin.modules.finance.entity.LessonAccount::getStudentId, studentId)
-                            .isNotNull(com.pzhu.eduadmin.modules.finance.entity.LessonAccount::getExpireDate)
-                            .ge(com.pzhu.eduadmin.modules.finance.entity.LessonAccount::getExpireDate, today));
-            for (com.pzhu.eduadmin.modules.finance.entity.LessonAccount account : accounts) {
-                account.setExpireDate(account.getExpireDate().plusDays(days));
+        // 顺延带有效期的课时账户：未过期账户在有效期上后移；
+        // 停课期间已过期的账户从今天起重新起算，否则复课后仍处于过期状态无法扣课。
+        List<com.pzhu.eduadmin.modules.finance.entity.LessonAccount> accounts = lessonAccountMapper.selectList(
+                new LambdaQueryWrapper<com.pzhu.eduadmin.modules.finance.entity.LessonAccount>()
+                        .eq(com.pzhu.eduadmin.modules.finance.entity.LessonAccount::getStudentId, studentId)
+                        .isNotNull(com.pzhu.eduadmin.modules.finance.entity.LessonAccount::getExpireDate));
+        for (com.pzhu.eduadmin.modules.finance.entity.LessonAccount account : accounts) {
+            java.time.LocalDate base = account.getExpireDate().isAfter(today)
+                    ? account.getExpireDate() : today;
+            java.time.LocalDate newExpire = base.plusDays(Math.max(days, 0));
+            if (!newExpire.equals(account.getExpireDate())) {
+                account.setExpireDate(newExpire);
                 lessonAccountMapper.updateById(account);
             }
         }

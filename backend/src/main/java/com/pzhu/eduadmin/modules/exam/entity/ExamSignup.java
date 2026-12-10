@@ -22,7 +22,7 @@ public class ExamSignup {
 
     private String certificateNo;
 
-    /** 1=已报名, 2=已通过, 3=未通过 */
+    /** 1=已报名, 2=已考试, 3=已发证（与 sql/schema.sql 及前端文案一致） */
     private Integer status;
 
     /** 考级项目名称（不持久化） */

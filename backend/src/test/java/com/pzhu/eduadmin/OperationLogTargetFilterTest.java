@@ -46,7 +46,7 @@ class OperationLogTargetFilterTest {
     @Test
     @DisplayName("logAs：显式 operatorId/operatorName 快照")
     void logAs_writesSnapshot() {
-        OperationLogServiceImpl service = new OperationLogServiceImpl(operationLogMapper);
+        OperationLogServiceImpl service = new OperationLogServiceImpl(operationLogMapper, userMapper);
 
         service.logAs(0L, "ghost", "登录认证", "用户登录失败", "USER", null);
 
@@ -57,6 +57,34 @@ class OperationLogTargetFilterTest {
         assertThat(log.getOperatorName()).isEqualTo("ghost");
         assertThat(log.getTargetType()).isEqualTo("USER");
         assertThat(log.getTargetId()).isNull();
+    }
+
+    @Test
+    @DisplayName("logAs：operatorName 为空时按 operatorId 回查用户名")
+    void logAs_fillsNameFromUserWhenMissing() {
+        com.pzhu.eduadmin.modules.user.entity.User user = new com.pzhu.eduadmin.modules.user.entity.User();
+        user.setId(1L);
+        user.setUsername("admin");
+        when(userMapper.selectById(1L)).thenReturn(user);
+
+        OperationLogServiceImpl service = new OperationLogServiceImpl(operationLogMapper, userMapper);
+        service.logAs(1L, null, "系统参数", "更新参数", null, null);
+
+        ArgumentCaptor<OperationLog> captor = ArgumentCaptor.forClass(OperationLog.class);
+        verify(operationLogMapper).insert(captor.capture());
+        assertThat(captor.getValue().getOperatorName()).isEqualTo("admin");
+    }
+
+    @Test
+    @DisplayName("logAs：无用户上下文时兜底记为 system")
+    void logAs_fallsBackToSystem() {
+        OperationLogServiceImpl service = new OperationLogServiceImpl(operationLogMapper, userMapper);
+
+        service.logAs(0L, null, "定时任务", "自动结课", null, null);
+
+        ArgumentCaptor<OperationLog> captor = ArgumentCaptor.forClass(OperationLog.class);
+        verify(operationLogMapper).insert(captor.capture());
+        assertThat(captor.getValue().getOperatorName()).isEqualTo("system");
     }
 
     @Test
@@ -74,7 +102,7 @@ class OperationLogTargetFilterTest {
         when(operationLogMapper.selectPage(any(Page.class), any(LambdaQueryWrapper.class))).thenReturn(page);
 
         StatisticsServiceImpl service = new StatisticsServiceImpl(
-                null, null, operationLogMapper, null, userMapper,
+                null, operationLogMapper, null, userMapper,
                 null, null, null, null, null, null, null, null, null);
         Page<OperationLog> result = service.pageOperationLogs(1, 10, null, null, null,
                 null, null, "USER", 5L);

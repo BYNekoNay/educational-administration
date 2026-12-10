@@ -44,7 +44,8 @@
               </view>
             </view>
             <view v-if="lesson.status === 1" class="cell-footer">
-              <view class="cell-arrow"></view>
+              <button v-if="isStarted(lesson)" class="complete-btn" @click.stop="completeLesson(lesson)">确认结课</button>
+              <view v-else class="cell-arrow"></view>
             </view>
           </view>
         </view>
@@ -96,6 +97,32 @@ function onLessonClick(lesson) {
   uni.navigateTo({ url: '/pages/teacher/attendance' })
 }
 
+// 课次开始后才允许教师确认结课
+function isStarted(lesson) {
+  if (!lesson.lessonDate) return false
+  const time = lesson.startTime || '00:00:00'
+  return new Date(`${lesson.lessonDate}T${time}`) <= new Date()
+}
+
+async function completeLesson(lesson) {
+  const res = await new Promise((resolve) => {
+    uni.showModal({
+      title: '确认结课',
+      content: '结课后该课次将计入已完成课时与薪资核算，确定吗？',
+      success: (r) => resolve(r.confirm),
+      fail: () => resolve(false)
+    })
+  })
+  if (!res) return
+  try {
+    await api({ url: `/api/teacher/lessons/${lesson.id}/complete`, method: 'POST' })
+    uni.showToast({ title: '已确认结课', icon: 'success' })
+    fetchSchedule()
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '结课失败'), icon: 'none' })
+  }
+}
+
 onMounted(fetchSchedule)
 </script>
 
@@ -133,6 +160,18 @@ onMounted(fetchSchedule)
   font-size: 24rpx;
   color: #8C7E74;
 }
+.complete-btn {
+  margin: 0;
+  padding: 0 24rpx;
+  height: 56rpx;
+  line-height: 56rpx;
+  font-size: 22rpx;
+  color: #0E7490;
+  background: #E6F7FA;
+  border-radius: 28rpx;
+  border: none;
+}
+.complete-btn::after { border: none; }
 
 .day-group-today {
   background: linear-gradient(180deg, rgba(14,116,144,0.06), rgba(14,116,144,0));

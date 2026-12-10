@@ -7,11 +7,11 @@
     <view class="stats-row">
       <view class="stat-card">
         <text class="stat-value">{{ stats.mainLessons }}</text>
-        <text class="stat-label">本月授课</text>
+        <text class="stat-label">已排课时</text>
       </view>
       <view class="stat-card">
         <text class="stat-value">{{ stats.subLessons }}</text>
-        <text class="stat-label">代课课时</text>
+        <text class="stat-label">已完成课时</text>
       </view>
       <view class="stat-card">
         <text class="stat-value">{{ stats.attendanceRate }}%</text>
@@ -83,8 +83,8 @@ onMounted(async () => {
   try {
     const overviewRes = await api({ url: '/api/teacher/statistics' })
     const overview = overviewRes.data || {}
-    stats.mainLessons = overview.thisMonth?.lessonCount || 0
-    stats.subLessons = overview.substituteCount || 0
+    stats.mainLessons = overview.thisMonth?.scheduledLessonCount ?? overview.thisMonth?.lessonCount ?? 0
+    stats.subLessons = overview.thisMonth?.completedLessonCount ?? 0
     stats.attendanceRate = Math.round((overview.attendanceRate || 0) * 100)
     stats.completionRate = Math.round((overview.completionRate || 0) * 100)
   } catch (e) {

@@ -17,14 +17,21 @@ import com.pzhu.eduadmin.modules.course.entity.ClassStudent;
 import com.pzhu.eduadmin.modules.course.mapper.ClassGroupMapper;
 import com.pzhu.eduadmin.modules.course.mapper.ClassStudentMapper;
 import com.pzhu.eduadmin.modules.course.mapper.CourseMapper;
+import com.pzhu.eduadmin.modules.enrollment.service.EnrollmentContractGuard;
 import com.pzhu.eduadmin.modules.finance.entity.LessonAccount;
 import com.pzhu.eduadmin.modules.finance.entity.LessonFlow;
 import com.pzhu.eduadmin.modules.finance.mapper.LessonAccountMapper;
 import com.pzhu.eduadmin.modules.finance.mapper.LessonFlowMapper;
+import com.pzhu.eduadmin.modules.notification.entity.Notification;
+import com.pzhu.eduadmin.modules.notification.service.NotificationService;
+import com.pzhu.eduadmin.modules.notification.service.ReminderService;
+import com.pzhu.eduadmin.modules.salary.entity.TeacherSalary;
+import com.pzhu.eduadmin.modules.salary.mapper.TeacherSalaryMapper;
 import com.pzhu.eduadmin.modules.schedule.entity.Classroom;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
 import com.pzhu.eduadmin.modules.schedule.mapper.ClassroomMapper;
 import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
+import com.pzhu.eduadmin.modules.schedule.service.LessonCompletionService;
 import com.pzhu.eduadmin.common.EntityNameResolver;
 import com.pzhu.eduadmin.modules.statistics.service.OperationLogService;
 import com.pzhu.eduadmin.modules.student.entity.Student;
@@ -34,14 +41,18 @@ import com.pzhu.eduadmin.modules.user.mapper.UserMapper;
 import com.pzhu.eduadmin.security.CurrentUserHolder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.YearMonth;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -68,6 +79,25 @@ public class AttendanceServiceImpl implements AttendanceService {
     private final EntityNameResolver nameResolver;
     private final StudentMapper studentMapper;
     private final UserMapper userMapper;
+
+    /** 提醒服务为可选依赖，便于单元测试；生产环境由 Spring 注入。 */
+    @Autowired(required = false)
+    private ReminderService reminderService;
+
+    /** 结课考勤待补录评估（可选依赖，避免与排课模块产生测试耦合）。 */
+    @Autowired(required = false)
+    private LessonCompletionService lessonCompletionService;
+
+    /** 薪资复核提醒（可选依赖）。 */
+    @Autowired(required = false)
+    private TeacherSalaryMapper teacherSalaryMapper;
+
+    @Autowired(required = false)
+    private NotificationService notificationService;
+
+    /** 合同强约束（开关默认关闭；单测环境为 null 时跳过）。 */
+    @Autowired(required = false)
+    private EnrollmentContractGuard contractGuard;
 
     private static final Map<String, SFunction<Attendance, ?>> ATTENDANCE_SORT_MAP = Map.of(
             "id", Attendance::getId,
@@ -197,10 +227,19 @@ public class AttendanceServiceImpl implements AttendanceService {
                     && record.getDeductLessons() != null
                     && record.getDeductLessons().compareTo(BigDecimal.ZERO) > 0) {
                 reverseDeduct(record);
-                // 标记该记录已回冲：将 deductLessons 置零，防止重复回冲
-                record.setDeductLessons(BigDecimal.ZERO);
-                attendanceMapper.updateById(record);
                 reversed++;
+            }
+            // 原课次调课/代课后整体作废：显式标记 status=5（已作废），统计口径自动排除；
+            // 同时清空应扣/欠费，避免残留欠费计入应收账龄。
+            if (record.getStatus() != null && record.getStatus() != 5) {
+                record.setStatus(5);
+                record.setDeductLessons(BigDecimal.ZERO);
+                record.setRequiredLessons(BigDecimal.ZERO);
+                record.setArrearLessons(BigDecimal.ZERO);
+                if (record.getRemark() == null || record.getRemark().isBlank()) {
+                    record.setRemark("调课/代课，原考勤作废");
+                }
+                attendanceMapper.updateById(record);
             }
         }
         log.info("调课审批回冲考勤扣减完成：lessonId={}, operatorId={}, 回冲记录数={}",
@@ -256,6 +295,14 @@ public class AttendanceServiceImpl implements AttendanceService {
             throw new BusinessException(409, "该学员未在此班级报名，无法考勤");
         }
 
+        // 1.3 合同强约束：开启后未签署报名合同不允许记到课/上课
+        if (contractGuard != null) {
+            ClassGroup contractClass = classGroupMapper.selectById(lesson.getClassId());
+            if (contractClass != null) {
+                contractGuard.assertStudentSigned(attendance.getStudentId(), contractClass.getCourseId());
+            }
+        }
+
         // 2. 去重：同一课次同一学员已有考勤记录 → 先回冲旧扣减，再更新
         Attendance existing = attendanceMapper.selectOne(
                 new LambdaQueryWrapper<Attendance>()
@@ -275,6 +322,7 @@ public class AttendanceServiceImpl implements AttendanceService {
                     && (attendance.getStatus() == 1 || attendance.getStatus() == 2)) {
                 throw new BusinessException(409, "该学员已通过请假审批，不可覆盖为到课/迟到；请先撤销请假审批");
             }
+            Integer oldStatus = existing.getStatus();
             reverseDeduct(existing);
             // 直接更新现有记录
             existing.setStatus(attendance.getStatus());
@@ -283,6 +331,11 @@ public class AttendanceServiceImpl implements AttendanceService {
             if (attendance.getRemark() != null) existing.setRemark(attendance.getRemark());
             attendanceMapper.updateById(existing);
             attendance.setId(existing.getId());
+            // 考勤改判可能影响已确认/已发放的教师薪资月份 → 提示财务待复核
+            if (!Objects.equals(oldStatus, attendance.getStatus())) {
+                notifySalaryReview(lesson, existing.getId(), oldStatus,
+                        attendance.getStatus(), attendance.getStudentId());
+            }
         } else {
             // 3. 保存考勤
             if (attendance.getCheckTime() == null) attendance.setCheckTime(LocalDateTime.now());
@@ -318,6 +371,23 @@ public class AttendanceServiceImpl implements AttendanceService {
         // 4. 计算课时扣减（到课/迟到均扣）
         if (attendance.getStatus() == 1 || attendance.getStatus() == 2) {
             deductLessons(attendance, lesson);
+        } else {
+            // 请假/缺勤不扣课时：清空应扣/欠费口径，避免历史欠费残留
+            attendance.setRequiredLessons(BigDecimal.ZERO);
+            attendance.setArrearLessons(BigDecimal.ZERO);
+            updateLessonAccountingFields(attendance);
+        }
+
+        // 5. 考勤全部提交后自动结课（P0）
+        tryAutoCompleteLesson(lesson);
+
+        // 5.1 已结课课次：重新评估考勤是否补齐（补齐后清除「待补录」标记，不重复提醒）
+        if (lessonCompletionService != null && Integer.valueOf(2).equals(lesson.getStatus())) {
+            try {
+                lessonCompletionService.evaluateAttendancePending(lesson, false);
+            } catch (Exception e) {
+                log.warn("考勤待补录状态刷新失败, lessonId={}", lesson.getId(), e);
+            }
         }
 
         // 操作日志（日志失败不应回滚考勤事务）
@@ -580,7 +650,7 @@ public class AttendanceServiceImpl implements AttendanceService {
     /** 扣减课时 */
     private void deductLessons(Attendance attendance, ScheduleLesson lesson) {
         BigDecimal deduct = attendance.getDeductLessons();
-        if (BigDecimal.ZERO.compareTo(deduct) >= 0) return;
+        if (deduct == null || BigDecimal.ZERO.compareTo(deduct) >= 0) return;
 
         // 停课学员保护（V18）：停课期间不消耗课时，禁止提交到课/迟到等扣课时考勤。
         // 请假(3)/缺勤(4)不扣课时不在此拦截范围；管理员应先为学员办理复课再记到课考勤。
@@ -593,49 +663,183 @@ public class AttendanceServiceImpl implements AttendanceService {
         LessonAccount account = findAccount(attendance.getStudentId(), lesson.getClassId());
         if (account == null) throw new BusinessException(409, "该学员无课时账户，请先充值");
 
-        BigDecimal before = account.getRemainingLessons();
-        if (before.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new BusinessException(409, "课时余额为0，无法扣减，请先续费");
+        // 课时账户过期保护：过期后不再自动扣课，需续费/复课延期后再扣。
+        // 回冲（reverseDeduct）不经过本方法，因此历史冲销与请假回退不受影响。
+        if (account.getExpireDate() != null && account.getExpireDate().isBefore(LocalDate.now())) {
+            throw new BusinessException(409,
+                    "课时账户已于 " + account.getExpireDate() + " 过期，无法扣课，请先续费或办理复课延期");
         }
 
-        // 余额不足时最多扣到0
+        BigDecimal before = account.getRemainingLessons() == null ? BigDecimal.ZERO : account.getRemainingLessons();
         BigDecimal actualDeduct = before.compareTo(deduct) >= 0 ? deduct : before;
-        if (before.compareTo(deduct) < 0) {
-            log.warn("考勤扣课时余额不足：studentId={}, lessonId={}, 请求扣减={}, 实际扣减={}",
-                    attendance.getStudentId(), attendance.getLessonId(), deduct, actualDeduct);
-        }
-        // CAS 中纳入 version 校验并递增，防止与财务模块 updateById 并发时丢失更新
-        int rows = lessonAccountMapper.update(null,
-                new LambdaUpdateWrapper<LessonAccount>()
-                        .eq(LessonAccount::getId, account.getId())
-                        .eq(LessonAccount::getRemainingLessons, before)
-                        .eq(LessonAccount::getVersion, account.getVersion())
-                        .set(LessonAccount::getRemainingLessons, before.subtract(actualDeduct))
-                        .set(LessonAccount::getVersion, account.getVersion() + 1));
-        if (rows == 0) throw new BusinessException(409, "课时账户更新冲突，请重试");
+        BigDecimal arrear = deduct.subtract(actualDeduct);
+        BigDecimal after = before.subtract(actualDeduct);
 
-        // 将实际扣减数回写考勤记录，防止回冲时按请求数多退课时
-        if (actualDeduct.compareTo(deduct) != 0) {
-            attendance.setDeductLessons(actualDeduct);
-            attendanceMapper.update(null,
-                    new LambdaUpdateWrapper<Attendance>()
-                            .eq(Attendance::getId, attendance.getId())
-                            .set(Attendance::getDeductLessons, actualDeduct));
+        attendance.setRequiredLessons(deduct);
+        attendance.setArrearLessons(arrear);
+        // 将实际扣减数/欠费回写考勤记录，防止回冲时按请求数多退课时
+        attendance.setDeductLessons(actualDeduct);
+        updateLessonAccountingFields(attendance);
+
+        if (actualDeduct.compareTo(BigDecimal.ZERO) > 0) {
+            // CAS 中纳入 version 校验并递增，防止与财务模块 updateById 并发时丢失更新
+            int rows = lessonAccountMapper.update(null,
+                    new LambdaUpdateWrapper<LessonAccount>()
+                            .eq(LessonAccount::getId, account.getId())
+                            .eq(LessonAccount::getRemainingLessons, before)
+                            .eq(LessonAccount::getVersion, account.getVersion())
+                            .set(LessonAccount::getRemainingLessons, after)
+                            .set(LessonAccount::getVersion, account.getVersion() + 1));
+            if (rows == 0) throw new BusinessException(409, "课时账户更新冲突，请重试");
+
+            // 写流水（欠费只记录应扣/实扣/欠费，不产生虚假的余额变动）
+            LessonFlow flow = new LessonFlow();
+            flow.setAccountId(account.getId());
+            flow.setStudentId(attendance.getStudentId());
+            flow.setLessonId(attendance.getLessonId());
+            flow.setSourceType(2); // 考勤消费
+            flow.setSourceId(attendance.getId());
+            flow.setChangeAmount(actualDeduct.negate());
+            flow.setChangeType(2); // 减少
+            flow.setBeforeBalance(before);
+            flow.setAfterBalance(after);
+            flow.setRemark(arrear.compareTo(BigDecimal.ZERO) > 0 ? "课时不足，扣至0并记欠费" : "正常考勤扣课时");
+            lessonFlowMapper.insert(flow);
         }
 
-        // 写流水
-        LessonFlow flow = new LessonFlow();
-        flow.setAccountId(account.getId());
-        flow.setStudentId(attendance.getStudentId());
-        flow.setLessonId(attendance.getLessonId());
-        flow.setSourceType(2); // 考勤消费
-        flow.setSourceId(attendance.getId());
-        flow.setChangeAmount(actualDeduct.negate());
-        flow.setChangeType(2); // 减少
-        flow.setBeforeBalance(before);
-        flow.setAfterBalance(before.subtract(actualDeduct));
-        flow.setRemark(before.compareTo(deduct) < 0 ? "课时不足，扣至0" : "正常考勤扣课时");
-        lessonFlowMapper.insert(flow);
+        // 余额 ≤ 阈值（含 0）立即提醒续费
+        if (reminderService != null) {
+            BigDecimal threshold = reminderService.getLowBalanceThreshold();
+            if (after.compareTo(threshold) <= 0) {
+                runAfterCommit(() -> reminderService.notifyLowBalance(account, after));
+            }
+        }
+        // 课时不足：落欠费 + 生成续费任务/家长通知
+        if (arrear.compareTo(BigDecimal.ZERO) > 0 && reminderService != null) {
+            BigDecimal finalArrear = arrear;
+            BigDecimal finalActual = actualDeduct;
+            runAfterCommit(() -> reminderService.notifyLessonArrear(
+                    attendance.getStudentId(), lesson.getClassId(), deduct, finalActual, finalArrear, attendance.getId()));
+        }
+    }
+
+    /** 回写考勤的应扣/实扣/欠费字段。 */
+    private void updateLessonAccountingFields(Attendance attendance) {
+        if (attendance.getId() == null) return;
+        attendanceMapper.update(null,
+                new LambdaUpdateWrapper<Attendance>()
+                        .eq(Attendance::getId, attendance.getId())
+                        .set(Attendance::getDeductLessons,
+                                attendance.getDeductLessons() == null ? BigDecimal.ZERO : attendance.getDeductLessons())
+                        .set(Attendance::getRequiredLessons,
+                                attendance.getRequiredLessons() == null ? BigDecimal.ZERO : attendance.getRequiredLessons())
+                        .set(Attendance::getArrearLessons,
+                                attendance.getArrearLessons() == null ? BigDecimal.ZERO : attendance.getArrearLessons()));
+    }
+
+    /**
+     * 考勤全部提交后自动结课：班级当前活跃学员均已产生考勤记录时，课次状态 1 → 2。
+     * 该规则只提升状态，不会把已完成课次改回待上课。
+     */
+    private void tryAutoCompleteLesson(ScheduleLesson lesson) {
+        if (lesson == null || !Integer.valueOf(1).equals(lesson.getStatus())) return;
+        List<ClassStudent> activeStudents = classStudentMapper.selectList(
+                new LambdaQueryWrapper<ClassStudent>()
+                        .eq(ClassStudent::getClassId, lesson.getClassId())
+                        .eq(ClassStudent::getStatus, 1));
+        if (activeStudents.isEmpty()) return;
+        Set<Long> activeIds = activeStudents.stream()
+                .map(ClassStudent::getStudentId).filter(Objects::nonNull).collect(Collectors.toSet());
+        if (activeIds.isEmpty()) return;
+        List<Attendance> records = attendanceMapper.selectList(
+                new LambdaQueryWrapper<Attendance>()
+                        .eq(Attendance::getLessonId, lesson.getId())
+                        .in(Attendance::getStudentId, activeIds));
+        Set<Long> checkedIds = records.stream()
+                .map(Attendance::getStudentId).filter(Objects::nonNull).collect(Collectors.toSet());
+        if (!checkedIds.containsAll(activeIds)) return;
+        int rows = scheduleLessonMapper.update(null,
+                new LambdaUpdateWrapper<ScheduleLesson>()
+                        .eq(ScheduleLesson::getId, lesson.getId())
+                        .eq(ScheduleLesson::getStatus, 1)
+                        .set(ScheduleLesson::getStatus, 2));
+        if (rows > 0) {
+            lesson.setStatus(2);
+            log.info("考勤全部提交，课次自动结课：lessonId={}", lesson.getId());
+        }
+    }
+
+    /**
+     * 考勤改判影响已确认(2)/已发放(3)薪资月份时，向财务/超管生成「薪资待复核」待办。
+     * 仅在状态真正变化时触发，通知在事务提交后发送。
+     */
+    private void notifySalaryReview(ScheduleLesson lesson, Long attendanceId, Integer oldStatus,
+                                    Integer newStatus, Long studentId) {
+        if (teacherSalaryMapper == null || notificationService == null || lesson == null
+                || lesson.getTeacherId() == null || lesson.getLessonDate() == null) {
+            return;
+        }
+        String month = YearMonth.from(lesson.getLessonDate()).toString();
+        List<TeacherSalary> salaries = teacherSalaryMapper.selectList(
+                new LambdaQueryWrapper<TeacherSalary>()
+                        .eq(TeacherSalary::getTeacherId, lesson.getTeacherId())
+                        .eq(TeacherSalary::getSalaryMonth, month)
+                        .in(TeacherSalary::getStatus, 2, 3));
+        if (salaries.isEmpty()) return;
+        TeacherSalary salary = salaries.get(0);
+        String studentName = nameResolver.getStudentName(studentId);
+        String content = "课次 " + lesson.getLessonDate() + " 的考勤已改判（学员 " + studentName
+                + "：" + attendanceStatusLabel(oldStatus) + " → " + attendanceStatusLabel(newStatus)
+                + "）。该教师 " + month + " 薪资已确认/已发放，请复核课次统计与薪资。";
+        final String dedupe = "SALARY_REVIEW:" + salary.getId() + ":" + attendanceId + ":" + newStatus;
+        List<User> receivers = userMapper.selectList(new LambdaQueryWrapper<User>()
+                .eq(User::getStatus, 1)
+                .in(User::getRoleCode, "SUPER_ADMIN", "FINANCE", "EDU_ADMIN"));
+        runAfterCommit(() -> {
+            for (User receiver : receivers) {
+                Notification notification = new Notification();
+                notification.setUserId(receiver.getId());
+                notification.setType("SALARY_REVIEW");
+                notification.setTitle("教师薪资待复核");
+                notification.setContent(content);
+                notification.setRelatedId(lesson.getId());
+                notificationService.sendOnce(receiver.getId(), notification,
+                        dedupe + ":" + receiver.getId());
+            }
+        });
+    }
+
+    private String attendanceStatusLabel(Integer status) {
+        if (status == null) return "未考勤";
+        return switch (status) {
+            case 1 -> "到课";
+            case 2 -> "迟到";
+            case 3 -> "请假";
+            case 4 -> "缺勤";
+            case 5 -> "已作废";
+            default -> String.valueOf(status);
+        };
+    }
+
+    /** 事务提交后执行提醒，避免通知先于数据提交产生幽灵消息。 */
+    private void runAfterCommit(Runnable action) {        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    try {
+                        action.run();
+                    } catch (Exception e) {
+                        log.warn("考勤扣课后的提醒发送失败", e);
+                    }
+                }
+            });
+        } else {
+            try {
+                action.run();
+            } catch (Exception e) {
+                log.warn("考勤扣课后的提醒发送失败", e);
+            }
+        }
     }
 
     /** 根据 studentId 和 classId 查找课时账户 */

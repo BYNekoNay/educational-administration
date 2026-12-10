@@ -6,6 +6,9 @@ import com.pzhu.eduadmin.modules.notification.channel.NotificationChannelDispatc
 import com.pzhu.eduadmin.modules.notification.channel.OutboundEnvelope;
 import com.pzhu.eduadmin.modules.notification.entity.Notification;
 import com.pzhu.eduadmin.modules.notification.mapper.NotificationMapper;
+import com.pzhu.eduadmin.modules.system.service.SysConfigService;
+import com.pzhu.eduadmin.modules.user.entity.User;
+import com.pzhu.eduadmin.modules.user.mapper.UserMapper;
 import com.pzhu.eduadmin.observability.BusinessMetrics;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -29,6 +32,12 @@ public class NotificationServiceImpl implements NotificationService {
     private final BusinessMetrics businessMetrics;
     private final NotificationChannelDispatcher channelDispatcher;
     private final Map<Long, SseEmitter> emitters = new ConcurrentHashMap<>();
+
+    /** 外发通道配置与接收人手机号回填（可选依赖，便于单测）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SysConfigService sysConfigService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private UserMapper userMapper;
 
     /** 心跳周期配置项（毫秒），默认 25s；低于 60s 的 nginx read 超时即可被刷新 */
     public static final String HEARTBEAT_MS_PROPERTY = "${app.notification.sse.heartbeat-ms:25000}";
@@ -103,20 +112,38 @@ public class NotificationServiceImpl implements NotificationService {
             if (channelDispatcher == null) {
                 return;
             }
+            String channelType = resolveOutboundChannel();
+            if (channelType == null || "NONE".equalsIgnoreCase(channelType)) {
+                return;
+            }
+            // 回填接收人手机号（家长/教师），外发通道据此触达；未维护手机号时仍保留站内通知
+            String phone = null;
+            if (userMapper != null) {
+                User user = userMapper.selectById(userId);
+                phone = user != null ? user.getPhone() : null;
+            }
             channelDispatcher.dispatch(OutboundEnvelope.builder()
                     .userId(userId)
-                    .phone(null)
+                    .phone(phone)
                     .title(notification.getTitle())
                     .content(notification.getContent())
                     .type(notification.getType())
                     .relatedId(notification.getRelatedId())
                     .dedupeKey(notification.getDedupeKey())
-                    // 站内入库已由本类完成，此处信封代表"可外发"的触达（本期为 SMS）
-                    .channelType("SMS")
+                    // 通道类型来自系统参数：NONE/SMS/WECHAT；无真实凭据时由模拟通道明确标注 [模拟]
+                    .channelType(channelType)
                     .build());
         } catch (Exception e) {
             log.warn("通知外发派发失败，已忽略: userId={}", userId, e);
         }
+    }
+
+    /** 外发通道配置：默认 SMS；未配置/异常时退回 SMS（模拟通道会标注 [模拟]）。 */
+    private String resolveOutboundChannel() {
+        if (sysConfigService == null) {
+            return "SMS";
+        }
+        return sysConfigService.getString("notification.outbound_channel", "SMS");
     }
 
     // ==================== SSE 心跳 ====================

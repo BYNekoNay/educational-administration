@@ -32,9 +32,25 @@ public interface SalaryService {
     TeacherSalary calculateSalary(String salaryMonth, Long teacherId, BigDecimal bonusAmount);
 
     /**
+     * 薪资核算前校验：返回该月已完成但没有任何有效考勤（1-4）的课次。
+     * 非空时核算会被阻断，除非显式 force=true 强制继续。
+     */
+    TeacherSalary calculateSalary(String salaryMonth, Long teacherId, BigDecimal bonusAmount, boolean force);
+
+    /**
+     * 列出该月「已完成但无有效考勤」的课次（teacherId 为空时返回全部教师）。
+     */
+    java.util.List<Map<String, Object>> listAttendanceGaps(String salaryMonth, Long teacherId);
+
+    /**
      * 一键结算指定月份的所有教师薪资。返回汇总：成功/失败条数、合计金额、失败原因列表。
      */
     Map<String, Object> calculateBatchSalary(String salaryMonth, BigDecimal bonusAmount);
+
+    /**
+     * 一键结算（force=true 时忽略无考勤课次的阻断提示）。
+     */
+    Map<String, Object> calculateBatchSalary(String salaryMonth, BigDecimal bonusAmount, boolean force);
 
     TeacherSalary confirmSalary(Long id);
 

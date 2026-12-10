@@ -176,9 +176,35 @@ class StudentLifecycleTest {
         StudentStatusLog log = service.resumeStudent(5L, req, 2L);
 
         assertThat(log.getChangeType()).isEqualTo(2);
-        assertThat(log.getExtendedDays()).isEqualTo(29);
+        // 停课顺延天数按 今天 - 停课开始日 动态计算，避免测试依赖固定自然日
+        long expectedExtendedDays = java.time.temporal.ChronoUnit.DAYS.between(
+                suspendLog.getSuspendStartDate(), LocalDate.now());
+        assertThat(log.getExtendedDays()).isEqualTo((int) expectedExtendedDays);
         assertThat(log.getSuspendEndDate()).isEqualTo(LocalDate.now());
         verify(lessonAccountMapper).updateById(any(LessonAccount.class));
+    }
+
+    @Test
+    @DisplayName("复课：停课期间已过期的账户从今天起顺延，复课后不再处于过期状态")
+    void resume_expiredAccountRestartsFromToday() {
+        when(studentMapper.selectById(5L)).thenReturn(student(2));
+        when(studentMapper.update(any(), any())).thenReturn(1);
+        StudentStatusLog suspendLog = new StudentStatusLog();
+        suspendLog.setChangeType(1);
+        suspendLog.setSuspendStartDate(LocalDate.now().minusDays(20));
+        when(studentStatusLogMapper.selectList(any())).thenReturn(List.of(suspendLog));
+        // 已过期账户：有效期早于今天
+        LessonAccount account = new LessonAccount();
+        account.setId(31L);
+        account.setExpireDate(LocalDate.now().minusMonths(3));
+        account.setVersion(0);
+        when(lessonAccountMapper.selectList(any())).thenReturn(List.of(account));
+        lenient().when(lessonAccountMapper.updateById(any(LessonAccount.class))).thenReturn(1);
+
+        service.resumeStudent(5L, new ResumeRequest(), 2L);
+
+        assertThat(account.getExpireDate()).isEqualTo(LocalDate.now().plusDays(20));
+        assertThat(account.getExpireDate()).isAfterOrEqualTo(LocalDate.now());
     }
 
     @Test

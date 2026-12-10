@@ -105,10 +105,17 @@ export const lessonFlowApi = {
 /** 薪资管理 */
 export const salaryApi = {
   list: (params?: PageParams) => request.get<PageData<TeacherSalary>>('/finance/salaries', { params }),
-  calculate: (data: { salaryMonth: string; teacherId?: number; bonusAmount?: number }) =>
+  calculate: (data: { salaryMonth: string; teacherId?: number; bonusAmount?: number; force?: boolean }) =>
     request.post<TeacherSalary>('/finance/salaries', data),
-  calculateBatch: (data: { salaryMonth: string; bonusAmount?: number }) =>
+  calculateBatch: (data: { salaryMonth: string; bonusAmount?: number; force?: boolean }) =>
     request.post<SalaryBatchResult>('/finance/salaries/calculate-batch', data),
+  /** 核算前检查：已完成但无有效考勤的课次（teacherId 为空返回全部教师） */
+  attendanceGaps: (params: { month: string; teacherId?: number }) =>
+    request.get<Array<{
+      lessonId: number; classId: number; className: string
+      teacherId: number; teacherName: string
+      lessonDate: string; startTime?: string; endTime?: string; substitute?: boolean
+    }>>('/finance/salaries/attendance-gaps', { params }),
   confirm: (id: number) => request.put<TeacherSalary>(`/finance/salaries/${id}/confirm`),
   pay: (id: number) => request.put<TeacherSalary>(`/finance/salaries/${id}/pay`),
   void: (id: number) => request.put<TeacherSalary>(`/finance/salaries/${id}/void`),

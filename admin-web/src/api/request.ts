@@ -47,14 +47,30 @@ instance.interceptors.response.use(
     return data
   },
   (error) => {
-    // HTTP 级 401（备用，如 Spring Security 等框架层返回）
-    if (error.response?.status === 401) {
+    // 后端业务错误现在会同时返回对应 HTTP 状态码（4xx/5xx），响应体仍为 { code, message }。
+    // 这里统一按 body.code 优先判断，保持与 HTTP 200 时代的登录过期/改密/权限提示行为一致。
+    const responseData = error.response?.data
+    const bodyCode = responseData?.code
+    const httpStatus = error.response?.status
+
+    if (httpStatus === 401 || bodyCode === 401) {
       const authStore = useAuthStore()
       authStore.logout()
       window.location.href = '/login'
       return Promise.reject(error)
     }
-    const msg = getErrorMessage(error)
+    if ((httpStatus === 403 || bodyCode === 403) && responseData?.message === 'NEED_CHANGE_PASSWORD') {
+      if (!window.location.pathname.includes('/change-password')) {
+        window.location.href = '/change-password'
+      }
+      return Promise.reject(Object.assign(new Error('请先修改密码'), { handled: true }))
+    }
+    if (httpStatus === 403 || bodyCode === 403) {
+      const message = responseData?.message || '权限不足'
+      ElMessage.error(message)
+      return Promise.reject(Object.assign(new Error(message), { handled: true }))
+    }
+    const msg = responseData?.message || getErrorMessage(error)
     if (msg) {
       ElMessage.error(msg)
       // 标记已提示，避免页面 catch → showError 二次弹

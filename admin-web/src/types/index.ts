@@ -233,6 +233,8 @@ export interface ScheduleLesson {
   endTime: string
   /** 1=待上课，2=已完成，3=已取消，4=已调课 */
   status?: number
+  /** 结课考勤待补录：0-否 1-是 */
+  attendancePending?: number
   sourceLessonId?: number | null
   periodId?: number | null
   periodCount?: number
@@ -265,7 +267,7 @@ export interface Attendance {
   id?: number
   lessonId: number | null
   studentId: number | null
-  /** 1=到课，2=迟到，3=请假，4=缺勤 */
+  /** 1=到课，2=迟到，3=请假，4=缺勤，5=已作废 */
   status?: number
   deductLessons?: number | null
   checkTime?: string | null

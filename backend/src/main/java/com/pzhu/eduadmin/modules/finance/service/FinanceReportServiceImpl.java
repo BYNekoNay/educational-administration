@@ -2,7 +2,11 @@ package com.pzhu.eduadmin.modules.finance.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.pzhu.eduadmin.common.BusinessException;
+import com.pzhu.eduadmin.modules.attendance.entity.Attendance;
+import com.pzhu.eduadmin.modules.attendance.mapper.AttendanceMapper;
+import com.pzhu.eduadmin.modules.course.entity.ClassGroup;
 import com.pzhu.eduadmin.modules.course.entity.Course;
+import com.pzhu.eduadmin.modules.course.mapper.ClassGroupMapper;
 import com.pzhu.eduadmin.modules.course.mapper.CourseMapper;
 import com.pzhu.eduadmin.modules.enrollment.entity.Enrollment;
 import com.pzhu.eduadmin.modules.enrollment.mapper.EnrollmentMapper;
@@ -16,15 +20,19 @@ import com.pzhu.eduadmin.modules.finance.mapper.PromotionRedemptionMapper;
 import com.pzhu.eduadmin.modules.finance.mapper.RefundRecordMapper;
 import com.pzhu.eduadmin.modules.notification.entity.Notification;
 import com.pzhu.eduadmin.modules.notification.mapper.NotificationMapper;
+import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
+import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
 import com.pzhu.eduadmin.modules.statistics.service.OperationLogService;
 import com.pzhu.eduadmin.modules.student.mapper.StudentMapper;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.Font;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.xssf.streaming.SXSSFWorkbook;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -74,6 +82,14 @@ public class FinanceReportServiceImpl implements FinanceReportService {
     private final NotificationMapper notificationMapper;
     private final StudentMapper studentMapper;
     private final OperationLogService operationLogService;
+
+    /** 欠费账龄统计的可选依赖，兼容既有单测；生产由 Spring 注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AttendanceMapper attendanceMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ScheduleLessonMapper scheduleLessonMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ClassGroupMapper classGroupMapper;
 
     // ==================== 日结 / 月结 ====================
 
@@ -226,6 +242,50 @@ public class FinanceReportServiceImpl implements FinanceReportService {
             counts[idx]++;
             amounts[idx] = amounts[idx].add(coursePrice.getOrDefault(e.getCourseId(), BigDecimal.ZERO));
         }
+        // 欠费落账（P1）：考勤欠费课时按课程单价折算金额，按考勤产生时间纳入同一账龄桶
+        int arrearCount = 0;        BigDecimal arrearAmount = BigDecimal.ZERO;
+        if (attendanceMapper != null && scheduleLessonMapper != null && classGroupMapper != null) {
+            List<Attendance> arrears = attendanceMapper.selectList(
+                    new LambdaQueryWrapper<Attendance>()
+                            .gt(Attendance::getArrearLessons, BigDecimal.ZERO)
+                            .orderByAsc(Attendance::getCreateTime));
+            if (!arrears.isEmpty()) {
+                Set<Long> lessonIds = arrears.stream().map(Attendance::getLessonId)
+                        .filter(Objects::nonNull).collect(Collectors.toSet());
+                Map<Long, ScheduleLesson> lessonMap = lessonIds.isEmpty() ? Map.of()
+                        : scheduleLessonMapper.selectBatchIds(lessonIds).stream()
+                                .collect(Collectors.toMap(ScheduleLesson::getId, l -> l, (a, b) -> a));
+                Set<Long> classIds = lessonMap.values().stream().map(ScheduleLesson::getClassId)
+                        .filter(Objects::nonNull).collect(Collectors.toSet());
+                Map<Long, ClassGroup> classMap = classIds.isEmpty() ? Map.of()
+                        : classGroupMapper.selectBatchIds(classIds).stream()
+                                .collect(Collectors.toMap(ClassGroup::getId, c -> c, (a, b) -> a));
+                Set<Long> arrearCourseIds = classMap.values().stream().map(ClassGroup::getCourseId)
+                        .filter(Objects::nonNull).collect(Collectors.toSet());
+                Map<Long, Course> courseMap = arrearCourseIds.isEmpty() ? Map.of()
+                        : courseMapper.selectBatchIds(arrearCourseIds).stream()
+                                .collect(Collectors.toMap(Course::getId, c -> c, (a, b) -> a));
+                for (Attendance a : arrears) {
+                    ScheduleLesson lesson = lessonMap.get(a.getLessonId());
+                    ClassGroup cg = lesson != null ? classMap.get(lesson.getClassId()) : null;
+                    Course course = cg != null ? courseMap.get(cg.getCourseId()) : null;
+                    BigDecimal unitPrice = BigDecimal.ZERO;
+                    if (course != null && course.getPrice() != null
+                            && course.getTotalLessons() != null && course.getTotalLessons() > 0) {
+                        unitPrice = course.getPrice().divide(
+                                BigDecimal.valueOf(course.getTotalLessons()), 4, RoundingMode.HALF_UP);
+                    }
+                    BigDecimal amount = a.getArrearLessons().multiply(unitPrice);
+                    LocalDateTime occurred = a.getCreateTime() != null ? a.getCreateTime() : now;
+                    long waitDays = Math.max(0, ChronoUnit.DAYS.between(occurred, now));
+                    int idx = waitDays <= 3 ? 0 : waitDays <= 7 ? 1 : waitDays <= 15 ? 2 : waitDays <= 30 ? 3 : 4;
+                    counts[idx]++;
+                    amounts[idx] = amounts[idx].add(amount);
+                    arrearCount++;
+                    arrearAmount = arrearAmount.add(amount);
+                }
+            }
+        }
         List<Map<String, Object>> buckets = new ArrayList<>();
         for (int i = 0; i < bucketNames.length; i++) {
             Map<String, Object> item = new LinkedHashMap<>();
@@ -238,8 +298,11 @@ public class FinanceReportServiceImpl implements FinanceReportService {
                 .setScale(2, RoundingMode.HALF_UP);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("status", 2);
-        result.put("totalCount", pending.size());
+        result.put("totalCount", pending.size() + arrearCount);
         result.put("totalAmount", totalAmount);
+        result.put("enrollmentCount", pending.size());
+        result.put("arrearCount", arrearCount);
+        result.put("arrearAmount", arrearAmount.setScale(2, RoundingMode.HALF_UP));
         result.put("buckets", buckets);
         return result;
     }
@@ -343,7 +406,9 @@ public class FinanceReportServiceImpl implements FinanceReportService {
     // ==================== 流式导出 ====================
 
     @Override
-    @Transactional(readOnly = true)
+    // 导出末尾会写审计日志，不能声明 readOnly=true，否则 MySQL 连接拒绝 insert
+    // （Connection is read-only）。导出以只读查询为主，但审计写入需要读写事务。
+    @Transactional
     public void exportReconciliation(HttpServletResponse response, String month) throws IOException {
         if (month == null || month.isBlank()) {
             throw new BusinessException(400, "month 不能为空，格式 yyyy-MM");
@@ -420,6 +485,7 @@ public class FinanceReportServiceImpl implements FinanceReportService {
     }
 
     private void writePaymentRows(Sheet sheet, int[] rowIndex, LocalDateTime start, LocalDateTime end) {
+        CellStyle moneyStyle = numberStyle(sheet.getWorkbook(), "0.00");
         long lastId = 0;
         while (true) {
             List<PaymentRecord> batch = paymentRecordMapper.selectList(
@@ -442,9 +508,14 @@ public class FinanceReportServiceImpl implements FinanceReportService {
                 row.createCell(1).setCellValue(Integer.valueOf(2).equals(p.getPayCategory()) ? "续费" : "新报");
                 row.createCell(2).setCellValue(studentNames.getOrDefault(p.getStudentId(), ""));
                 row.createCell(3).setCellValue(courseNames.getOrDefault(p.getCourseId(), ""));
-                row.createCell(4).setCellValue(nz(p.getOriginalAmount()).doubleValue());
-                row.createCell(5).setCellValue(nz(p.getDiscountAmount()).doubleValue());
-                row.createCell(6).setCellValue(nz(p.getAmount()).doubleValue());
+                for (int col = 4; col <= 6; col++) {
+                    Cell cell = row.createCell(col);
+                    double value = col == 4 ? nz(p.getOriginalAmount()).doubleValue()
+                            : col == 5 ? nz(p.getDiscountAmount()).doubleValue()
+                            : nz(p.getAmount()).doubleValue();
+                    cell.setCellValue(value);
+                    cell.setCellStyle(moneyStyle);
+                }
                 row.createCell(7).setCellValue(payMethodLabel(p.getPayType()));
                 row.createCell(8).setCellValue(p.getPayTime() != null ? p.getPayTime().toString() : "");
                 lastId = p.getId();
@@ -453,6 +524,7 @@ public class FinanceReportServiceImpl implements FinanceReportService {
     }
 
     private void writeRefundRows(Sheet sheet, int[] rowIndex, LocalDate start, LocalDate end) {
+        CellStyle moneyStyle = numberStyle(sheet.getWorkbook(), "0.00");
         long lastId = 0;
         while (true) {
             List<RefundRecord> batch = refundRecordMapper.selectList(
@@ -481,9 +553,11 @@ public class FinanceReportServiceImpl implements FinanceReportService {
                 row.createCell(2).setCellValue(studentNames.getOrDefault(r.getStudentId(), ""));
                 Long courseId = enrollmentCourse.get(r.getEnrollmentId());
                 row.createCell(3).setCellValue(courseId != null ? courseNames.getOrDefault(courseId, "") : "");
-                row.createCell(4).setCellValue(0);
-                row.createCell(5).setCellValue(0);
-                row.createCell(6).setCellValue(nz(r.getAmount()).negate().doubleValue());
+                for (int col = 4; col <= 6; col++) {
+                    Cell cell = row.createCell(col);
+                    cell.setCellValue(col == 6 ? nz(r.getAmount()).negate().doubleValue() : 0);
+                    cell.setCellStyle(moneyStyle);
+                }
                 row.createCell(7).setCellValue("退费");
                 LocalDateTime time = effectiveAuditTime(r);
                 row.createCell(8).setCellValue(time != null ? time.toString() : "");
@@ -515,6 +589,13 @@ public class FinanceReportServiceImpl implements FinanceReportService {
         Font font = wb.createFont();
         font.setBold(true);
         style.setFont(font);
+        return style;
+    }
+
+    /** 金额列统一 0.00 两位小数，避免 Excel 显示 2400 或浮点尾差 */
+    private CellStyle numberStyle(Workbook wb, String pattern) {
+        CellStyle style = wb.createCellStyle();
+        style.setDataFormat(wb.createDataFormat().getFormat(pattern));
         return style;
     }
 

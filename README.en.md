@@ -151,12 +151,12 @@ npx vitest run
 ### Acceptance tests
 
 ```bash
-bash scripts/acceptance_test.sh
+bash deploy/acceptance_test.sh http://localhost:8080
 ```
 
 All five-role 32 authorized endpoints + 6 unauthorized-access rejections pass.
 
-See `docs/acceptance-matrix-2026-07-19.md` and `docs/ui-test-report-final-2026-09-10.md` (69 browser-automation acceptance cases). Historical layered test reports are in `docs/archive/test-reports/`.
+See `docs/archive/test-reports/acceptance-matrix-2026-07-19.md` and `docs/archive/test-reports/ui-test-report-final-2026-09-10.md` (69 browser-automation acceptance cases). Historical layered test reports are in `docs/archive/test-reports/`.
 
 ## Project Structure
 

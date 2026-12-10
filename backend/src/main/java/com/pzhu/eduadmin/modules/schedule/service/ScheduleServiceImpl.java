@@ -83,6 +83,10 @@ public class ScheduleServiceImpl implements ScheduleService {
     @Autowired
     private SubstituteExecutor substituteExecutor;
 
+    /** 合同强约束（可选依赖，默认关闭；单测环境为 null 时跳过）。 */
+    @Autowired(required = false)
+    private com.pzhu.eduadmin.modules.enrollment.service.EnrollmentContractGuard contractGuard;
+
     private ClassroomService classroomService() {
         if (classroomService == null) {
             classroomService = new ClassroomServiceImpl(
@@ -283,6 +287,8 @@ public class ScheduleServiceImpl implements ScheduleService {
         classroomService().validateClassroomExists(lesson.getClassroomId());
         // 教室容量必须容纳班级上限，否则排了也只能坐一半人
         validateClassroomCapacity(lesson.getClassId(), lesson.getClassroomId());
+        // 合同强约束：开启后未签署报名合同的学员所在班级不允许开班/排课
+        assertClassContracts(lesson.getClassId());
         List<String> conflicts = scheduleConflictService.checkConflict(lesson);
         if (!conflicts.isEmpty()) {
             throw new BusinessException(409, "排课冲突：" + String.join("；", conflicts));
@@ -298,6 +304,18 @@ public class ScheduleServiceImpl implements ScheduleService {
      * <p>只在班级与教室都能查到时校验：单测里部分用例未 mock classGroupMapper，
      * 查出 null 时直接放行，避免 NPE 干扰既有断言。</p>
      */
+    /** 合同强约束：班级所属课程存在未签署合同的活跃学员时禁止开班/排课（开关默认关闭）。 */
+    private void assertClassContracts(Long classId) {
+        if (contractGuard == null || classId == null) {
+            return;
+        }
+        ClassGroup cg = classGroupMapper.selectById(classId);
+        if (cg == null) {
+            return;
+        }
+        contractGuard.assertClassSigned(classId, cg.getCourseId());
+    }
+
     private void validateClassroomCapacity(Long classId, Long classroomId) {
         if (classId == null || classroomId == null) {
             return;
@@ -354,20 +372,56 @@ public class ScheduleServiceImpl implements ScheduleService {
         // 加载现有记录并合并非 null 字段，确保部分更新时冲突检测使用完整数据
         ScheduleLesson existing = scheduleLessonMapper.selectById(lesson.getId());
         if (existing == null) throw new BusinessException(404, "课次不存在或已删除");
-        // 仅允许编辑待上课（status=1）课次。已完成（status=2）课次可能已产生考勤扣减，
-        // 其冲销路径按课次当前 classId 定位课时账户，若此时修改 classId/teacherId 会导致
-        // 后续请假/调课冲销回退到错误课程的账户（资金串账）。状态变更请走调课/取消专用流程。
-        if (existing.getStatus() != null && existing.getStatus() != 1) {
-            throw new BusinessException(409, "仅待上课课次可编辑，已完成/已调课课次请使用调课/取消流程");
+
+        // 已取消(3)/已调课(4)为终态，不通过普通编辑回退，避免绕过调课/取消专用流程。
+        if (existing.getStatus() != null && (existing.getStatus() == 3 || existing.getStatus() == 4)) {
+            throw new BusinessException(409, "已取消/已调课课次不可编辑，请使用调课/补排流程");
         }
+
+        // 有效考勤：状态 1-4 均视为已产生有效考勤记录。
+        List<Attendance> lessonAttendances = attendanceService.getByLessonId(lesson.getId());
+        boolean hasAttendance = lessonAttendances != null && !lessonAttendances.isEmpty();
+
+        Integer targetStatus = lesson.getStatus();
+        if (targetStatus != null) {
+            if (targetStatus < 1 || targetStatus > 3) {
+                throw new BusinessException(400, "课次状态仅支持 1-待上课、2-已完成、3-已取消；调课请走调课流程");
+            }
+            if (hasAttendance && targetStatus != 2) {
+                throw new BusinessException(409, "该课次已产生有效考勤，只能保持/确认为已完成，不能改为待上课或已取消");
+            }
+        }
+
+        if (hasAttendance) {
+            // 已产生考勤的历史课次禁止改动排课要素：考勤冲销按课次当前 classId 定位账户，
+            // 改班级/教师/时间会导致回冲串账或考勤与实际上课事实不一致。
+            boolean fieldChanged = differs(lesson.getLessonDate(), existing.getLessonDate())
+                    || differs(lesson.getStartTime(), existing.getStartTime())
+                    || differs(lesson.getEndTime(), existing.getEndTime())
+                    || differs(lesson.getTeacherId(), existing.getTeacherId())
+                    || differs(lesson.getClassroomId(), existing.getClassroomId())
+                    || differs(lesson.getClassId(), existing.getClassId());
+            if (fieldChanged) {
+                throw new BusinessException(409, "该课次已产生有效考勤，排课信息不可修改（仅可确认结课）");
+            }
+            if (targetStatus != null) {
+                existing.setStatus(2);
+            }
+            scheduleLessonMapper.updateById(existing);
+            ScheduleLesson updated = scheduleLessonMapper.selectById(lesson.getId());
+            if (targetStatus != null && targetStatus == 2) {
+                notifyLessonTeacher(updated, "SCHEDULE_CHANGE", "课次已确认结课");
+            }
+            return updated;
+        }
+
         if (lesson.getLessonDate() != null) existing.setLessonDate(lesson.getLessonDate());
         if (lesson.getStartTime() != null) existing.setStartTime(lesson.getStartTime());
         if (lesson.getEndTime() != null) existing.setEndTime(lesson.getEndTime());
         if (lesson.getTeacherId() != null) existing.setTeacherId(lesson.getTeacherId());
         if (lesson.getClassroomId() != null) existing.setClassroomId(lesson.getClassroomId());
         if (lesson.getClassId() != null) existing.setClassId(lesson.getClassId());
-        // 不接受客户端覆盖 status。状态变更必须走调课/取消专用流程（含考勤冲销），
-        // 直接置 status=4/2 会绕过冲销导致课时账户不一致，非法值还会污染 status IN (1,2) 过滤。
+        if (targetStatus != null) existing.setStatus(targetStatus);
 
         // 变更教室时校验新教室存在（仅当请求携带 classroomId，避免误伤引用已删除教室的历史课次）
         if (lesson.getClassroomId() != null) {
@@ -390,6 +444,10 @@ public class ScheduleServiceImpl implements ScheduleService {
         ScheduleLesson updated = scheduleLessonMapper.selectById(lesson.getId());
         notifyLessonTeacher(updated, "SCHEDULE_CHANGE", "课次已更新");
         return updated;
+    }
+
+    private boolean differs(Object requested, Object current) {
+        return requested != null && !java.util.Objects.equals(requested, current);
     }
 
     @Override
@@ -452,6 +510,8 @@ public class ScheduleServiceImpl implements ScheduleService {
             }
             // 教室容量校验（与单条创建同口径）
             validateClassroomCapacity(lesson.getClassId(), lesson.getClassroomId());
+            // 合同强约束：与单条创建同口径
+            assertClassContracts(lesson.getClassId());
         }
 
         // Check intra-batch conflicts (pairwise, before DB insertion)

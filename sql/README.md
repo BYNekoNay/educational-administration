@@ -6,11 +6,14 @@
 
 | 文件 | 说明 |
 |---|---|
-| `reset.sql` | **完整一键脚本**：DROP 旧库 → 建表 → 填充全量演示数据，单文件直灌 |
-| `schema.sql` | 建表脚本（参考，已合入 reset.sql） |
-| `data.sql` | 初始化数据（参考，已合入 reset.sql） |
-| `migrate_functional_gaps.sql` | 已有数据库增量升级：证书字段、通知表、提醒幂等键及排课事务锁 |
+| `reset.sql` | **全新库一键脚本**：DROP 旧库 → 建表 → 填充全量演示数据，单文件直灌（仅用于空库/演示库） |
+| `schema.sql` | 建表脚本（参考，已合入 reset.sql；仅用于全新库） |
+| `data.sql` | 初始化数据（参考，已合入 reset.sql；仅用于全新库） |
+| `demo-2026-10-revenue.sql` | 演示用营收数据脚本 |
+| `verify_high_value_invariants.sql` | 高价值业务不变量校验 |
 | `reset-all.ps1` | Windows PowerShell 快捷方式（效果与直灌 reset.sql 相同） |
+| `archive/migrate_*.sql` | 历史增量脚本（已被 Flyway 迁移取代，仅留存追溯，勿在新环境执行） |
+| `archive/demo/fix_enrollment_status.sql` | 历史数据修复脚本（仅追溯） |
 
 ## 使用方式
 
@@ -24,10 +27,7 @@ PowerShell 也可以用：
 Get-Content sql\reset.sql | mysql -uroot -p123456
 ```
 
-已有数据库不重置数据时执行：
-```bash
-mysql -uroot -p123456 edu_admin < sql/migrate_functional_gaps.sql
-```
+> 说明：`schema.sql`、`data.sql`、`reset.sql` 仅用于**全新库**初始化；已有数据库的结构变更统一由后端 Flyway 迁移（`backend/src/main/resources/db/migration/`）管理，请勿手工执行 `sql/archive/` 下的历史脚本。
 
 ## 初始化账号（密码均为 `123456`，已按 BCrypt 加密存储）
 
@@ -48,3 +48,4 @@ mysql -uroot -p123456 edu_admin < sql/migrate_functional_gaps.sql
 ## 更新记录
 
 - 2026-07-17：`user` 表新增 `version` 列；旧 `reset.sql`（全量副本）替换为引导脚本 + `reset-all.ps1` 一键工具
+- 2026-12-10：`migrate_*.sql` 与 `demo/` 历史脚本移入 `sql/archive/`，明确 `schema.sql` / `data.sql` / `reset.sql` 仅用于全新库

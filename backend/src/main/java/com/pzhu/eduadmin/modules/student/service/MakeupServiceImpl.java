@@ -5,7 +5,9 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.pzhu.eduadmin.common.BusinessException;
 import com.pzhu.eduadmin.common.EntityNameResolver;
+import com.pzhu.eduadmin.modules.attendance.entity.Attendance;
 import com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest;
+import com.pzhu.eduadmin.modules.attendance.mapper.AttendanceMapper;
 import com.pzhu.eduadmin.modules.attendance.mapper.LeaveRequestMapper;
 import com.pzhu.eduadmin.modules.course.entity.ClassGroup;
 import com.pzhu.eduadmin.modules.course.entity.ClassStudent;
@@ -29,6 +31,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -58,6 +61,10 @@ public class MakeupServiceImpl implements MakeupService {
     private final ClassStudentMapper classStudentMapper;
     private final ParentStudentMapper parentStudentMapper;
     private final EntityNameResolver nameResolver;
+
+    /** 补课完成后写入到课记录（不扣课时），纳入家长考勤/出勤率/画像；测试环境可缺省。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AttendanceMapper attendanceMapper;
 
     private static final int STATUS_PENDING = 0;
     private static final int STATUS_COMPLETED = 1;
@@ -218,10 +225,51 @@ public class MakeupServiceImpl implements MakeupService {
             throw new BusinessException(409, "补课状态已变更，请刷新后重试");
         }
         // 课时口径：请假(3)在考勤口径中不扣课时，补课完成不做课时增减，避免二次扣课
+        recordMakeupAttendance(makeup);
         makeup.setStatus(STATUS_COMPLETED);
         makeup.setCompletedAt(LocalDateTime.now());
         makeup.setCompletedBy(operatorId);
         return toVOs(List.of(makeup)).get(0);
+    }
+
+    /**
+     * 补课完成时为目标课次写一条「到课但不扣课时」的考勤记录。
+     * 插班补课学员通常不在目标班级，不能走考勤提交（有在班校验），因此直接落库；
+     * 若目标课次已存在该学员的考勤则不覆盖（以现场点名为准）。
+     */
+    private void recordMakeupAttendance(MakeupLesson makeup) {
+        if (attendanceMapper == null || makeup.getTargetScheduleId() == null) return;
+        Attendance existing = attendanceMapper.selectOne(new LambdaQueryWrapper<Attendance>()
+                .eq(Attendance::getLessonId, makeup.getTargetScheduleId())
+                .eq(Attendance::getStudentId, makeup.getStudentId()));
+        if (existing != null) {
+            // 目标课次可能已被请假审批预置为 status=3（同一天全班的请假记录）。
+            // 补课完成说明学员实际到课：把该记录改为到课且不扣课时。
+            if (existing.getStatus() != null && existing.getStatus() == 3) {
+                existing.setStatus(1);
+                existing.setDeductLessons(BigDecimal.ZERO);
+                existing.setRequiredLessons(BigDecimal.ZERO);
+                existing.setArrearLessons(BigDecimal.ZERO);
+                existing.setCheckTime(LocalDateTime.now());
+                existing.setRemark("补课到课（不扣课时）");
+                attendanceMapper.updateById(existing);
+            }
+            return;
+        }
+        Attendance record = new Attendance();
+        record.setLessonId(makeup.getTargetScheduleId());
+        record.setStudentId(makeup.getStudentId());
+        record.setStatus(1);
+        record.setDeductLessons(BigDecimal.ZERO);
+        record.setRequiredLessons(BigDecimal.ZERO);
+        record.setArrearLessons(BigDecimal.ZERO);
+        record.setCheckTime(LocalDateTime.now());
+        record.setRemark("补课到课（不扣课时）");
+        try {
+            attendanceMapper.insert(record);
+        } catch (DuplicateKeyException ignored) {
+            // 并发下已由其他请求写入同课次考勤，忽略
+        }
     }
 
     @Override

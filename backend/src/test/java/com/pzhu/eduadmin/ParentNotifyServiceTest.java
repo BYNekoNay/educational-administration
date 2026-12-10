@@ -36,6 +36,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
@@ -240,6 +241,23 @@ class ParentNotifyServiceTest {
                 contains("EXAM_CERT:202:"));
         verify(notificationService).sendOnce(eq(9L), any(Notification.class),
                 eq("EXAM_CERT:202:9"));
+    }
+
+    @Test
+    @DisplayName("考级发证：项目名已含「考级」时不重复拼接")
+    void notifyExamCertIssued_avoidsDuplicateExamWord() {
+        ExamSignup signup = new ExamSignup();
+        signup.setId(203L);
+        signup.setStudentId(5L);
+        signup.setExamName("钢琴考级");
+        signup.setCertificateNo("MZ2026-YJ-002");
+
+        service.notifyExamCertIssued(signup);
+
+        verify(notificationService).sendOnce(eq(9L), argThat(n ->
+                n.getContent().contains("「钢琴考级」证书已颁发")
+                        && !n.getContent().contains("考级考级")),
+                eq("EXAM_CERT:203:9"));
     }
 
     // ==================== 退费审核 ====================

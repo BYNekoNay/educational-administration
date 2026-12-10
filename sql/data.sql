@@ -648,7 +648,7 @@ INSERT INTO `attendance` (lesson_id, student_id, status, deduct_lessons, check_t
 -- 班级10：陈浩宇
 INSERT INTO `attendance` (lesson_id, student_id, status, deduct_lessons, check_time, remark) VALUES
 (10, 10, 1, 1, '2026-07-17 10:00:00', '到课'),
-(25, 10, 4, 1, '2026-07-24 10:00:00', '缺勤，未请假');
+(25, 10, 4, 0, '2026-07-24 10:00:00', '缺勤，未请假');
 
 -- 班级11：赵雨萱+黄思源
 INSERT INTO `attendance` (lesson_id, student_id, status, deduct_lessons, check_time, remark) VALUES
@@ -661,6 +661,10 @@ INSERT INTO `attendance` (lesson_id, student_id, status, deduct_lessons, check_t
 INSERT INTO `attendance` (lesson_id, student_id, status, deduct_lessons, check_time, remark) VALUES
 (12, 12, 1, 1, '2026-07-18 14:45:00', '到课，表演欲强'),
 (27, 12, 1, 1, '2026-07-25 14:45:00', '到课');
+
+-- 历史考勤 required_lessons 回填：应扣课时与已记录扣减一致（幂等）
+UPDATE `attendance` SET required_lessons = deduct_lessons
+WHERE is_deleted = 0 AND required_lessons = 0 AND deduct_lessons > 0;
 
 -- ------------------------------------------------------------
 -- 16. 课时流水 - 考勤消耗（基于以上24条考勤，流水需与账户余额一致）
@@ -712,10 +716,10 @@ INSERT INTO `lesson_flow` (account_id, student_id, lesson_id, source_type, sourc
 (9, 9, 9,  3, 9,  -1, 2, 20, 19, '考勤扣减-声乐I班第1次'),
 (9, 9, 24, 3, 24, -1, 2, 19, 18, '考勤扣减-声乐I班第2次');
 
--- account 10 (student 10, course 10, 16→14): 到课1次+缺勤1次(仍扣)
+-- account 10 (student 10, course 10, 16→15): 到课1次；缺勤不扣课时
+-- 后退费扣减 -2：15→14→12（缺失的 15→14 在退费流水前以人工调整补记，保证流水链连续）
 INSERT INTO `lesson_flow` (account_id, student_id, lesson_id, source_type, source_id, change_amount, change_type, before_balance, after_balance, remark) VALUES
-(10, 10, 10, 3, 10, -1, 2, 16, 15, '考勤扣减-主持J班第1次'),
-(10, 10, 25, 3, 25, -1, 2, 15, 14, '考勤扣减-主持J班第2次(缺勤)');
+(10, 10, 10, 3, 10, -1, 2, 16, 15, '考勤扣减-主持J班第1次');
 
 -- account 11 (student 11, course 11, 24→22): 2次
 INSERT INTO `lesson_flow` (account_id, student_id, lesson_id, source_type, source_id, change_amount, change_type, before_balance, after_balance, remark) VALUES
@@ -741,6 +745,16 @@ INSERT INTO `lesson_flow` (account_id, student_id, lesson_id, source_type, sourc
 INSERT INTO `lesson_flow` (account_id, student_id, lesson_id, source_type, source_id, change_amount, change_type, before_balance, after_balance, remark) VALUES
 (15, 4, 11, 3, 11, -1, 2, 24, 23, '考勤扣减-素描K班第1次(加报)'),
 (15, 4, 26, 3, 26, -1, 2, 23, 22, '考勤扣减-素描K班第2次(加报)');
+
+-- 统一考勤消费流水口径（V28）：source_type=2，source_id=attendance.id
+UPDATE `lesson_flow`
+SET source_type = 2
+WHERE change_type = 2 AND source_type = 3 AND remark LIKE '考勤扣减%';
+
+UPDATE `lesson_flow` lf
+JOIN `attendance` a ON a.lesson_id = lf.lesson_id AND a.student_id = lf.student_id
+SET lf.source_id = a.id
+WHERE lf.change_type = 2 AND lf.source_type = 2 AND lf.remark LIKE '考勤扣减%';
 
 -- ------------------------------------------------------------
 -- 16.5. 教师可授课程（teacher_course，与 salary_rule 独立）
@@ -841,6 +855,8 @@ INSERT INTO `refund_record` (id, student_id, payment_record_id, enrollment_id, a
 
 -- 退费对应的课时扣减流水（已通过的退费需扣减余额）
 INSERT INTO `lesson_flow` (account_id, student_id, lesson_id, source_type, source_id, change_amount, change_type, before_balance, after_balance, remark) VALUES
+-- 历史流水校正：account 10 原链 16→15 后直接 15→13，补记缺失的 1 课时扣减，保持 16→15→14→12 连续
+(10, 10, NULL, 5, NULL, -1, 4, 15, 14, '历史数据校正-补齐主持J班缺失的1课时扣减'),
 (5,  5,  NULL, 2, 2,  -2, 3, 18, 16, '退费扣减课时-水彩E班(已通过)'),
 (3,  3,  NULL, 2, 3,  -2, 3, 23, 21, '退费扣减课时-舞蹈C班(已通过)'),
 (9,  9,  NULL, 2, 6,  -2, 3, 18, 16, '退费扣减课时-声乐I班(已通过)'),
@@ -1060,22 +1076,22 @@ INSERT INTO `statistics_snapshot` (stat_date, stat_type, stat_value, extra_json)
 -- 29. 操作日志（15条）
 -- ------------------------------------------------------------
 
-INSERT INTO `operation_log` (operator_id, module, operation, ip, create_time) VALUES
-(1,  'user',      '创建教务账号 edu2',           '192.168.1.100', '2026-07-08 09:00:00'),
-(1,  'user',      '创建财务账号 finance2',        '192.168.1.100', '2026-07-08 09:05:00'),
-(2,  'course',    '新增课程：少儿水彩画班',        '192.168.1.101', '2026-07-08 10:00:00'),
-(2,  'course',    '新增课程：芭蕾舞基础班',        '192.168.1.101', '2026-07-08 10:10:00'),
-(2,  'class',     '创建班级：书法暑假D班',        '192.168.1.101', '2026-07-08 14:00:00'),
-(2,  'class',     '创建班级：水彩画暑假E班',      '192.168.1.101', '2026-07-08 14:15:00'),
-(2,  'enrollment', '审核通过报名ID=4（学生4→书法）', '192.168.1.101','2026-07-09 09:00:00'),
-(12, 'enrollment', '审核通过报名ID=6（学生6→钢琴考级）', '192.168.1.102','2026-07-09 09:30:00'),
-(13, 'enrollment', '审核通过报名ID=12（学生12→朗诵）', '192.168.1.103','2026-07-09 10:00:00'),
-(3,  'finance',   '收费确认 payment_id=1（2400元）', '192.168.1.104', '2026-07-08 10:00:00'),
-(14, 'finance',   '收费确认 payment_id=5（2000元）', '192.168.1.105', '2026-07-09 09:30:00'),
-(15, 'finance',   '收费确认 payment_id=7（2800元）', '192.168.1.106', '2026-07-10 09:00:00'),
-(2,  'exam',      '添加考级项目：钢琴考级三级',     '192.168.1.101', '2026-07-10 08:00:00'),
-(2,  'notice',    '发布公告：暑期课程安排通知',     '192.168.1.101', '2026-07-09 09:00:00'),
-(1,  'system',    '系统初始化完成',                '192.168.1.100', '2026-07-08 08:00:00');
+INSERT INTO `operation_log` (operator_id, operator_name, module, operation, ip, create_time) VALUES
+(1,  'admin',    'user',      '创建教务账号 edu2',           '192.168.1.100', '2026-07-08 09:00:00'),
+(1,  'admin',    'user',      '创建财务账号 finance2',        '192.168.1.100', '2026-07-08 09:05:00'),
+(2,  'edu',      'course',    '新增课程：少儿水彩画班',        '192.168.1.101', '2026-07-08 10:00:00'),
+(2,  'edu',      'course',    '新增课程：芭蕾舞基础班',        '192.168.1.101', '2026-07-08 10:10:00'),
+(2,  'edu',      'class',     '创建班级：书法暑假D班',        '192.168.1.101', '2026-07-08 14:00:00'),
+(2,  'edu',      'class',     '创建班级：水彩画暑假E班',      '192.168.1.101', '2026-07-08 14:15:00'),
+(2,  'edu',      'enrollment', '审核通过报名ID=4（学生4→书法）', '192.168.1.101','2026-07-09 09:00:00'),
+(12, 'edu2',     'enrollment', '审核通过报名ID=6（学生6→钢琴考级）', '192.168.1.102','2026-07-09 09:30:00'),
+(13, 'edu3',     'enrollment', '审核通过报名ID=12（学生12→朗诵）', '192.168.1.103','2026-07-09 10:00:00'),
+(3,  'finance',  'finance',   '收费确认 payment_id=1（2400元）', '192.168.1.104', '2026-07-08 10:00:00'),
+(14, 'finance2', 'finance',   '收费确认 payment_id=5（2000元）', '192.168.1.105', '2026-07-09 09:30:00'),
+(15, 'finance3', 'finance',   '收费确认 payment_id=7（2800元）', '192.168.1.106', '2026-07-10 09:00:00'),
+(2,  'edu',      'exam',      '添加考级项目：钢琴考级三级',     '192.168.1.101', '2026-07-10 08:00:00'),
+(2,  'edu',      'notice',    '发布公告：暑期课程安排通知',     '192.168.1.101', '2026-07-09 09:00:00'),
+(1,  'admin',    'system',    '系统初始化完成',                '192.168.1.100', '2026-07-08 08:00:00');
 
 -- ------------------------------------------------------------
 -- 30. 系统菜单（23条，不含已废弃的权限管理）
@@ -1209,6 +1225,23 @@ VALUES
   (25, 25, 3,  10, 16.00, 1920.00, 2, '2026-09-08 09:30:00', 3,  'FINANCE', '续费-素描',     '2026-09-08 09:30:00', '2026-09-08 09:30:00', 0),
   (26, 26, 1,  7,  20.00, 2800.00, 2, '2026-09-15 09:30:00', 14, 'FINANCE', '续费-创意美术', '2026-09-15 09:30:00', '2026-09-15 09:30:00', 0),
   (27, 27, 4,  5,  20.00, 2000.00, 2, '2026-09-22 09:30:00', 15, 'FINANCE', '续费-硬笔书法', '2026-09-22 09:30:00', '2026-09-22 09:30:00', 0);
+
+-- ------------------------------------------------------------
+-- 30.1 续费账户开通流水（与上方续费课时账户一一对应，避免有余额无流水）
+-- ------------------------------------------------------------
+INSERT INTO `lesson_flow` (account_id, student_id, lesson_id, source_type, source_id, change_amount, change_type, before_balance, after_balance, remark, create_time, update_time) VALUES
+(16, 5,  NULL, 1, 16, 24, 1, 0, 24, '续费-美术启蒙-开通课时流水', '2026-10-05 09:30:00', '2026-10-05 09:30:00'),
+(17, 6,  NULL, 1, 17, 24, 1, 0, 24, '续费-中国舞-开通课时流水',   '2026-10-05 10:00:00', '2026-10-05 10:00:00'),
+(18, 7,  NULL, 1, 18, 16, 1, 0, 16, '续费-软笔书法-开通课时流水', '2026-10-06 09:00:00', '2026-10-06 09:00:00'),
+(19, 8,  NULL, 1, 19, 20, 1, 0, 20, '续费-声乐-开通课时流水',     '2026-10-06 10:30:00', '2026-10-06 10:30:00'),
+(20, 9,  NULL, 1, 20, 16, 1, 0, 16, '续费-朗诵表演-开通课时流水', '2026-10-07 14:00:00', '2026-10-07 14:00:00'),
+(21, 10, NULL, 1, 21, 20, 1, 0, 20, '续费-钢琴基础-开通课时流水', '2026-10-08 15:00:00', '2026-10-08 15:00:00'),
+(22, 11, NULL, 1, 22, 16, 1, 0, 16, '续费-拉丁舞-开通课时流水',   '2026-08-12 09:30:00', '2026-08-12 09:30:00'),
+(23, 12, NULL, 1, 23, 20, 1, 0, 20, '续费-创意美术-开通课时流水', '2026-08-18 09:30:00', '2026-08-18 09:30:00'),
+(24, 2,  NULL, 1, 24, 16, 1, 0, 16, '续费-街舞-开通课时流水',     '2026-08-25 09:30:00', '2026-08-25 09:30:00'),
+(25, 3,  NULL, 1, 25, 16, 1, 0, 16, '续费-素描-开通课时流水',     '2026-09-08 09:30:00', '2026-09-08 09:30:00'),
+(26, 1,  NULL, 1, 26, 20, 1, 0, 20, '续费-创意美术-开通课时流水', '2026-09-15 09:30:00', '2026-09-15 09:30:00'),
+(27, 4,  NULL, 1, 27, 20, 1, 0, 20, '续费-硬笔书法-开通课时流水', '2026-09-22 09:30:00', '2026-09-22 09:30:00');
 
 -- ------------------------------------------------------------
 -- 31. 作业提交与批改（演示，V16 homework_submission）
@@ -1489,7 +1522,9 @@ VALUES
   ('reminder.low_lesson_threshold', '3', 'DECIMAL', 'BUSINESS', '低课时预警阈值（节）', 1),
   ('reminder.expiry_warning_days', '7', 'INT', 'BUSINESS', '课时到期提醒提前天数（天）', 1),
   ('reminder.lesson_ahead_max_minutes', '120', 'INT', 'BUSINESS', '上课提醒最远提前分钟数', 1),
-  ('reminder.lesson_ahead_min_minutes', '30', 'INT', 'BUSINESS', '上课提醒最近提前分钟数', 1);
+  ('reminder.lesson_ahead_min_minutes', '30', 'INT', 'BUSINESS', '上课提醒最近提前分钟数', 1),
+  ('notification.outbound_channel', 'SMS', 'STRING', 'BUSINESS', '通知外发通道：NONE/SMS/WECHAT（未配置真实凭据时以 [模拟] 标注）', 1),
+  ('enrollment.contract_required', 'false', 'BOOLEAN', 'BUSINESS', '开启后未签署报名合同禁止排课与上课', 1);
 
 -- 40.2 风险跟进历史流水（学员 1/2/3 各一条，覆盖续费/观察/转班归因）
 INSERT INTO `student_risk_followup_log`

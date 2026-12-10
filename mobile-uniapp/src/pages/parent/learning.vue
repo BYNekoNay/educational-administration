@@ -287,7 +287,7 @@ function onStudentChange(id) {
   loadStatusLogs()
 }
 
-function attStatus(s) { return { 1: '到课', 2: '迟到', 3: '请假', 4: '缺勤' }[s] || s }
+function attStatus(s) { return { 1: '到课', 2: '迟到', 3: '请假', 4: '缺勤', 5: '已作废' }[s] || s }
 function attTagClass(s) { return { 1: 'tag-success', 2: 'tag-warning', 3: 'tag-info', 4: 'tag-danger' }[s] || 'tag-muted' }
 
 async function loadData() {

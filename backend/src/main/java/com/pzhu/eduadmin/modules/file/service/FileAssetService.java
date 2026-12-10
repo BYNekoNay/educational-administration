@@ -47,6 +47,7 @@ public class FileAssetService {
     public static final String BIZ_HOMEWORK_ASSIGN = "HOMEWORK";
     public static final String BIZ_CERTIFICATE = "EXAM_CERTIFICATE";
     public static final String BIZ_CLASS_MOMENT = "CLASS_MOMENT";
+    public static final String BIZ_ENROLLMENT_CONTRACT = "ENROLLMENT_CONTRACT";
 
     private final FileAssetMapper fileAssetMapper;
     private final HomeworkSubmissionMapper homeworkSubmissionMapper;
@@ -57,6 +58,10 @@ public class FileAssetService {
     private final ClassGroupMapper classGroupMapper;
     private final ParentStudentMapper parentStudentMapper;
     private final com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper scheduleLessonMapper;
+
+    /** 合同归属为可选依赖，避免既有单测构造器变更；生产由 Spring 注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.enrollment.mapper.EnrollmentContractMapper enrollmentContractMapper;
 
     /** 上传成功后登记归属（同一 storedName 只登记一次，唯一键兜底） */
     public void register(String storedName, String originalName, String contentType, Long fileSize, Long ownerUserId) {
@@ -188,6 +193,11 @@ public class FileAssetService {
                 return false;
             }
             return isParentOfChildInClass(parentUserId, moment.getClassId());
+        } else if (BIZ_ENROLLMENT_CONTRACT.equals(asset.getBizType()) && enrollmentContractMapper != null) {
+            // 报名合同：家长仅可读自己子女的合同附件
+            com.pzhu.eduadmin.modules.enrollment.entity.EnrollmentContract contract =
+                    enrollmentContractMapper.selectById(asset.getBizId());
+            studentId = contract != null ? contract.getStudentId() : null;
         }
         return studentId != null && isParentOf(parentUserId, studentId);
     }

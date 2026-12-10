@@ -15,6 +15,8 @@ public interface SysConfigService {
 
     BigDecimal getDecimal(String key, BigDecimal defaultValue);
 
+    String getString(String key, String defaultValue);
+
     boolean getBoolean(String key, boolean defaultValue);
 
     SysConfig updateValue(String key, String value, Long operatorId);

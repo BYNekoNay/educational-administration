@@ -8,16 +8,24 @@ import com.pzhu.eduadmin.common.BusinessException;
 import com.pzhu.eduadmin.common.EntityNameResolver;
 import com.pzhu.eduadmin.modules.enrollment.entity.Enrollment;
 import com.pzhu.eduadmin.modules.enrollment.mapper.EnrollmentMapper;
+import com.pzhu.eduadmin.modules.enrollment.service.EnrollmentService;
 import com.pzhu.eduadmin.modules.lead.dto.LeadConvertRequest;
 import com.pzhu.eduadmin.modules.lead.entity.LeadFollowUp;
 import com.pzhu.eduadmin.modules.lead.entity.LeadInfo;
+import com.pzhu.eduadmin.modules.lead.entity.TrialBooking;
 import com.pzhu.eduadmin.modules.lead.mapper.LeadFollowUpMapper;
 import com.pzhu.eduadmin.modules.lead.mapper.LeadInfoMapper;
+import com.pzhu.eduadmin.modules.lead.mapper.TrialBookingMapper;
+import com.pzhu.eduadmin.modules.notification.service.ParentNotifyService;
+import com.pzhu.eduadmin.modules.student.entity.ParentStudent;
 import com.pzhu.eduadmin.modules.student.entity.Student;
+import com.pzhu.eduadmin.modules.student.mapper.ParentStudentMapper;
 import com.pzhu.eduadmin.modules.student.mapper.StudentMapper;
 import com.pzhu.eduadmin.modules.statistics.service.OperationLogService;
+import com.pzhu.eduadmin.modules.user.dto.CreateUserRequest;
 import com.pzhu.eduadmin.modules.user.entity.User;
 import com.pzhu.eduadmin.modules.user.mapper.UserMapper;
+import com.pzhu.eduadmin.modules.user.service.UserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -50,6 +58,11 @@ public class LeadServiceImpl implements LeadService {
     private final EntityNameResolver nameResolver;
     private final UserMapper userMapper;
     private final OperationLogService operationLogService;
+    private final EnrollmentService enrollmentService;
+    private final TrialBookingMapper trialBookingMapper;
+    private final ParentStudentMapper parentStudentMapper;
+    private final ParentNotifyService parentNotifyService;
+    private final UserService userService;
 
     private static final int STATUS_NEW = 0;
     private static final int STATUS_FOLLOWING = 1;
@@ -209,21 +222,24 @@ public class LeadServiceImpl implements LeadService {
         } catch (DuplicateKeyException e) {
             throw new BusinessException(409, "学员创建冲突，请重试");
         }
-        // 3. 可选：同步创建待审核报名（关联意向课程；家长正式报名后再绑定归属）
+
+        // 2.1 解析家长：优先试听预约记录的 parent_user_id，其次手机号匹配 PARENT，
+        //     都没有则创建家长账号。parent_user_id 必须写家长，不能写操作人。
+        Long parentUserId = resolveParentUserId(lead, student);
+        bindParentStudent(parentUserId, student.getId());
+
+        // 3. 可选：复用正式报名创建逻辑（重复报名、班级容量、时间冲突、课程班级校验）
         Long enrollmentId = null;
+        Enrollment createdEnrollment = null;
         if (Boolean.TRUE.equals(request.getCreateEnrollment())) {
             Enrollment enrollment = new Enrollment();
             enrollment.setStudentId(student.getId());
-            enrollment.setParentUserId(operatorId != null ? operatorId : 0L);
+            enrollment.setParentUserId(parentUserId);
             enrollment.setCourseId(lead.getInterestedCourseId());
             enrollment.setClassId(request.getClassId());
             enrollment.setStatus(1); // 待审核
-            try {
-                enrollmentMapper.insert(enrollment);
-                enrollmentId = enrollment.getId();
-            } catch (DuplicateKeyException e) {
-                throw new BusinessException(409, "报名创建冲突，请重试");
-            }
+            createdEnrollment = enrollmentService.create(enrollment);
+            enrollmentId = createdEnrollment.getId();
         }
         // 4. 回填转化结果（status 已在 CAS 中置 4）
         leadInfoMapper.update(null, new LambdaUpdateWrapper<LeadInfo>()
@@ -231,10 +247,20 @@ public class LeadServiceImpl implements LeadService {
                 .set(LeadInfo::getConvertedStudentId, student.getId())
                 .set(LeadInfo::getConvertedEnrollmentId, enrollmentId));
 
+        // 5. 复用现有家长通知通道：报名创建成功即通知家长
+        if (createdEnrollment != null) {
+            try {
+                parentNotifyService.notifyEnrollmentCreated(createdEnrollment);
+            } catch (Exception e) {
+                log.warn("线索转正后家长通知失败: {}", e.getMessage());
+            }
+        }
+
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("leadId", id);
         result.put("studentId", student.getId());
         result.put("enrollmentId", enrollmentId);
+        result.put("parentUserId", parentUserId);
         try {
             operationLogService.log("潜客管理", "线索转正（学员=" + student.getName()
                     + "，线索id=" + id + "）", "LEAD", id);
@@ -242,6 +268,69 @@ public class LeadServiceImpl implements LeadService {
             log.warn("线索转正操作日志写入失败: {}", e.getMessage());
         }
         return result;
+    }
+
+    /** 解析/创建线索对应家长账号。 */
+    private Long resolveParentUserId(LeadInfo lead, Student student) {
+        // 试听预约转化：直接复用家长 H5 提交时记录的账号
+        TrialBooking trial = trialBookingMapper.selectOne(
+                new LambdaQueryWrapper<TrialBooking>()
+                        .eq(TrialBooking::getLeadId, lead.getId())
+                        .isNotNull(TrialBooking::getParentUserId)
+                        .orderByDesc(TrialBooking::getId)
+                        .last("LIMIT 1"));
+        if (trial != null && trial.getParentUserId() != null) {
+            return trial.getParentUserId();
+        }
+        // 手机号匹配已有家长
+        if (StringUtils.hasText(lead.getParentPhone())) {
+            User parent = userMapper.selectOne(
+                    new LambdaQueryWrapper<User>()
+                            .eq(User::getPhone, lead.getParentPhone())
+                            .eq(User::getRoleCode, "PARENT")
+                            .last("LIMIT 1"));
+            if (parent != null) {
+                return parent.getId();
+            }
+        }
+        // 无匹配家长：创建家长账号（默认密码 123456，需首次登录修改）
+        CreateUserRequest req = new CreateUserRequest();
+        String phone = lead.getParentPhone();
+        String username = StringUtils.hasText(phone) ? phone : "parent_lead_" + lead.getId();
+        Long conflict = userMapper.selectCount(new LambdaQueryWrapper<User>().eq(User::getUsername, username));
+        if (conflict != null && conflict > 0) {
+            username = username + "_" + lead.getId();
+        }
+        req.setUsername(username);
+        req.setPassword("123456");
+        req.setRealName(StringUtils.hasText(lead.getParentName())
+                ? lead.getParentName()
+                : (student.getName() != null ? student.getName() + "家长" : "家长"));
+        if (StringUtils.hasText(phone) && phone.matches("^1[3-9]\\d{9}$")) {
+            req.setPhone(phone);
+        }
+        req.setRoleCode("PARENT");
+        User parent = userService.createUser(req);
+        return parent.getId();
+    }
+
+    /** 建立家长-学员绑定；唯一键冲突时静默忽略（已绑定）。 */
+    private void bindParentStudent(Long parentUserId, Long studentId) {
+        if (parentUserId == null || studentId == null) return;
+        Long exists = parentStudentMapper.selectCount(
+                new LambdaQueryWrapper<ParentStudent>()
+                        .eq(ParentStudent::getParentUserId, parentUserId)
+                        .eq(ParentStudent::getStudentId, studentId));
+        if (exists != null && exists > 0) return;
+        ParentStudent ps = new ParentStudent();
+        ps.setParentUserId(parentUserId);
+        ps.setStudentId(studentId);
+        ps.setRelation("家长");
+        try {
+            parentStudentMapper.insert(ps);
+        } catch (DuplicateKeyException ignored) {
+            // 并发绑定已在其它事务完成
+        }
     }
 
     private void populateNames(List<LeadInfo> leads) {

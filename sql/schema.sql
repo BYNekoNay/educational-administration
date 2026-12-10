@@ -247,7 +247,7 @@ CREATE TABLE `enrollment` (
   parent_user_id BIGINT NOT NULL COMMENT '报名申请人',
   course_id BIGINT NOT NULL,
   class_id BIGINT COMMENT '审核通过后确定的意向班级',
-  status TINYINT NOT NULL DEFAULT 1 COMMENT '1-待审核，2-待缴费，3-已完成，4-已拒绝，5-已失效(超时释放)',
+  status TINYINT NOT NULL DEFAULT 1 COMMENT '1-待审核，2-待缴费，3-已完成，4-已拒绝，5-已失效(超时释放)，6-已退费',
   auditor_id BIGINT COMMENT '审核人',
   audit_remark VARCHAR(255),
   hold_expire_time DATETIME COMMENT '待缴费留位截止时间',
@@ -260,6 +260,24 @@ CREATE TABLE `enrollment` (
   INDEX idx_parent_status_created (parent_user_id, status, is_deleted, create_time),
   INDEX idx_course_status_class (course_id, status, class_id, is_deleted)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='报名申请';
+
+DROP TABLE IF EXISTS `enrollment_contract`;
+CREATE TABLE `enrollment_contract` (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  enrollment_id BIGINT NOT NULL,
+  student_id BIGINT NOT NULL,
+  file_url VARCHAR(255) NOT NULL COMMENT '受保护文件地址 /api/files/{storedName}',
+  file_name VARCHAR(255),
+  status TINYINT NOT NULL DEFAULT 1 COMMENT '1-待签署，2-已签署，3-已归档',
+  remark VARCHAR(255),
+  uploader_id BIGINT,
+  signed_time DATETIME,
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  INDEX idx_contract_enrollment (enrollment_id, is_deleted),
+  INDEX idx_contract_student (student_id, is_deleted)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='报名合同/协议归档';
 
 -- ------------------------------------------------------------
 -- 3. 教室、课次、调课
@@ -354,8 +372,10 @@ CREATE TABLE `attendance` (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
   lesson_id BIGINT NOT NULL,
   student_id BIGINT NOT NULL,
-  status TINYINT NOT NULL COMMENT '1-到课，2-迟到，3-请假，4-缺勤',
+  status TINYINT NOT NULL COMMENT '1-到课，2-迟到，3-请假，4-缺勤，5-已作废',
   deduct_lessons DECIMAL(6,2) NOT NULL DEFAULT 0,
+  required_lessons DECIMAL(6,2) NOT NULL DEFAULT 0 COMMENT '应扣课时',
+  arrear_lessons DECIMAL(6,2) NOT NULL DEFAULT 0 COMMENT '欠费课时',
   check_time DATETIME,
   remark VARCHAR(255),
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -478,7 +498,7 @@ CREATE TABLE `lesson_flow` (
   account_id BIGINT NOT NULL,
   student_id BIGINT NOT NULL,
   lesson_id BIGINT,
-  source_type TINYINT NOT NULL COMMENT '1-充值，2-考勤消费，3-回冲，4-退费，5-人工调整',
+  source_type TINYINT NOT NULL COMMENT '1-充值，2-考勤消费，3-回冲，4-退费，5-人工调整，6-欠费核销',
   source_id BIGINT,
   change_amount DECIMAL(6,2) NOT NULL,
   change_type TINYINT NOT NULL COMMENT '1-增加，2-减少，4-人工调整',

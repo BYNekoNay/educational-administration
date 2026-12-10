@@ -417,7 +417,7 @@ class ExamServiceMockTest {
     }
 
     @Test
-    @DisplayName("证书归档 — 查已通过报名")
+    @DisplayName("证书归档 — 查已考试报名")
     void pageArchives_returnsPassed() {
         Page<ExamSignup> mp = new Page<>(1, 10);
         ExamSignup s = new ExamSignup();
@@ -445,5 +445,51 @@ class ExamServiceMockTest {
 
         Page<ExamSignup> result = examService.pageArchives(1, 10, "不存在的名字");
         assertThat(result.getRecords()).isEmpty();
+    }
+
+    // ============ 撤销报名（P2） ============
+
+    @Test
+    @DisplayName("撤销报名 — 已报名且未录成绩可软删除")
+    void cancelExamSignup_success() {
+        ExamSignup s = new ExamSignup();
+        s.setId(9L);
+        s.setStatus(1);
+        when(examSignupMapper.selectById(9L)).thenReturn(s);
+        when(examSignupMapper.deleteById(9L)).thenReturn(1);
+
+        examService.cancelExamSignup(9L);
+
+        verify(examSignupMapper).deleteById(9L);
+    }
+
+    @Test
+    @DisplayName("撤销报名 — 已录成绩被拒绝并说明原因")
+    void cancelExamSignup_rejectsWhenScoreRecorded() {
+        ExamSignup s = new ExamSignup();
+        s.setId(10L);
+        s.setStatus(1);
+        s.setScore(new BigDecimal("88"));
+        when(examSignupMapper.selectById(10L)).thenReturn(s);
+
+        assertThatThrownBy(() -> examService.cancelExamSignup(10L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("成绩");
+        verify(examSignupMapper, never()).deleteById(10L);
+    }
+
+    @Test
+    @DisplayName("撤销报名 — 已发证被拒绝并说明原因")
+    void cancelExamSignup_rejectsWhenCertIssued() {
+        ExamSignup s = new ExamSignup();
+        s.setId(11L);
+        s.setStatus(3);
+        s.setCertificateNo("MZ2026-001");
+        when(examSignupMapper.selectById(11L)).thenReturn(s);
+
+        assertThatThrownBy(() -> examService.cancelExamSignup(11L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("发证");
+        verify(examSignupMapper, never()).deleteById(11L);
     }
 }

@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>艺培通 · 艺术培训机构全流程教务管理平台</title>
+  <meta name="description" content="艺培通把潜客线索、试听转化、报名缴费、排课考勤、课时扣减、作业请假、退费结算与家长沟通收进同一条流水线，让艺术培训机构的管理有据可依。" />
+  <meta name="theme-color" content="#f3eee4" />
+  <meta property="og:title" content="艺培通 · 艺术培训机构全流程教务管理平台" />
+  <meta property="og:description" content="从一条线索，到一堂课的落地。招生、排课、考勤、课时、财务、家校，一条流水线跑通。" />
+  <meta property="og:type" content="website" />
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+
+<header class="site-header">
+  <nav class="nav" aria-label="主导航">
+    <a class="brand" href="index.html" aria-label="艺培通首页">
+      <span class="brand__seal" aria-hidden="true">艺</span>
+      <span class="brand__text">
+        <strong>艺培通</strong>
+        <span>Art Education OS</span>
+      </span>
+    </a>
+    <div class="nav__links">
+      <a href="index.html" class="is-active">首页</a>
+      <a href="features.html">功能全览</a>
+      <a href="about.html">关于我们</a>
+      <a href="about.html#contact">联系咨询</a>
+    </div>
+    <a class="btn btn--solid btn--sm nav__cta" href="about.html#contact">
+      预约演示
+      <svg class="arrow" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </a>
+    <button class="nav__toggle" type="button" aria-label="打开菜单" aria-expanded="false"><span></span></button>
+  </nav>
+</header>
+
+<main>
+
+  <!-- Hero -->
+  <section class="hero">
+    <div class="wrap hero__grid">
+      <div class="hero__copy">
+        <p class="eyebrow reveal">Art Education OS · v1.3</p>
+        <h1 class="reveal" style="--d:1">
+          <span class="line">教务，也可以</span>
+          <span class="line">是一门<span class="accent">手艺</span>。</span>
+        </h1>
+        <p class="hero__lede reveal" style="--d:2">
+          艺培通把<strong>潜客线索、试听转化、报名缴费、排课考勤、课时扣减、退费结算</strong>与家长沟通收进同一条流水线。
+          一笔钱、一节课、一次请假，都能追溯到它发生的那一刻。
+        </p>
+        <div class="hero__actions reveal" style="--d:3">
+          <a class="btn btn--solid" href="features.html">
+            查看功能全览
+            <svg class="arrow" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </a>
+          <a class="btn btn--ghost" href="about.html#contact">预约一次演示</a>
+        </div>
+        <dl class="hero__meta reveal" style="--d:4">
+          <div>
+            <dt>5<small>类</small></dt>
+            <dd>角色分权，各看各的</dd>
+          </div>
+          <div>
+            <dt>13<small>段</small></dt>
+            <dd>业务链路首尾相接</dd>
+          </div>
+          <div>
+            <dt>100<small>%</small></dt>
+            <dd>课时变动留痕可查</dd>
+          </div>
+        </dl>
+      </div>
+
+      <div class="hero__visual reveal" style="--d:2" aria-hidden="true">
+        <div class="hero__plinth"></div>
+        <span class="hero__bigtype">艺培通</span>
+
+        <svg class="hero__ring" viewBox="0 0 400 400" fill="none">
+          <circle cx="200" cy="200" r="186" stroke="#16130f" stroke-opacity="0.16" stroke-dasharray="1 7" />
+          <circle cx="200" cy="200" r="152" stroke="#b8412c" stroke-opacity="0.28" stroke-dasharray="34 260" stroke-width="1.5" />
+          <circle cx="200" cy="200" r="116" stroke="#16130f" stroke-opacity="0.1" />
+          <g stroke="#16130f" stroke-opacity="0.2">
+            <path d="M200 6v14M200 380v14M6 200h14M380 200h14" />
+          </g>
+        </svg>
+
+        <div class="stamp">艺培通<br />教务</div>
+
+        <div class="float-card float-card--a">
+          <div class="float-card__label">本月实收</div>
+          <div class="float-card__main">¥128,600 <small>+12.4%</small></div>
+          <div class="float-card__bar">
+            <i style="height:38%"></i><i style="height:52%"></i><i style="height:44%"></i>
+            <i style="height:66%"></i><i style="height:58%"></i><i class="on" style="height:88%"></i>
+            <i style="height:72%"></i><i class="on" style="height:100%"></i>
+          </div>
+        </div>
+
+        <div class="float-card float-card--b">
+          <div class="float-card__label">课时到期提醒</div>
+          <div class="float-card__main">18 <small>位学员待续费</small></div>
+          <div class="float-card__people">
+            <span>林</span><span>周</span><span>陈</span><span>+15</span>
+          </div>
+        </div>
+
+        <div class="float-card float-card--c">
+          <div class="float-card__label">今日出勤</div>
+          <div class="float-card__main">96.5<small>%</small></div>
+          <div class="float-card__bar">
+            <i class="on" style="height:70%"></i><i class="on" style="height:92%"></i>
+            <i class="on" style="height:80%"></i><i style="height:46%"></i>
+            <i class="on" style="height:74%"></i><i class="on" style="height:88%"></i>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 模块走马灯 -->
+  <div class="marquee" aria-hidden="true">
+    <div class="marquee__track">
+      <div class="marquee__group">
+        <span>潜客线索</span><span>试听转化</span><span>报名缴费</span><span>排课调度</span>
+        <span>考勤点名</span><span>课时扣减</span><span>作业批改</span><span>请假补课</span>
+        <span>转班停复课</span><span>考级证书</span><span>退费审核</span><span>薪资核算</span>
+        <span>运营看板</span><span>家校通知</span>
+      </div>
+      <div class="marquee__group">
+        <span>潜客线索</span><span>试听转化</span><span>报名缴费</span><span>排课调度</span>
+        <span>考勤点名</span><span>课时扣减</span><span>作业批改</span><span>请假补课</span>
+        <span>转班停复课</span><span>考级证书</span><span>退费审核</span><span>薪资核算</span>
+        <span>运营看板</span><span>家校通知</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 痛点与解法 -->
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <div>
+          <span class="section-num reveal">01 / WHY</span>
+          <h2 class="reveal" style="--d:1">教务真正难的，<br />从来不是<em>排一张表</em>。</h2>
+        </div>
+        <p class="desc reveal" style="--d:2">
+          艺术培训机构的日常由大量细碎动作组成：一条线索跟进三天、一次请假要补课、一份课时被两位老师同时扣减。
+          把这些动作交给表格和聊天记录，账就会在看不见的地方慢慢对不上。
+        </p>
+      </div>
+
+      <div class="pain">
+        <div class="pain__col reveal">
+          <span class="pain__tag">Before / 分散</span>
+          <h3>信息散在四处，账目只能靠回忆</h3>
+          <ul>
+            <li><span class="mark">01</span><span>线索记在手机备忘录，试听后无人跟进，转化率全凭感觉。</span></li>
+            <li><span class="mark">02</span><span>排课用表格，调课靠群里喊一声，教师与教室冲突反复发生。</span></li>
+            <li><span class="mark">03</span><span>课时靠纸质签到人工扣，月底对不上，家长质疑只能口头解释。</span></li>
+            <li><span class="mark">04</span><span>退费按原价估算，折后单价、赠课、优惠券从未被准确还原。</span></li>
+          </ul>
+        </div>
+        <div class="pain__col pain__col--fix reveal" style="--d:1">
+          <span class="pain__tag">After / 一条线</span>
+          <h3>每个动作都有出处，每笔账都能倒推</h3>
+          <ul>
+            <li><span class="mark">01</span><span>线索进入待办池，回访记录、试听安排、转化结果连贯可查。</span></li>
+            <li><span class="mark">02</span><span>排课校验教室与教师时段，调课、代课、补课各走独立流程。</span></li>
+            <li><span class="mark">03</span><span>点名即扣课时，流水带操作人与时间，家长端同步可见。</span></li>
+            <li><span class="mark">04</span><span>统一计价引擎按折后单价核算，退费不会多退一分钱。</span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 全链路 -->
+  <section class="section section--tint">
+    <div class="wrap">
+      <div class="section-head">
+        <div>
+          <span class="section-num reveal">02 / FLOW</span>
+          <h2 class="reveal" style="--d:1">十三个环节，<br />接成<em>一条不断的线</em>。</h2>
+        </div>
+        <p class="desc reveal" style="--d:2">
+          从招生到结算，每个环节的输出都是下一环的输入。学员档案、课时账户与收款记录贯穿全程，不需要重复录入，也不会在中途断档。
+        </p>
+      </div>
+
+      <div class="pipeline">
+        <div class="pipeline__step reveal">
+          <span class="pipeline__idx">STEP 01</span>
+          <h4>线索</h4>
+          <p>来源渠道、意向课程、跟进记录与下次回访时间。</p>
+        </div>
+        <div class="pipeline__step reveal" style="--d:1">
+          <span class="pipeline__idx">STEP 02</span>
+          <h4>试听</h4>
+          <p>安排试听班级与教师，结果直接回写线索状态。</p>
+        </div>
+        <div class="pipeline__step reveal" style="--d:2">
+          <span class="pipeline__idx">STEP 03</span>
+          <h4>报名</h4>
+          <p>建立学员档案，绑定班级、课程包与家长账号。</p>
+        </div>
+        <div class="pipeline__step reveal" style="--d:3">
+          <span class="pipeline__idx">STEP 04</span>
+          <h4>缴费</h4>
+          <p>课时包与优惠组合计价，电子收据即时生成。</p>
+        </div>
+        <div class="pipeline__step reveal" style="--d:4">
+          <span class="pipeline__idx">STEP 05</span>
+          <h4>排课</h4>
+          <p>教室、教师、时段三重校验，冲突提前拦截。</p>
+        </div>
+        <div class="pipeline__step reveal" style="--d:5">
+          <span class="pipeline__idx">STEP 06</span>
+          <h4>考勤</h4>
+          <p>批量点名，异常出勤单独标记，课后即扣课时。</p>
+        </div>
+      </div>
+
+      <div class="pipeline" style="border-top:0">
+        <div class="pipeline__step reveal">
+          <span class="pipeline__idx">STEP 07</span>
+          <h4>作业</h4>
+          <p>布置、提交、批改与附件归档，家长端可查看。</p>
+        </div>
+        <div class="pipeline__step reveal" style="--d:1">
+          <span class="pipeline__idx">STEP 08</span>
+          <h4>请假</h4>
+          <p>教师请假自动生成代课改派，学员请假进入补课池。</p>
+        </div>
+        <div class="pipeline__step reveal" style="--d:2">
+          <span class="pipeline__idx">STEP 09</span>
+          <h4>转班</h4>
+          <p>停课、复课、转班独立留痕，课时余额随档迁移。</p>
+        </div>
+        <div class="pipeline__step reveal" style="--d:3">
+          <span class="pipeline__idx">STEP 10</span>
+          <h4>考级</h4>
+          <p>考级报名与证书归档，成长报告按阶段生成。</p>
+        </div>
+        <div class="pipeline__step reveal" style="--d:4">
+          <span class="pipeline__idx">STEP 11</span>
+          <h4>退费</h4>
+          <p>按折后单价与已消课时核算，审核通过撤销优惠占用。</p>
+        </div>
+        <div class="pipeline__step reveal" style="--d:5">
+          <span class="pipeline__idx">STEP 12</span>
+          <h4>结算</h4>
+          <p>教师课酬与对账单同源，收付实现制逐月归档。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 角色 -->
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <div>
+          <span class="section-num reveal">03 / ROLES</span>
+          <h2 class="reveal" style="--d:1">同一套数据，<br /><em>五种视角</em>。</h2>
+        </div>
+        <p class="desc reveal" style="--d:2">
+          权限不是藏在菜单里的开关，而是数据边界的定义。谁能看、谁能改、谁能审，在接口层就被约束，越权访问会被直接拒绝。
+        </p>
+      </div>
+
+      <div class="roles">
+        <article class="role reveal">
+          <span class="role__idx">R / 01</span>
+          <h4>超级管理员</h4>
+          <p>全局配置、账号与权限、参数开关与审计日志的中心。</p>
+          <ul><li>组织与角色</li><li>系统参数</li><li>操作审计</li></ul>
+        </article>
+        <article class="role reveal" style="--d:1">
+          <span class="role__idx">R / 02</span>
+          <h4>教务管理员</h4>
+          <p>课程、班级、排课、学员档案与考勤的日常主线。</p>
+          <ul><li>排课调度</li><li>学员档案</li><li>调课代课</li></ul>
+        </article>
+        <article class="role reveal" style="--d:2">
+          <span class="role__idx">R / 03</span>
+          <h4>财务管理员</h4>
+          <p>收款、退费、对账与薪资核算，只认流水不认口述。</p>
+          <ul><li>收款退费</li><li>月度对账</li><li>课酬结算</li></ul>
+        </article>
+        <article class="role reveal" style="--d:3">
+          <span class="role__idx">R / 04</span>
+          <h4>教师</h4>
+          <p>只看到自己的班与课，点名、作业、课堂记录一条龙。</p>
+          <ul><li>我的课表</li><li>点名作业</li><li>课堂瞬间</li></ul>
+        </article>
+        <article class="role reveal" style="--d:4">
+          <span class="role__idx">R / 05</span>
+          <h4>家长</h4>
+          <p>课表、课时余额、作业与成长报告，随时可查不打扰人。</p>
+          <ul><li>课时余额</li><li>作业反馈</li><li>成长报告</li></ul>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- 数据看板 -->
+  <section class="section section--tint">
+    <div class="wrap">
+      <div class="section-head">
+        <div>
+          <span class="section-num reveal">04 / INSIGHT</span>
+          <h2 class="reveal" style="--d:1">把经营状况，<br />摊在<em>同一张桌面</em>上。</h2>
+        </div>
+        <p class="desc reveal" style="--d:2">
+          营收、出勤、续费与风险提示来自同一份业务流水。看板上的数字可以逐层下钻，直到某一次点名或某一笔收款。
+        </p>
+      </div>
+
+      <div class="dash-wrap">
+        <ul class="dash-notes reveal">
+          <li>
+            <span class="k">01</span>
+            <div>
+              <h4>营收口径唯一</h4>
+              <p>收款按实付、课时按授予总量统计，退费归属审核月份，看板与对账单不会再出现两个版本的营收。</p>
+            </div>
+          </li>
+          <li>
+            <span class="k">02</span>
+            <div>
+              <h4>出勤与课时联动</h4>
+              <p>出勤率变化立刻反映到课时消耗，异常缺勤进入跟进清单，而不是等到月底才发现掉了进度。</p>
+            </div>
+          </li>
+          <li>
+            <span class="k">03</span>
+            <div>
+              <h4>续费提前预警</h4>
+              <p>课时不足阈值时生成续费提醒，转化结果回流统计，招生投放的投入产出比可以被验证。</p>
+            </div>
+          </li>
+          <li>
+            <span class="k">04</span>
+            <div>
+              <h4>风险跟进留痕</h4>
+              <p>长期缺勤、连续退课、余额异常进入风险清单，每次跟进记录形成流水，责任可追溯。</p>
+            </div>
+          </li>
+        </ul>
+
+        <div class="dashboard reveal" style="--d:2" aria-hidden="true">
+          <div class="dash__bar"><i></i><i></i><i></i><span>YIPEITONG · OVERVIEW</span></div>
+          <div class="dash__body">
+            <aside class="dash__side">
+              <div class="on">运营总览</div>
+              <div>招生转化</div>
+              <div>排课考勤</div>
+              <div>课时账户</div>
+              <div>财务对账</div>
+              <div>家校通知</div>
+            </aside>
+            <div class="dash__main">
+              <div class="dash__kpis">
+                <div class="kpi"><span>本月实收</span><b>¥128.6<em>k</em></b><small>环比 +12.4%</small></div>
+                <div class="kpi"><span>在读学员</span><b>326<em>人</em></b><small>新增 18 人</small></div>
+                <div class="kpi"><span>本月出勤</span><b>96.5<em>%</em></b><small>高于均值 2.1%</small></div>
+                <div class="kpi"><span>待续费</span><b>18<em>人</em></b><small class="down">需本周跟进</small></div>
+              </div>
+
+              <div class="chart">
+                <div class="chart__head"><span>近 12 周营收趋势</span><small>收付实现制</small></div>
+                <svg viewBox="0 0 320 84" preserveAspectRatio="none">
+                  <defs>
+                    <linearGradient id="area" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color="#b8412c" stop-opacity="0.22" />
+                      <stop offset="100%" stop-color="#b8412c" stop-opacity="0" />
+                    </linearGradient>
+                  </defs>
+                  <path d="M0 62 L29 55 L58 58 L88 44 L117 49 L146 33 L175 38 L204 26 L233 30 L262 18 L291 22 L320 10 L320 84 L0 84 Z" fill="url(#area)" />
+                  <path d="M0 62 L29 55 L58 58 L88 44 L117 49 L146 33 L175 38 L204 26 L233 30 L262 18 L291 22 L320 10" fill="none" stroke="#b8412c" stroke-width="1.6" stroke-linejoin="round" />
+                  <circle cx="320" cy="10" r="3" fill="#b8412c" />
+                  <g stroke="#16130f" stroke-opacity="0.08">
+                    <path d="M0 24h320M0 48h320M0 72h320" />
+                  </g>
+                </svg>
+              </div>
+
+              <div class="dash__rows">
+                <div class="dash__row"><span>钢琴 · 进阶一班</span><b>12 / 14</b><span class="pill pill--ok">已点名</span></div>
+                <div class="dash__row"><span>中国舞 · 少儿三班</span><b>16 / 18</b><span class="pill pill--ok">已点名</span></div>
+                <div class="dash__row"><span>素描 · 基础二班</span><b>9 / 12</b><span class="pill pill--warn">待补课 2</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 数字带 -->
+  <section class="band">
+    <div class="wrap">
+      <div class="band__grid">
+        <div class="band__cell reveal"><b><span data-count="13">13</span><em>段</em></b><span>业务链路首尾相接</span></div>
+        <div class="band__cell reveal" style="--d:1"><b><span data-count="5">5</span><em>类</em></b><span>角色视角独立分权</span></div>
+        <div class="band__cell reveal" style="--d:2"><b><span data-count="52">52</span><em>张</em></b><span>数据表支撑完整闭环</span></div>
+        <div class="band__cell reveal" style="--d:3"><b><span data-count="100">100</span><em>%</em></b><span>关键操作留痕可追溯</span></div>
+      </div>
+      <p class="band__note">数据取自当前交付版本 v1.3 的功能范围，具体模块以实际开通为准。</p>
+    </div>
+  </section>
+
+  <!-- CTA -->
+  <section class="cta">
+    <div class="wrap">
+      <div class="cta__inner reveal">
+        <div>
+          <h2>先让一堂课跑通，<br />再谈规模化。</h2>
+          <p>带一节真实的排课、一次真实缴费来，我们用你的业务场景走一遍完整流程。</p>
+        </div>
+        <div class="cta__actions">
+          <a class="btn btn--solid" href="about.html#contact">
+            预约演示
+            <svg class="arrow" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </a>
+          <a class="btn btn--ghost" href="features.html">先看功能清单</a>
+          <span class="cta__hint">支持管理后台 Web 与家长端 H5 双形态</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div class="footer__grid">
+      <div class="footer__brand">
+        <a class="brand" href="index.html">
+          <span class="brand__seal" aria-hidden="true">艺</span>
+          <span class="brand__text">
+            <strong>艺培通</strong>
+            <span>Art Education OS</span>
+          </span>
+        </a>
+        <p>面向艺术培训机构的 B/S 架构全流程教务管理平台，覆盖招生、教学、财务与家校协同。</p>
+      </div>
+      <div class="footer__col">
+        <h5>产品</h5>
+        <a href="features.html">功能全览</a>
+        <a href="features.html#teach">排课与教学</a>
+        <a href="features.html#finance">财务与结算</a>
+        <a href="features.html#parents">家校协同</a>
+      </div>
+      <div class="footer__col">
+        <h5>了解</h5>
+        <a href="about.html">关于平台</a>
+        <a href="about.html#stack">技术底座</a>
+        <a href="about.html#faq">常见问题</a>
+      </div>
+      <div class="footer__col">
+        <h5>联系</h5>
+        <a href="about.html#contact">预约演示</a>
+        <a href="about.html#contact">合作咨询</a>
+        <span>工作日 9:00 – 18:00</span>
+      </div>
+    </div>
+    <div class="footer__bottom">
+      <span>© <span data-year>2026</span> 艺培通 · 艺术培训机构教务管理平台</span>
+      <span>本站为产品展示站点，界面数据为演示示例</span>
+    </div>
+  </div>
+</footer>
+
+<script src="assets/main.js"></script>
+</body>
+</html>

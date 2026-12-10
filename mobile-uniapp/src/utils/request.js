@@ -160,8 +160,8 @@ export function downloadProtectedFile(url) {
       success(result) {
         const headers = result.header || {}
         const contentType = String(headers['content-type'] || headers['Content-Type'] || '')
-        // 后端业务异常是 HTTP 200 + JSON（GlobalExceptionHandler 不设状态码），
-        // 若直接当文件 resolve，会把错误 JSON 塞给 <image> 导致静默裂图。
+        // 后端业务异常现在返回 4xx/5xx + JSON（GlobalExceptionHandler 同步 HTTP 状态码），
+        // 若把错误响应当成文件路径 resolve，会把错误内容塞给 <image> 导致静默裂图。
         if (result.statusCode === 200 && contentType.includes('application/json')) {
           uni.showToast({ title: '附件无权访问', icon: 'none' })
           const err = new Error('附件无权访问')

@@ -46,7 +46,7 @@ class TeacherAttendanceMakeupTest {
 
     private TeacherAttendanceController controller() {
         return new TeacherAttendanceController(attendanceService, scheduleService,
-                leaveRequestService, parentNotifyService, makeupService);
+                leaveRequestService, parentNotifyService, makeupService, null);
     }
 
     private MakeupVO makeup(long targetScheduleId) {

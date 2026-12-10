@@ -3,20 +3,18 @@ package com.pzhu.eduadmin.modules.notification.channel;
 import com.pzhu.eduadmin.observability.BusinessMetrics;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /**
- * 模拟短信通道（默认关闭）。
+ * 模拟短信通道。
  *
- * <p>通过配置项 {@code app.notification.mock-sms.enabled=true} 打开后，站内通知
- * 持久化成功会同步"模拟外发"一条短信（仅打印 [MOCK-SMS] 日志 + 记录指标），
- * 不接真实短信网关、不影响主链路。任何投递异常都在本类内吞掉。</p>
+ * <p>未接入真实短信网关时作为兜底通道：站内通知持久化成功会同步"模拟外发"一条短信
+ * （仅打印 [模拟-短信] 日志 + 记录指标），并在日志中明确标注「未配置真实凭据」。
+ * 后续接入真实网关时替换本实现即可，不影响主链路。任何投递异常都在本类内吞掉。</p>
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
-@ConditionalOnProperty(prefix = "app.notification.mock-sms", name = "enabled", havingValue = "true")
 public class MockSmsNotificationChannel implements NotificationChannel {
 
     public static final String CHANNEL_TYPE = "SMS";
@@ -34,11 +32,11 @@ public class MockSmsNotificationChannel implements NotificationChannel {
             String receiver = envelope.getPhone() != null && !envelope.getPhone().isBlank()
                     ? envelope.getPhone()
                     : ("userId=" + envelope.getUserId());
-            log.info("[MOCK-SMS] 模拟短信发送: to={}, type={}, title={}, content={}, dedupeKey={}",
+            log.info("[模拟-短信][未配置真实凭据] to={}, type={}, title={}, content={}, dedupeKey={}",
                     receiver, envelope.getType(), envelope.getTitle(), envelope.getContent(), envelope.getDedupeKey());
             businessMetrics.recordNotificationExternalDelivered(CHANNEL_TYPE);
         } catch (Exception e) {
-            log.warn("[MOCK-SMS] 模拟短信派发失败，已忽略（不影响主流程）: {}", e.getMessage());
+            log.warn("[模拟-短信] 派发失败，已忽略（不影响主流程）: {}", e.getMessage());
         }
     }
 }

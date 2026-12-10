@@ -227,6 +227,37 @@ public class ExamServiceImpl implements ExamService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void cancelExamSignup(Long signupId) {
+        ExamSignup existing = examSignupMapper.selectById(signupId);
+        if (existing == null) {
+            throw new BusinessException(404, "报名记录不存在或已撤销");
+        }
+        if (Integer.valueOf(3).equals(existing.getStatus())
+                || (existing.getCertificateNo() != null && !existing.getCertificateNo().isBlank())
+                || (existing.getCertificateFileUrl() != null && !existing.getCertificateFileUrl().isBlank())
+                || existing.getCertificateIssuedAt() != null) {
+            throw new BusinessException(409, "该报名已发证，不能撤销；如需更正请走换证流程");
+        }
+        if (existing.getScore() != null) {
+            throw new BusinessException(409, "该报名已录入考试成绩，不能撤销；请先核对成绩后再处理");
+        }
+        if (!Integer.valueOf(1).equals(existing.getStatus())) {
+            throw new BusinessException(409, "仅「已报名」状态的记录可撤销");
+        }
+        int updated = examSignupMapper.deleteById(signupId);
+        if (updated == 0) {
+            throw new BusinessException(409, "报名状态已变更，请刷新后重试");
+        }
+        try {
+            operationLogService.log("考级管理", "撤销考级报名（报名id=" + signupId + "）",
+                    "EXAM_SIGNUP", signupId);
+        } catch (Exception ignored) {
+            // 日志失败不影响撤销
+        }
+    }
+
+    @Override
     public Page<ExamSignup> pageArchives(int pageNum, int pageSize, String keyword) {
         LambdaQueryWrapper<ExamSignup> wrapper = new LambdaQueryWrapper<ExamSignup>()
                 .eq(ExamSignup::getStatus, 2);

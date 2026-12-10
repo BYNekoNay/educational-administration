@@ -140,4 +140,40 @@ class AttendanceDeductionIntegrationTest extends IntegrationTestSupport {
         // 事务回滚：先落库的考勤记录被一并撤销
         assertThat(attendanceCountOf(lesson.getId(), studentId)).isZero();
     }
+
+    @Test
+    @DisplayName("课时账户已过期：拒绝扣课并整体回滚（不产生考勤/流水）")
+    void expiredAccount_blocksDeductionAndRollsBack() {
+        DeductContext ctx = givenDeductibleContext("5");
+        loginAs("SUPER_ADMIN");
+        ctx.account().setExpireDate(java.time.LocalDate.now().minusDays(1));
+        lessonAccountMapper.updateById(ctx.account());
+
+        assertThatThrownBy(() -> submit(ctx.lesson().getId(), ctx.studentId(), 1, "1"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("过期");
+
+        assertThat(attendanceCountOf(ctx.lesson().getId(), ctx.studentId())).isZero();
+        assertThat(accountOf(ctx.studentId(), ctx.course().getId()).getRemainingLessons())
+                .isEqualByComparingTo("5");
+        assertThat(flowsOf(ctx.account().getId())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("余额为 0：不阻断考勤，记录应扣/实扣/欠费且不写虚假流水")
+    void zeroBalance_recordsArrearWithoutNegativeFlow() {
+        DeductContext ctx = givenDeductibleContext("0");
+        loginAs("SUPER_ADMIN");
+
+        Attendance saved = submit(ctx.lesson().getId(), ctx.studentId(), 1, "1");
+
+        assertThat(saved.getDeductLessons()).isEqualByComparingTo("0");
+        assertThat(saved.getRequiredLessons()).isEqualByComparingTo("1");
+        assertThat(saved.getArrearLessons()).isEqualByComparingTo("1");
+        Attendance persisted = attendanceMapper.selectById(saved.getId());
+        assertThat(persisted.getArrearLessons()).isEqualByComparingTo("1");
+        assertThat(accountOf(ctx.studentId(), ctx.course().getId()).getRemainingLessons())
+                .isEqualByComparingTo("0");
+        assertThat(flowsOf(ctx.account().getId())).isEmpty();
+    }
 }

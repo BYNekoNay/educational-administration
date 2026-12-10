@@ -16,18 +16,18 @@ import com.pzhu.eduadmin.modules.course.mapper.ClassGroupMapper;
 import com.pzhu.eduadmin.modules.course.mapper.CourseMapper;
 import com.pzhu.eduadmin.modules.enrollment.entity.Enrollment;
 import com.pzhu.eduadmin.modules.enrollment.mapper.EnrollmentMapper;
+import com.pzhu.eduadmin.modules.finance.entity.LessonFlow;
 import com.pzhu.eduadmin.modules.finance.entity.PaymentRecord;
 import com.pzhu.eduadmin.modules.finance.entity.RefundRecord;
+import com.pzhu.eduadmin.modules.finance.mapper.LessonFlowMapper;
 import com.pzhu.eduadmin.modules.finance.mapper.PaymentRecordMapper;
 import com.pzhu.eduadmin.modules.finance.mapper.RefundRecordMapper;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
 import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
 import com.pzhu.eduadmin.modules.statistics.entity.OperationLog;
 import com.pzhu.eduadmin.modules.statistics.entity.Organization;
-import com.pzhu.eduadmin.modules.statistics.entity.StatisticsSnapshot;
 import com.pzhu.eduadmin.modules.statistics.mapper.OperationLogMapper;
 import com.pzhu.eduadmin.modules.statistics.mapper.OrganizationMapper;
-import com.pzhu.eduadmin.modules.statistics.mapper.StatisticsSnapshotMapper;
 import com.pzhu.eduadmin.modules.statistics.service.OperationLogService;
 import com.pzhu.eduadmin.modules.user.entity.User;
 import com.pzhu.eduadmin.modules.user.mapper.UserMapper;
@@ -48,7 +48,6 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class StatisticsServiceImpl implements StatisticsService {
 
-    private final StatisticsSnapshotMapper statisticsSnapshotMapper;
     private final OrganizationMapper organizationMapper;
     private final OperationLogMapper operationLogMapper;
     private final OperationLogService operationLogService;
@@ -63,10 +62,9 @@ public class StatisticsServiceImpl implements StatisticsService {
     private final CourseMapper courseMapper;
     private final com.pzhu.eduadmin.modules.lead.mapper.LeadInfoMapper leadInfoMapper;
 
-    @Override
-    public Page<StatisticsSnapshot> pageSnapshots(int pageNum, int pageSize) {
-        return statisticsSnapshotMapper.selectPage(new Page<>(pageNum, pageSize), new LambdaQueryWrapper<>());
-    }
+    /** 课消流水统计为可选依赖，兼容既有单测构造；生产由 Spring 注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private LessonFlowMapper lessonFlowMapper;
 
     @Override
     public Organization getOrganization() {
@@ -174,16 +172,14 @@ public class StatisticsServiceImpl implements StatisticsService {
         long activeStudents = classStudentMapper.countDistinctActiveStudents();
         cards.put("activeStudents", activeStudents);
 
-        // 2. 本月课次
+        // 2. 本月课消（P2 统一口径）：与「月度课消趋势 lessonTrend」同源，
+        //    按 lesson_flow 中 change_type=2 / source_type=2 的实际扣课总量统计，
+        //    不再用「已完成且有考勤的课次数」这一不同口径（补课、欠费、跨月考勤都会产生偏差）。
         YearMonth thisMonth = YearMonth.now();
         LocalDate monthStart = thisMonth.atDay(1);
         LocalDate monthEnd = thisMonth.atEndOfMonth();
-        long monthlyLessons = scheduleLessonMapper.selectCount(
-                new LambdaQueryWrapper<ScheduleLesson>()
-                        .ge(ScheduleLesson::getLessonDate, monthStart)
-                        .le(ScheduleLesson::getLessonDate, monthEnd)
-                        .eq(ScheduleLesson::getStatus, 2)); // 已完成
-        cards.put("monthlyLessons", monthlyLessons);
+        BigDecimal monthlyLessons = sumLessonConsumption(monthStart, monthEnd);
+        cards.put("monthlyLessons", monthlyLessons.setScale(2, RoundingMode.HALF_UP));
 
         // 3. 本月营收
         BigDecimal monthlyRevenue = sumPaymentRevenue(monthStart, monthEnd);
@@ -202,24 +198,59 @@ public class StatisticsServiceImpl implements StatisticsService {
         return cards;
     }
 
+    /** 已完成且存在有效考勤的课次数量（P0 统一口径）。 */
+    private long countCompletedLessonsWithAttendance(LocalDate start, LocalDate end) {
+        List<ScheduleLesson> completed = scheduleLessonMapper.selectList(
+                new LambdaQueryWrapper<ScheduleLesson>()
+                        .ge(ScheduleLesson::getLessonDate, start)
+                        .le(ScheduleLesson::getLessonDate, end)
+                        .eq(ScheduleLesson::getStatus, 2)
+                        .select(ScheduleLesson::getId));
+        if (completed.isEmpty()) return 0;
+        Set<Long> ids = completed.stream().map(ScheduleLesson::getId).collect(Collectors.toSet());
+        return attendanceMapper.selectList(
+                        new LambdaQueryWrapper<Attendance>()
+                                .in(Attendance::getLessonId, ids)
+                                .in(Attendance::getStatus, List.of(1, 2, 3, 4))
+                                .select(Attendance::getLessonId))
+                .stream().map(Attendance::getLessonId).distinct().count();
+    }
+
+    /** P2 课消总量：lesson_flow 中 change_type=2（扣减）、source_type=2（考勤消费）的绝对值和。 */
+    private BigDecimal sumLessonConsumption(LocalDate start, LocalDate end) {
+        if (lessonFlowMapper == null) {
+            // 单测/旧环境兜底：按已完成且有考勤的课次计 1 课时
+            return BigDecimal.valueOf(countCompletedLessonsWithAttendance(start, end));
+        }
+        LocalDateTime from = start.atStartOfDay();
+        LocalDateTime to = end.plusDays(1).atStartOfDay();
+        List<LessonFlow> flows = lessonFlowMapper.selectList(
+                new LambdaQueryWrapper<LessonFlow>()
+                        .eq(LessonFlow::getChangeType, 2)
+                        .eq(LessonFlow::getSourceType, 2)
+                        .ge(LessonFlow::getCreateTime, from)
+                        .lt(LessonFlow::getCreateTime, to)
+                        .select(LessonFlow::getChangeAmount));
+        return flows.stream()
+                .map(f -> f.getChangeAmount() != null ? f.getChangeAmount().abs() : BigDecimal.ZERO)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
     private Map<String, Object> buildCharts() {
         Map<String, Object> charts = new LinkedHashMap<>();
 
-        // 1. 月度课时趋势（近6月）
+        // 1. 月度课消趋势（近6月）：P2 改为按 lesson_flow 实际扣课总量
+        //    口径 change_type=2（减少）、source_type=2（考勤消费），汇总 |change_amount|。
         List<Map<String, Object>> lessonTrend = new ArrayList<>();
         DateTimeFormatter fmt = DateTimeFormatter.ofPattern("yyyy-MM");
         for (int i = 5; i >= 0; i--) {
             YearMonth ym = YearMonth.now().minusMonths(i);
             LocalDate s = ym.atDay(1);
             LocalDate e = ym.atEndOfMonth();
-            long count = scheduleLessonMapper.selectCount(
-                    new LambdaQueryWrapper<ScheduleLesson>()
-                            .ge(ScheduleLesson::getLessonDate, s)
-                            .le(ScheduleLesson::getLessonDate, e)
-                            .eq(ScheduleLesson::getStatus, 2));
+            BigDecimal count = sumLessonConsumption(s, e);
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("month", ym.format(fmt));
-            item.put("count", count);
+            item.put("count", count.setScale(2, RoundingMode.HALF_UP));
             lessonTrend.add(item);
         }
         charts.put("lessonTrend", lessonTrend);
@@ -331,20 +362,38 @@ public class StatisticsServiceImpl implements StatisticsService {
         LocalDate monthStart = ym.atDay(1);
         LocalDate monthEnd = ym.atEndOfMonth();
 
-        // 查询指定月份所有已完成课次
-        List<ScheduleLesson> lessons = scheduleLessonMapper.selectList(
+        // 查询指定月份所有已结课课次（P0 统一口径）
+        List<ScheduleLesson> completedLessons = scheduleLessonMapper.selectList(
                 new LambdaQueryWrapper<ScheduleLesson>()
                         .ge(ScheduleLesson::getLessonDate, monthStart)
                         .le(ScheduleLesson::getLessonDate, monthEnd)
                         .eq(ScheduleLesson::getStatus, 2));
+        Set<Long> attendedIds;
+        if (!completedLessons.isEmpty()) {
+            Set<Long> lessonIds = completedLessons.stream().map(ScheduleLesson::getId)
+                    .filter(Objects::nonNull).collect(Collectors.toSet());
+            attendedIds = attendanceMapper.selectList(
+                            new LambdaQueryWrapper<Attendance>()
+                                    .in(Attendance::getLessonId, lessonIds)
+                                    .in(Attendance::getStatus, List.of(1, 2, 3, 4))
+                                    .select(Attendance::getLessonId))
+                    .stream().map(Attendance::getLessonId).collect(Collectors.toSet());
+        } else {
+            attendedIds = Collections.emptySet();
+        }
 
-        // 按教师聚合统计（过滤掉未分配教师的课次，避免 NPE）
-        Map<Long, Long> teacherCountMap = lessons.stream()
-                .filter(l -> l.getTeacherId() != null)
+        // 按教师聚合：完成课次=已结课且有有效考勤；已结课未考勤=已结课但无任何有效考勤
+        Map<Long, Long> teacherCountMap = completedLessons.stream()
+                .filter(l -> l.getTeacherId() != null && attendedIds.contains(l.getId()))
+                .collect(Collectors.groupingBy(ScheduleLesson::getTeacherId, Collectors.counting()));
+        Map<Long, Long> pendingCountMap = completedLessons.stream()
+                .filter(l -> l.getTeacherId() != null && !attendedIds.contains(l.getId()))
                 .collect(Collectors.groupingBy(ScheduleLesson::getTeacherId, Collectors.counting()));
 
-        // 获取教师姓名
-        Set<Long> teacherIds = teacherCountMap.keySet();
+        // 获取教师姓名（包含仅有待补录课次的教师）
+        Set<Long> teacherIds = new java.util.TreeSet<>();
+        teacherIds.addAll(teacherCountMap.keySet());
+        teacherIds.addAll(pendingCountMap.keySet());
         final Map<Long, String> nameMap;
         if (!teacherIds.isEmpty()) {
             List<User> users = userMapper.selectList(
@@ -356,11 +405,12 @@ public class StatisticsServiceImpl implements StatisticsService {
             nameMap = Collections.emptyMap();
         }
 
-        return teacherCountMap.entrySet().stream().map(e -> {
+        return teacherIds.stream().map(teacherId -> {
             Map<String, Object> item = new LinkedHashMap<>();
-            item.put("teacherId", e.getKey());
-            item.put("teacherName", nameMap.getOrDefault(e.getKey(), "教师" + e.getKey()));
-            item.put("lessonCount", e.getValue());
+            item.put("teacherId", teacherId);
+            item.put("teacherName", nameMap.getOrDefault(teacherId, "教师" + teacherId));
+            item.put("lessonCount", teacherCountMap.getOrDefault(teacherId, 0L));
+            item.put("pendingAttendanceCount", pendingCountMap.getOrDefault(teacherId, 0L));
             return item;
         }).collect(Collectors.toList());
     }
@@ -447,6 +497,7 @@ public class StatisticsServiceImpl implements StatisticsService {
         // 出勤率
         Map<Long, Long> attendancePresent = new HashMap<>();
         Map<Long, Long> attendanceTotal = new HashMap<>();
+        Set<Long> attendedLessonIds = new HashSet<>();
         if (!allLessonIds.isEmpty()) {
             // 构建 Map 替代 O(n×m) 线性扫描
             Map<Long, ScheduleLesson> lessonMap = lessons.stream()
@@ -458,6 +509,7 @@ public class StatisticsServiceImpl implements StatisticsService {
                 if (sl == null) continue;
                 // 分母口径与仪表盘卡片统一，仅统计有效考勤状态 1=到场,2=迟到,3=请假,4=缺勤
                 if (a.getStatus() == null || a.getStatus() < 1 || a.getStatus() > 4) continue;
+                attendedLessonIds.add(a.getLessonId());
                 Long cid = sl.getClassId();
                 attendanceTotal.merge(cid, 1L, Long::sum);
                 if (a.getStatus() == 1 || a.getStatus() == 2) {
@@ -470,7 +522,10 @@ public class StatisticsServiceImpl implements StatisticsService {
         for (ClassGroup cg : classes) {
             long sc = studentCount.getOrDefault(cg.getId(), 0L);
             List<ScheduleLesson> clsLessons = lessonByClass.getOrDefault(cg.getId(), Collections.emptyList());
-            long completed = clsLessons.stream().filter(l -> Integer.valueOf(2).equals(l.getStatus())).count();
+            long completed = clsLessons.stream()
+                    .filter(l -> Integer.valueOf(2).equals(l.getStatus())
+                            && attendedLessonIds.contains(l.getId()))
+                    .count();
             long totalLessons = clsLessons.size();
             long attPresent = attendancePresent.getOrDefault(cg.getId(), 0L);
             long attTotal = attendanceTotal.getOrDefault(cg.getId(), 0L);

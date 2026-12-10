@@ -188,6 +188,12 @@
             <el-table-column prop="salaryMonth" label="月份" width="100" sortable="custom">
               <template #default="{ row }">
                 <el-tag effect="plain" round>{{ row.salaryMonth }}</el-tag>
+                <el-tooltip
+                  v-if="isHistoricalCaliber(row.salaryMonth)"
+                  content="历史口径：当时考勤未完整录入，金额按原薪资单保留、未按现行考勤口径重算，待业务确认"
+                  placement="top">
+                  <el-tag size="small" type="warning" effect="plain" style="margin-left:4px">历史口径</el-tag>
+                </el-tooltip>
               </template>
             </el-table-column>
             <el-table-column prop="lessonCount" label="主讲课时" width="90" align="right" />
@@ -248,6 +254,39 @@
           </template>
         </el-dialog>
 
+        <!-- 核算前检查：已完成但无有效考勤的课次 -->
+        <el-dialog v-model="gapVisible" title="存在未考勤的已完成课次" width="760px">
+          <el-alert
+            type="warning" :closable="false" show-icon
+            title="以下课次已结课但未录入有效考勤（1-4），核算后不会计入课时/薪资。"
+            description="补录入口会跳转考勤管理并预选课次。历史月份若已核实课次实际完成、仅缺历史考勤，可使用「强制核算」；系统会在操作日志记录「强制核算」及月份、教师、课时、金额，供审计追溯。"
+          />
+          <el-table :data="gapList" size="small" border max-height="340" style="margin-top:12px">
+            <el-table-column prop="lessonDate" label="日期" width="110" />
+            <el-table-column label="时间" width="130">
+              <template #default="{ row }">
+                {{ row.startTime || '-' }}<template v-if="row.endTime">-{{ row.endTime }}</template>
+              </template>
+            </el-table-column>
+            <el-table-column prop="className" label="班级" min-width="140" show-overflow-tooltip />
+            <el-table-column prop="teacherName" label="教师" width="100" />
+            <el-table-column label="类型" width="80">
+              <template #default="{ row }">{{ row.substitute ? '代课' : '主讲' }}</template>
+            </el-table-column>
+            <el-table-column label="操作" width="90">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" @click="goSupplement(row)">去补录</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <template #footer>
+            <el-button @click="gapVisible = false">取消</el-button>
+            <el-button type="warning" :loading="calculating || batchCalculating" @click="forceCalculate">
+              强制核算
+            </el-button>
+          </template>
+        </el-dialog>
+
         <!-- 一键结算结果 -->
         <el-dialog v-model="batchResultVisible" title="一键结算结果" width="640px">
           <div v-if="batchResult" class="batch-summary">
@@ -292,6 +331,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Refresh, Plus, Coin, MagicStick } from '@element-plus/icons-vue'
 import ExportButton from '@/components/ExportButton.vue'
@@ -303,6 +343,13 @@ import type { Course, SalaryBatchResult, SalaryRule, TeacherInfo, TeacherSalary 
 
 // 按钮级权限：仅持有薪资菜单权限的角色可见行内确认/作废/调整/发放按钮（防御性隐藏，避免点击后 403）
 const canSalary = computed(() => useAuthStore().hasPermission('menu:salary'))
+const router = useRouter()
+const canAttendance = computed(() => useAuthStore().hasPermission('menu:attendance'))
+// 2026-06/07 的薪资单产生于历史考勤口径（当时课次考勤不完整），金额不改，页面上标注待业务确认
+const HISTORICAL_CALIBER_MONTHS = new Set(['2026-06', '2026-07'])
+function isHistoricalCaliber(month?: string) {
+  return !!month && HISTORICAL_CALIBER_MONTHS.has(month)
+}
 
 const activeTab = ref('rules')
 
@@ -483,15 +530,59 @@ async function loadAllSalaries() {
   } catch { /* 非关键，统计失败不影响列表 */ }
 }
 
-async function handleCalculate() {
-  if (!calcTeacherId.value) { ElMessage.warning('请先选择教师'); return }
-  if (!calcMonthDate.value) { ElMessage.warning('请选择月份'); return }
+// ---- 核算前「已完成但无有效考勤」检查（P1） ----
+const gapVisible = ref(false), gapList = ref<Array<{
+  lessonId: number; className: string; teacherName: string
+  lessonDate: string; startTime?: string; endTime?: string; substitute?: boolean
+}>>([])
+const pendingCalcMode = ref<'single' | 'batch'>('single')
+
+/**
+ * 检查未考勤课次：有缺口时打开清单弹窗并阻断本次核算。
+ * 检查接口本身失败时不阻断——后端核算接口仍有同样的强制校验兜底。
+ */
+async function hasAttendanceGaps(teacherId?: number): Promise<boolean> {
+  try {
+    const res = await salaryApi.attendanceGaps({ month: calcMonthDate.value, teacherId })
+    gapList.value = res.data || []
+    if (gapList.value.length > 0) {
+      gapVisible.value = true
+      return true
+    }
+  } catch { /* 交给核算接口兜底 */ }
+  return false
+}
+
+async function doCalculate(force: boolean) {
   calculating.value = true
   try {
-    const res = await salaryApi.calculate({ salaryMonth: calcMonthDate.value, teacherId: calcTeacherId.value, bonusAmount: calcBonus.value || 0 })
+    const res = await salaryApi.calculate({
+      salaryMonth: calcMonthDate.value, teacherId: calcTeacherId.value!,
+      bonusAmount: calcBonus.value || 0, force,
+    })
     ElMessage.success(`核算完成：主讲${res.data.lessonCount}课时 代课${res.data.substituteCount}课时 应发¥${res.data.totalAmount}`)
     loadSalaries()
   } catch (e) { showError(e, '核算失败') } finally { calculating.value = false }
+}
+
+async function doBatchCalculate(force: boolean) {
+  batchCalculating.value = true
+  try {
+    const res = await salaryApi.calculateBatch({
+      salaryMonth: calcMonthDate.value, bonusAmount: calcBonus.value || 0, force,
+    })
+    batchResult.value = res.data
+    batchResultVisible.value = true
+    loadSalaries()
+  } catch (e) { showError(e, '批量结算失败') } finally { batchCalculating.value = false }
+}
+
+async function handleCalculate() {
+  if (!calcTeacherId.value) { ElMessage.warning('请先选择教师'); return }
+  if (!calcMonthDate.value) { ElMessage.warning('请选择月份'); return }
+  pendingCalcMode.value = 'single'
+  if (await hasAttendanceGaps(calcTeacherId.value)) return
+  await doCalculate(false)
 }
 
 async function handleBatchCalculate() {
@@ -501,13 +592,28 @@ async function handleBatchCalculate() {
       `将对【${calcMonthDate.value}】所有在职教师执行薪资核算，奖金¥${calcBonus.value || 0}。\n已确认的薪资单不会被覆盖，失败项将汇总显示。`,
       '一键结算本月', { confirmButtonText: '开始结算', cancelButtonText: '取消', type: 'warning' })
   } catch { return /* canceled */ }
-  batchCalculating.value = true
-  try {
-    const res = await salaryApi.calculateBatch({ salaryMonth: calcMonthDate.value, bonusAmount: calcBonus.value || 0 })
-    batchResult.value = res.data
-    batchResultVisible.value = true
-    loadSalaries()
-  } catch (e) { showError(e, '批量结算失败') } finally { batchCalculating.value = false }
+  pendingCalcMode.value = 'batch'
+  if (await hasAttendanceGaps()) return
+  await doBatchCalculate(false)
+}
+
+async function forceCalculate() {
+  gapVisible.value = false
+  if (pendingCalcMode.value === 'batch') {
+    await doBatchCalculate(true)
+  } else {
+    await doCalculate(true)
+  }
+}
+
+/** 去补录：跳转考勤管理并预选该课次；无考勤权限时提示联系教务 */
+function goSupplement(row: { lessonId: number }) {
+  if (!canAttendance.value) {
+    ElMessage.warning('当前角色无考勤录入权限，请联系教务补录')
+    return
+  }
+  gapVisible.value = false
+  router.push({ path: '/edu/attendances', query: { lessonId: String(row.lessonId) } })
 }
 
 async function handleConfirm(id: number) {

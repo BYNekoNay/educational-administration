@@ -42,9 +42,10 @@
           <span v-else style="color: #999">--</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="250" fixed="right">
+      <el-table-column label="操作" width="320" fixed="right">
         <template #default="{ row }">
           <div style="display: flex; gap: 4px; white-space: nowrap; align-items: center">
+            <el-button size="small" @click="openContracts(row)">合同</el-button>
             <template v-if="row.status === 1 && canAuditEnrollment">
               <el-button size="small" type="success" @click="quickApprove(row)" :loading="auditing">通过</el-button>
               <el-button size="small" type="primary" @click="openPay(row)">通过并收款</el-button>
@@ -95,6 +96,46 @@
         <el-button type="danger" @click="handleAudit(rejectRow, 4)" :loading="auditing">确认拒绝</el-button>
       </template>
     </el-dialog>
+
+    <!-- 报名合同/协议归档 -->
+    <el-dialog title="报名合同 / 协议" v-model="contractVisible" width="680px">
+      <div v-if="contractRow" style="margin-bottom:12px;color:#606266">
+        {{ contractRow.studentName || '-' }} · {{ contractRow.courseName || '-' }}
+      </div>
+      <el-table :data="contracts" v-loading="contractLoading" border size="small">
+        <el-table-column prop="fileName" label="文件" min-width="180" show-overflow-tooltip />
+        <el-table-column label="状态" width="90">
+          <template #default="{ row }">
+            <el-tag v-if="row.status === 1" type="warning" size="small">待签署</el-tag>
+            <el-tag v-else-if="row.status === 2" type="success" size="small">已签署</el-tag>
+            <el-tag v-else-if="row.status === 4" type="danger" size="small">已终止</el-tag>
+            <el-tag v-else type="info" size="small">已归档</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="createTime" label="上传时间" width="165" />
+        <el-table-column label="操作" width="250">
+          <template #default="{ row }">
+            <el-button size="small" link type="primary" @click="viewContract(row)">查看</el-button>
+            <el-button v-if="row.status === 1" size="small" link type="success" @click="setContractStatus(row, 2)">标记签署</el-button>
+            <el-button v-if="row.status === 2" size="small" link type="warning" @click="setContractStatus(row, 3)">归档</el-button>
+            <el-button size="small" link type="danger" @click="removeContract(row)">删除</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div style="margin-top:16px">
+        <UploadFile
+          v-model="contractFiles"
+          action="/files/upload"
+          accept=".jpg,.jpeg,.png,.pdf,.doc,.docx"
+          :limit="1"
+          tip="支持图片/PDF/Word，单文件最大 10MB；上传后自动关联到当前报名"
+          @success="onContractUploaded"
+        />
+      </div>
+      <template #footer>
+        <el-button @click="contractVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -104,6 +145,8 @@ import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { enrollmentApi, courseApi } from '@/api/edu'
 import { showError } from '@/utils/error'
+import { openProtectedFile } from '@/utils/protectedFile'
+import UploadFile from '@/components/UploadFile.vue'
 import { useAuthStore } from '@/stores/auth'
 import type { Enrollment } from '@/types'
 
@@ -207,6 +250,65 @@ async function submitPay() {
     payVisible.value = false
     loadData()
   } catch (e) { showError(e, '通过并收款失败') } finally { paying.value = false }
+}
+
+// ---- 报名合同/协议归档 ----
+const contractVisible = ref(false)
+const contractLoading = ref(false)
+const contractRow = ref<Enrollment | null>(null)
+const contracts = ref<any[]>([])
+const contractFiles = ref<string[]>([])
+
+async function openContracts(row: Enrollment) {
+  contractRow.value = row
+  contractVisible.value = true
+  contractFiles.value = []
+  await loadContracts()
+}
+
+async function loadContracts() {
+  if (!contractRow.value?.id) return
+  contractLoading.value = true
+  try {
+    const res = await enrollmentApi.contracts(contractRow.value.id)
+    contracts.value = res.data || []
+  } catch (e) { showError(e, '加载合同失败') }
+  finally { contractLoading.value = false }
+}
+
+async function onContractUploaded(url: string) {
+  if (!contractRow.value?.id || !url) return
+  try {
+    await enrollmentApi.addContract(contractRow.value.id, { fileUrl: url })
+    ElMessage.success('合同已关联')
+    contractFiles.value = []
+    await loadContracts()
+  } catch (e) { showError(e, '关联合同失败') }
+}
+
+async function viewContract(row: any) {
+  try {
+    await openProtectedFile(row.fileUrl)
+  } catch (e: any) { ElMessage.error(e?.message || '文件打开失败') }
+}
+
+async function setContractStatus(row: any, status: number) {
+  try {
+    await enrollmentApi.updateContract(contractRow.value!.id!, row.id, { status })
+    ElMessage.success(status === 2 ? '已标记签署' : '已归档')
+    await loadContracts()
+  } catch (e) { showError(e, '更新合同状态失败') }
+}
+
+async function removeContract(row: any) {
+  try {
+    await ElMessageBox.confirm('确定删除该合同附件？', '提示', { type: 'warning' })
+  } catch { return }
+  try {
+    await enrollmentApi.deleteContract(contractRow.value!.id!, row.id)
+    ElMessage.success('已删除')
+    await loadContracts()
+  } catch (e) { showError(e, '删除合同失败') }
 }
 
 // ---- 24h 留位倒计时（status=2 展示；超时由后端 60s 定时任务置为已失效）----

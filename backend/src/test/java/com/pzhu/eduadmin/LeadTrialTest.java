@@ -7,6 +7,7 @@ import com.pzhu.eduadmin.common.BusinessException;
 import com.pzhu.eduadmin.common.EntityNameResolver;
 import com.pzhu.eduadmin.modules.enrollment.entity.Enrollment;
 import com.pzhu.eduadmin.modules.enrollment.mapper.EnrollmentMapper;
+import com.pzhu.eduadmin.modules.enrollment.service.EnrollmentService;
 import com.pzhu.eduadmin.modules.lead.dto.LeadConvertRequest;
 import com.pzhu.eduadmin.modules.lead.dto.ParentTrialRequest;
 import com.pzhu.eduadmin.modules.lead.entity.LeadFollowUp;
@@ -22,10 +23,13 @@ import com.pzhu.eduadmin.modules.statistics.service.StatisticsServiceImpl;
 import com.pzhu.eduadmin.modules.schedule.entity.Classroom;
 import com.pzhu.eduadmin.modules.schedule.mapper.ClassroomMapper;
 import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
+import com.pzhu.eduadmin.modules.student.entity.ParentStudent;
 import com.pzhu.eduadmin.modules.student.entity.Student;
+import com.pzhu.eduadmin.modules.student.mapper.ParentStudentMapper;
 import com.pzhu.eduadmin.modules.student.mapper.StudentMapper;
 import com.pzhu.eduadmin.modules.user.entity.User;
 import com.pzhu.eduadmin.modules.user.mapper.UserMapper;
+import com.pzhu.eduadmin.modules.user.service.UserService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -69,6 +73,9 @@ class LeadTrialTest {
     @Mock private EnrollmentMapper enrollmentMapper;
     @Mock private EntityNameResolver nameResolver;
     @Mock private UserMapper userMapper;
+    @Mock private EnrollmentService enrollmentService;
+    @Mock private ParentStudentMapper parentStudentMapper;
+    @Mock private UserService userService;
 
     @Mock private TrialBookingMapper trialBookingMapper;
     @Mock private ParentNotifyService parentNotifyService;
@@ -91,13 +98,15 @@ class LeadTrialTest {
         TableInfoHelper.initTableInfo(asst, Student.class);
         TableInfoHelper.initTableInfo(asst, Enrollment.class);
         TableInfoHelper.initTableInfo(asst, User.class);
+        TableInfoHelper.initTableInfo(asst, ParentStudent.class);
         TableInfoHelper.initTableInfo(asst, Classroom.class);
     }
 
     @BeforeEach
     void setUp() {
         leadService = new LeadServiceImpl(leadInfoMapper, leadFollowUpMapper,
-                studentMapper, enrollmentMapper, nameResolver, userMapper, operationLogService);
+                studentMapper, enrollmentMapper, nameResolver, userMapper, operationLogService,
+                enrollmentService, trialBookingMapper, parentStudentMapper, parentNotifyService, userService);
         trialService = new TrialServiceImpl(trialBookingMapper, leadInfoMapper, userMapper,
                 parentNotifyService, scheduleLessonMapper, classGroupMapper, classroomMapper,
                 nameResolver, operationLogService);
@@ -180,11 +189,17 @@ class LeadTrialTest {
             s.setId(77L);
             return 1;
         }).when(studentMapper).insert(any(Student.class));
-        doAnswer(inv -> {
+        // 家长解析：无试听预约、手机号无匹配 → 创建家长账号 66
+        when(userMapper.selectOne(any())).thenReturn(null);
+        User parent = new User();
+        parent.setId(66L);
+        when(userService.createUser(any())).thenReturn(parent);
+        // 复用报名创建逻辑
+        when(enrollmentService.create(any(Enrollment.class))).thenAnswer(inv -> {
             Enrollment e = inv.getArgument(0);
             e.setId(88L);
-            return 1;
-        }).when(enrollmentMapper).insert(any(Enrollment.class));
+            return e;
+        });
 
         LeadConvertRequest req = new LeadConvertRequest();
         req.setCreateEnrollment(true);
@@ -194,13 +209,17 @@ class LeadTrialTest {
 
         assertThat(result.get("studentId")).isEqualTo(77L);
         assertThat(result.get("enrollmentId")).isEqualTo(88L);
-        // 报名关联意向课程与班级，状态待审核
+        // 报名关联意向课程与班级，状态待审核，parent_user_id 写家长
         org.mockito.ArgumentCaptor<Enrollment> captor =
                 org.mockito.ArgumentCaptor.forClass(Enrollment.class);
-        verify(enrollmentMapper).insert(captor.capture());
+        verify(enrollmentService).create(captor.capture());
         assertThat(captor.getValue().getCourseId()).isEqualTo(6L);
         assertThat(captor.getValue().getClassId()).isEqualTo(300L);
         assertThat(captor.getValue().getStatus()).isEqualTo(1);
+        assertThat(captor.getValue().getParentUserId()).isEqualTo(66L);
+        // 家长-学员绑定
+        verify(parentStudentMapper).insert(any(ParentStudent.class));
+        verify(parentNotifyService).notifyEnrollmentCreated(any(Enrollment.class));
         // 回填 converted_*
         verify(leadInfoMapper, org.mockito.Mockito.times(2)).update(eq(null), any(LambdaUpdateWrapper.class));
     }
@@ -387,7 +406,7 @@ class LeadTrialTest {
     void leadFunnel_ratiosAndDistribution() {
         StatisticsServiceImpl statistics = new StatisticsServiceImpl(
                 null, null, null, null, null, null, null, null,
-                null, null, null, null, null, leadInfoMapper);
+                null, null, null, null, leadInfoMapper);
         // selectCount 连续返回：total=5, booked=3, visited=2, converted=1
         when(leadInfoMapper.selectCount(any())).thenReturn(5L, 3L, 2L, 1L);
         Map<String, Object> row = new HashMap<>();

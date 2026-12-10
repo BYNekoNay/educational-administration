@@ -33,7 +33,14 @@
             <el-table-column prop="configKey" label="参数键" min-width="220" />
             <el-table-column prop="description" label="说明" min-width="220" show-overflow-tooltip />
             <el-table-column prop="valueType" label="类型" width="90" />
-            <el-table-column prop="configValue" label="当前值" width="120" />
+            <el-table-column prop="configValue" label="当前值" width="200">
+              <template #default="{ row }">
+                <span>{{ row.configValue }}</span>
+                <!-- 通知外发通道：缺真实凭据时只会走模拟通道，界面明确标注避免误以为已真实发送 -->
+                <el-tag v-if="row.configKey === 'notification.outbound_channel'" size="small" type="info"
+                        style="margin-left:4px">未配凭据时仅模拟</el-tag>
+              </template>
+            </el-table-column>
             <el-table-column label="操作" width="100">
               <template #default="{ row }">
                 <el-button v-if="canSave && row.editable === 1" size="small" type="primary" @click="openConfig(row)">修改</el-button>

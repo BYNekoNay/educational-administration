@@ -214,8 +214,13 @@ public class SalaryServiceImpl implements SalaryService {
     // ==================== 薪资自动核算 ====================
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public TeacherSalary calculateSalary(String salaryMonth, Long teacherId, BigDecimal bonusAmount) {
+        return calculateSalary(salaryMonth, teacherId, bonusAmount, false);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public TeacherSalary calculateSalary(String salaryMonth, Long teacherId, BigDecimal bonusAmount, boolean force) {
         if (bonusAmount == null) bonusAmount = BigDecimal.ZERO;
 
         YearMonth ym;
@@ -254,17 +259,53 @@ public class SalaryServiceImpl implements SalaryService {
         mainLessons.forEach(l -> allLessonIds.add(l.getId()));
         substituteLessons.forEach(l -> allLessonIds.add(l.getId()));
 
-        // 批量查询所有课次的考勤记录，构建 lessonId -> 是否存在考勤的映射
+        // 批量查询所有课次的考勤记录：
+        // 1) lessonAttendanceMap 仅统计 1-到课/2-迟到（真正授课的课次才计薪）；
+        // 2) lessonsWithValidAttendance 按「已完成 + 有效考勤(1-4)」口径判断课次是否已录入考勤。
         Map<Long, Long> lessonAttendanceMap;
+        Set<Long> lessonsWithValidAttendance;
         if (!allLessonIds.isEmpty()) {
-            lessonAttendanceMap = attendanceMapper.selectList(
-                            new LambdaQueryWrapper<Attendance>()
-                                    .in(Attendance::getLessonId, allLessonIds)
-                                    .in(Attendance::getStatus, 1, 2)) // 到课/迟到均算授课
-                    .stream()
+            List<Attendance> attendanceRecords = attendanceMapper.selectList(
+                    new LambdaQueryWrapper<Attendance>()
+                            .in(Attendance::getLessonId, allLessonIds)
+                            .in(Attendance::getStatus, 1, 2, 3, 4));
+            lessonAttendanceMap = attendanceRecords.stream()
+                    .filter(a -> Integer.valueOf(1).equals(a.getStatus()) || Integer.valueOf(2).equals(a.getStatus()))
                     .collect(Collectors.groupingBy(Attendance::getLessonId, Collectors.counting()));
+            lessonsWithValidAttendance = attendanceRecords.stream()
+                    .map(Attendance::getLessonId)
+                    .filter(java.util.Objects::nonNull)
+                    .collect(Collectors.toSet());
         } else {
             lessonAttendanceMap = Collections.emptyMap();
+            lessonsWithValidAttendance = Collections.emptySet();
+        }
+
+        // 已完成但无任何有效考勤的课次：直接核算会静默按 0 计薪，必须在写库前阻断；
+        // 教务确认已核对（如历史课次确实未点名）时可显式 force=true 继续。
+        List<ScheduleLesson> attendanceGaps = new java.util.ArrayList<>();
+        for (ScheduleLesson lesson : mainLessons) {
+            if (!lessonsWithValidAttendance.contains(lesson.getId())) {
+                attendanceGaps.add(lesson);
+            }
+        }
+        for (ScheduleLesson lesson : substituteLessons) {
+            if (!lessonsWithValidAttendance.contains(lesson.getId())) {
+                attendanceGaps.add(lesson);
+            }
+        }
+        if (!attendanceGaps.isEmpty()) {
+            if (!force) {
+                String sample = attendanceGaps.stream().limit(3)
+                        .map(l -> l.getLessonDate() + " " + (l.getStartTime() != null ? l.getStartTime() : ""))
+                        .collect(Collectors.joining("、"));
+                throw new BusinessException(409, String.format(
+                        "该教师 %s 有 %d 节已完成课次未录入有效考勤（%s%s），核算后这些课时不会计入薪资。"
+                                + "请先补录考勤，或选择「强制核算」确认继续。",
+                        salaryMonth, attendanceGaps.size(), sample, attendanceGaps.size() > 3 ? " 等" : ""));
+            }
+            log.warn("[salary] 强制核算忽略无考勤课次: teacherId={}, month={}, lessons={}",
+                    teacherId, salaryMonth, attendanceGaps.size());
         }
 
         // 5. 读取该教师全部薪资规则，按创建时间排序，取第一条作为兜底
@@ -384,11 +425,24 @@ public class SalaryServiceImpl implements SalaryService {
                 throw new BusinessException(409, "该月薪资正在被其他操作核算，请稍后重试");
             }
         }
+        // 单人核算补写审计日志：批次结算只在最后写一条汇总，单次核算必须留痕。
+        // 强制核算时额外记录忽略的未考勤课次数，供教务/审计追溯历史月份处理依据。
+        operationLogService.log("薪资管理", String.format(
+                "薪资核算（月份=%s，教师=%s，主讲=%s课时，代课=%s课时，应发=¥%s%s%s）",
+                salaryMonth, nameResolver.getUserDisplayName(teacherId),
+                mainLessonCount, substituteCount, totalAmount,
+                force ? "，强制核算" : "",
+                force && !attendanceGaps.isEmpty() ? "，忽略无考勤课次=" + attendanceGaps.size() : ""));
         return salary;
     }
 
     @Override
     public Map<String, Object> calculateBatchSalary(String salaryMonth, BigDecimal bonusAmount) {
+        return calculateBatchSalary(salaryMonth, bonusAmount, false);
+    }
+
+    @Override
+    public Map<String, Object> calculateBatchSalary(String salaryMonth, BigDecimal bonusAmount, boolean force) {
         if (!StringUtils.hasText(salaryMonth)) {
             throw new BusinessException(400, "salaryMonth不能为空");
         }
@@ -409,7 +463,8 @@ public class SalaryServiceImpl implements SalaryService {
 
         for (User teacher : teachers) {
             try {
-                TeacherSalary salary = calculateSalary(salaryMonth, teacher.getId(), bonusAmount != null ? bonusAmount : BigDecimal.ZERO);
+                TeacherSalary salary = calculateSalary(salaryMonth, teacher.getId(),
+                        bonusAmount != null ? bonusAmount : BigDecimal.ZERO, force);
                 successCount++;
                 if (salary.getTotalAmount() != null) {
                     totalAmount = totalAmount.add(salary.getTotalAmount());
@@ -445,6 +500,81 @@ public class SalaryServiceImpl implements SalaryService {
         result.put("successes", successes);
         result.put("errors", errors);
         return result;
+    }
+
+    @Override
+    public List<Map<String, Object>> listAttendanceGaps(String salaryMonth, Long teacherId) {
+        YearMonth ym = parseSalaryMonth(salaryMonth);
+        LambdaQueryWrapper<ScheduleLesson> wrapper = new LambdaQueryWrapper<ScheduleLesson>()
+                .eq(ScheduleLesson::getStatus, 2)
+                .ge(ScheduleLesson::getLessonDate, ym.atDay(1))
+                .le(ScheduleLesson::getLessonDate, ym.atEndOfMonth())
+                .orderByAsc(ScheduleLesson::getLessonDate)
+                .orderByAsc(ScheduleLesson::getStartTime);
+        if (teacherId != null) {
+            wrapper.eq(ScheduleLesson::getTeacherId, teacherId);
+        }
+        List<ScheduleLesson> lessons = scheduleLessonMapper.selectList(wrapper);
+        if (lessons == null || lessons.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Set<Long> lessonIds = lessons.stream().map(ScheduleLesson::getId)
+                .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        Set<Long> validIds = lessonIds.isEmpty() ? Collections.emptySet()
+                : attendanceMapper.selectList(new LambdaQueryWrapper<Attendance>()
+                        .in(Attendance::getLessonId, lessonIds)
+                        .in(Attendance::getStatus, 1, 2, 3, 4))
+                .stream().map(Attendance::getLessonId)
+                .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        List<ScheduleLesson> gaps = lessons.stream()
+                .filter(l -> !validIds.contains(l.getId()))
+                .collect(Collectors.toList());
+        if (gaps.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        Set<Long> classIds = gaps.stream().map(ScheduleLesson::getClassId)
+                .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, String> classNames = classIds.isEmpty() ? Collections.emptyMap()
+                : classGroupMapper.selectClassNamesByIdsIncludeDeleted(classIds).stream()
+                .collect(Collectors.toMap(
+                        m -> ((Number) m.get("id")).longValue(),
+                        m -> m.get("class_name") != null ? (String) m.get("class_name") : "",
+                        (a, b) -> a));
+        Set<Long> teacherIds = gaps.stream().map(ScheduleLesson::getTeacherId)
+                .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, String> teacherNames = teacherIds.isEmpty() ? Collections.emptyMap()
+                : userMapper.selectBatchIds(teacherIds).stream()
+                .collect(Collectors.toMap(User::getId,
+                        u -> u.getRealName() != null && !u.getRealName().isBlank() ? u.getRealName() : u.getUsername(),
+                        (a, b) -> a));
+
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (ScheduleLesson lesson : gaps) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("lessonId", lesson.getId());
+            row.put("classId", lesson.getClassId());
+            row.put("className", classNames.getOrDefault(lesson.getClassId(), ""));
+            row.put("teacherId", lesson.getTeacherId());
+            row.put("teacherName", teacherNames.getOrDefault(lesson.getTeacherId(), ""));
+            row.put("lessonDate", lesson.getLessonDate());
+            row.put("startTime", lesson.getStartTime());
+            row.put("endTime", lesson.getEndTime());
+            row.put("substitute", lesson.getSourceLessonId() != null);
+            result.add(row);
+        }
+        return result;
+    }
+
+    private YearMonth parseSalaryMonth(String salaryMonth) {
+        if (!StringUtils.hasText(salaryMonth)) {
+            throw new BusinessException(400, "salaryMonth不能为空");
+        }
+        try {
+            return YearMonth.parse(salaryMonth);
+        } catch (DateTimeParseException e) {
+            throw new BusinessException(400, "salaryMonth格式不正确，应为yyyy-MM");
+        }
     }
 
     @Override

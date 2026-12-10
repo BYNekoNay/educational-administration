@@ -8,6 +8,8 @@ import jakarta.validation.ConstraintViolationException;
 import org.junit.jupiter.api.*;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.BindException;
 import org.springframework.validation.BeanPropertyBindingResult;
@@ -28,19 +30,38 @@ class GlobalExceptionHandlerTest {
 
     private final GlobalExceptionHandler handler = new GlobalExceptionHandler();
 
+    /** 提取响应体，便于断言 body 中的 code/message */
+    private Result<Void> body(ResponseEntity<Result<Void>> response) {
+        return response.getBody();
+    }
+
     @Test
-    @DisplayName("BusinessException — 返回对应 code 和 message")
+    @DisplayName("BusinessException — 返回对应 code 和 message，HTTP 状态码同步")
     void handleBusinessException() {
-        Result<Void> r = handler.handleBusinessException(new BusinessException(404, "资源不存在"));
-        assertThat(r.getCode()).isEqualTo(404);
-        assertThat(r.getMessage()).isEqualTo("资源不存在");
+        ResponseEntity<Result<Void>> response =
+                handler.handleBusinessException(new BusinessException(404, "资源不存在"));
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(body(response).getCode()).isEqualTo(404);
+        assertThat(body(response).getMessage()).isEqualTo("资源不存在");
     }
 
     @Test
     @DisplayName("BusinessException 默认 code")
     void handleBusinessException_DefaultCode() {
-        Result<Void> r = handler.handleBusinessException(new BusinessException("操作失败"));
-        assertThat(r.getCode()).isEqualTo(400);
+        ResponseEntity<Result<Void>> response =
+                handler.handleBusinessException(new BusinessException("操作失败"));
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(body(response).getCode()).isEqualTo(400);
+    }
+
+    @Test
+    @DisplayName("BusinessException 409 — HTTP 409 且保留 body code")
+    void handleBusinessException_Conflict() {
+        ResponseEntity<Result<Void>> response =
+                handler.handleBusinessException(new BusinessException(409, "薪资存在未考勤课次"));
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(body(response).getCode()).isEqualTo(409);
+        assertThat(body(response).getMessage()).contains("未考勤");
     }
 
     @Test
@@ -50,9 +71,10 @@ class GlobalExceptionHandlerTest {
         bindingResult.addError(new FieldError("obj", "name", "姓名不能为空"));
         MethodArgumentNotValidException ex = new MethodArgumentNotValidException(null, bindingResult);
 
-        Result<Void> r = handler.handleValidException(ex);
-        assertThat(r.getCode()).isEqualTo(400);
-        assertThat(r.getMessage()).isEqualTo("姓名不能为空");
+        ResponseEntity<Result<Void>> response = handler.handleValidException(ex);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(body(response).getCode()).isEqualTo(400);
+        assertThat(body(response).getMessage()).isEqualTo("姓名不能为空");
     }
 
     @Test
@@ -62,9 +84,9 @@ class GlobalExceptionHandlerTest {
         bindingResult.addError(new FieldError("obj", "age", "年龄不能为空"));
         BindException ex = new BindException(bindingResult);
 
-        Result<Void> r = handler.handleBindException(ex);
-        assertThat(r.getCode()).isEqualTo(400);
-        assertThat(r.getMessage()).isEqualTo("年龄不能为空");
+        ResponseEntity<Result<Void>> response = handler.handleBindException(ex);
+        assertThat(body(response).getCode()).isEqualTo(400);
+        assertThat(body(response).getMessage()).isEqualTo("年龄不能为空");
     }
 
     @Test
@@ -76,8 +98,8 @@ class GlobalExceptionHandlerTest {
         org.mockito.Mockito.when(cv.getMessage()).thenReturn("手机号不能为空");
         ConstraintViolationException ex = new ConstraintViolationException("msg", Set.of(cv));
 
-        Result<Void> r = handler.handleConstraintViolationException(ex);
-        assertThat(r.getMessage()).isEqualTo("手机号不能为空");
+        ResponseEntity<Result<Void>> response = handler.handleConstraintViolationException(ex);
+        assertThat(body(response).getMessage()).isEqualTo("手机号不能为空");
     }
 
     @Test
@@ -86,8 +108,8 @@ class GlobalExceptionHandlerTest {
         MissingServletRequestParameterException ex =
                 new MissingServletRequestParameterException("userId", "Long");
 
-        Result<Void> r = handler.handleMissingParam(ex);
-        assertThat(r.getMessage()).contains("userId");
+        ResponseEntity<Result<Void>> response = handler.handleMissingParam(ex);
+        assertThat(body(response).getMessage()).contains("userId");
     }
 
     @Test
@@ -96,9 +118,9 @@ class GlobalExceptionHandlerTest {
         MethodArgumentTypeMismatchException ex =
                 new MethodArgumentTypeMismatchException("123abc", Long.class, "id", null, null);
 
-        Result<Void> r = handler.handleTypeMismatch(ex);
-        assertThat(r.getCode()).isEqualTo(400);
-        assertThat(r.getMessage()).contains("参数类型错误");
+        ResponseEntity<Result<Void>> response = handler.handleTypeMismatch(ex);
+        assertThat(body(response).getCode()).isEqualTo(400);
+        assertThat(body(response).getMessage()).contains("参数类型错误");
     }
 
     @Test
@@ -106,8 +128,8 @@ class GlobalExceptionHandlerTest {
     void handleNotReadable() {
         HttpMessageNotReadableException ex = new HttpMessageNotReadableException("bad json");
 
-        Result<Void> r = handler.handleNotReadable(ex);
-        assertThat(r.getMessage()).contains("格式错误");
+        ResponseEntity<Result<Void>> response = handler.handleNotReadable(ex);
+        assertThat(body(response).getMessage()).contains("格式错误");
     }
 
     @Test
@@ -116,8 +138,9 @@ class GlobalExceptionHandlerTest {
         HttpRequestMethodNotSupportedException ex =
                 new HttpRequestMethodNotSupportedException("GET", List.of());
 
-        Result<Void> r = handler.handleMethodNotSupported(ex);
-        assertThat(r.getCode()).isEqualTo(405);
+        ResponseEntity<Result<Void>> response = handler.handleMethodNotSupported(ex);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.METHOD_NOT_ALLOWED);
+        assertThat(body(response).getCode()).isEqualTo(405);
     }
 
     @Test
@@ -126,9 +149,9 @@ class GlobalExceptionHandlerTest {
         org.springframework.web.servlet.NoHandlerFoundException ex =
                 new org.springframework.web.servlet.NoHandlerFoundException("GET", "/api/nonexistent", null);
 
-        Result<Void> r = handler.handleNoHandlerFound(ex);
-        assertThat(r.getCode()).isEqualTo(404);
-        assertThat(r.getMessage()).contains("不存在");
+        ResponseEntity<Result<Void>> response = handler.handleNoHandlerFound(ex);
+        assertThat(body(response).getCode()).isEqualTo(404);
+        assertThat(body(response).getMessage()).contains("不存在");
     }
 
     // ==================== 数据库异常 ====================
@@ -138,8 +161,9 @@ class GlobalExceptionHandlerTest {
     void handleDuplicateKey() {
         DuplicateKeyException ex = new DuplicateKeyException("Duplicate entry 'admin'");
 
-        Result<Void> r = handler.handleDuplicateKey(ex);
-        assertThat(r.getCode()).isEqualTo(409);
+        ResponseEntity<Result<Void>> response = handler.handleDuplicateKey(ex);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(body(response).getCode()).isEqualTo(409);
     }
 
     @Test
@@ -149,8 +173,21 @@ class GlobalExceptionHandlerTest {
                 new SQLIntegrityConstraintViolationException("Duplicate entry 'x' for key 'uk_username'");
         DataIntegrityViolationException ex = new DataIntegrityViolationException("msg", cause);
 
-        Result<Void> r = handler.handleDataIntegrity(ex);
-        assertThat(r.getMessage()).contains("重复");
+        ResponseEntity<Result<Void>> response = handler.handleDataIntegrity(ex);
+        assertThat(body(response).getMessage()).contains("重复");
+    }
+
+    @Test
+    @DisplayName("DataIntegrityViolationException Data too long — 400 字段级提示")
+    void handleDataIntegrity_DataTooLong() {
+        java.sql.SQLException cause = new java.sql.SQLException(
+                "Data too long for column 'remark' at row 1");
+        DataIntegrityViolationException ex = new DataIntegrityViolationException("msg", cause);
+
+        ResponseEntity<Result<Void>> response = handler.handleDataIntegrity(ex);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(body(response).getCode()).isEqualTo(400);
+        assertThat(body(response).getMessage()).contains("备注").contains("过长");
     }
 
     @Test
@@ -160,15 +197,16 @@ class GlobalExceptionHandlerTest {
                 new SQLIntegrityConstraintViolationException("a foreign key constraint fails");
         DataIntegrityViolationException ex = new DataIntegrityViolationException("msg", cause);
 
-        Result<Void> r = handler.handleDataIntegrity(ex);
-        assertThat(r.getMessage()).contains("被其他记录引用");
+        ResponseEntity<Result<Void>> response = handler.handleDataIntegrity(ex);
+        assertThat(body(response).getMessage()).contains("被其他记录引用");
     }
 
     @Test
     @DisplayName("Exception 兜底 — 500")
     void handleException() {
-        Result<Void> r = handler.handleException(new RuntimeException("未知错误"));
-        assertThat(r.getCode()).isEqualTo(500);
-        assertThat(r.getMessage()).contains("服务器内部错误");
+        ResponseEntity<Result<Void>> response = handler.handleException(new RuntimeException("未知错误"));
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+        assertThat(body(response).getCode()).isEqualTo(500);
+        assertThat(body(response).getMessage()).contains("服务器内部错误");
     }
 }

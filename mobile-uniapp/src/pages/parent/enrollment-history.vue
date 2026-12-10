@@ -59,13 +59,23 @@
         <text class="remark-label">审核备注</text>
         <text class="remark-text">{{ e.auditRemark }}</text>
       </view>
+
+      <!-- 报名合同/协议 -->
+      <view v-if="contractsOf(e.id).length" class="contract-block">
+        <text class="remark-label">合同 / 协议</text>
+        <view v-for="c in contractsOf(e.id)" :key="c.id" class="contract-item" @click="openContract(c)">
+          <text class="contract-name">{{ c.fileName || '报名合同' }}</text>
+          <text class="contract-status">{{ contractStatusText(c.status) }}</text>
+          <text class="contract-link">查看</text>
+        </view>
+      </view>
     </view>
   </view>
 </template>
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { api, getCurrentStudentId } from '@/utils/request'
+import { api, downloadProtectedFile, getCurrentStudentId } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
 import StudentSwitcher from '@/components/StudentSwitcher.vue'
 
@@ -75,6 +85,33 @@ const tabs = ['全部', '待审核', '待缴费', '已完成', '已拒绝']
 const statusMap = { 1: '待审核', 2: '待缴费', 3: '已完成', 4: '已拒绝', 5: '已失效', 6: '已退费' }
 const payingId = ref(null)
 const studentId = ref(getCurrentStudentId())
+const contracts = ref([])
+
+function contractsOf(enrollmentId) {
+  return contracts.value.filter(c => Number(c.enrollmentId) === Number(enrollmentId))
+}
+function contractStatusText(s) {
+  return { 1: '待签署', 2: '已签署', 3: '已归档', 4: '已终止' }[Number(s)] || ''
+}
+async function openContract(c) {
+  try {
+    const url = await downloadProtectedFile(c.fileUrl)
+    if (!url) return uni.showToast({ title: '合同文件不存在', icon: 'none' })
+    const isImage = /\.(png|jpe?g|gif|webp)$/i.test(c.fileUrl || '')
+    if (isImage) {
+      uni.previewImage({ urls: [url] })
+    } else {
+      // #ifdef H5
+      window.open(url, '_blank')
+      // #endif
+      // #ifndef H5
+      uni.showToast({ title: '请在电脑端查看该格式合同', icon: 'none' })
+      // #endif
+    }
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '打开合同失败'), icon: 'none' })
+  }
+}
 
 const statusColors = {
   1: { bg: '#FFFBEB', color: '#F59E0B' },
@@ -114,8 +151,21 @@ async function fetchData() {
     if (sid !== studentId.value) return
     list.value = res.data?.records || res.data || []
     await ensureAmounts()
+    await loadContracts()
   } catch (e) {
     if (!e || !e._handled) uni.showToast({ title: '加载失败', icon: 'none' })
+  }
+}
+
+async function loadContracts() {
+  const sid = studentId.value
+  try {
+    const url = sid ? `/api/parent/contracts?studentId=${sid}` : '/api/parent/contracts'
+    const r = await api({ url })
+    if (sid !== studentId.value) return
+    contracts.value = r.data || []
+  } catch {
+    contracts.value = []
   }
 }
 
@@ -247,5 +297,37 @@ onMounted(fetchData)
   font-size: 26rpx;
   color: #4D4139;
   line-height: 1.6;
+}
+
+.contract-block {
+  background: #F9F6F3;
+  border-radius: 16rpx;
+  padding: 16rpx 24rpx;
+  margin-top: 16rpx;
+}
+.contract-item {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  padding: 12rpx 0;
+  border-bottom: 1rpx solid #EFE7E1;
+}
+.contract-item:last-child { border-bottom: none; }
+.contract-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 24rpx;
+  color: #4D4139;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.contract-status {
+  font-size: 22rpx;
+  color: #8C7E74;
+}
+.contract-link {
+  font-size: 24rpx;
+  color: #0E7490;
 }
 </style>

@@ -5,7 +5,6 @@ import com.pzhu.eduadmin.common.PageResult;
 import com.pzhu.eduadmin.common.Result;
 import com.pzhu.eduadmin.modules.statistics.entity.OperationLog;
 import com.pzhu.eduadmin.modules.statistics.entity.Organization;
-import com.pzhu.eduadmin.modules.statistics.entity.StatisticsSnapshot;
 import com.pzhu.eduadmin.modules.statistics.service.DashboardTodoService;
 import com.pzhu.eduadmin.modules.statistics.service.StatisticsService;
 import com.pzhu.eduadmin.security.CurrentUserHolder;
@@ -27,12 +26,6 @@ public class StatisticsController {
     private final StatisticsService statisticsService;
     private final DashboardTodoService dashboardTodoService;
 
-    @GetMapping("/statistics")
-    @RequireRole({"SUPER_ADMIN", "FINANCE"})
-    public Result<PageResult<StatisticsSnapshot>> listSnapshots(PageQuery query) {
-        return Result.success(PageResult.of(statisticsService.pageSnapshots((int) query.getPageNum(), (int) query.getPageSize())));
-    }
-
     @GetMapping("/organization")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN", "FINANCE"})
     public Result<Organization> getOrganization() {
@@ -47,13 +40,6 @@ public class StatisticsController {
         organization.setCreateTime(null);
         organization.setUpdateTime(null);
         return Result.success(statisticsService.updateOrganization(organization));
-    }
-
-    @GetMapping("/logs")
-    @RequireRole({"SUPER_ADMIN"})
-    @Deprecated
-    public Result<PageResult<OperationLog>> listLogs(PageQuery query) {
-        return listOperationLogs(query, null, null, null, null);
     }
 
     @GetMapping("/operation-logs")

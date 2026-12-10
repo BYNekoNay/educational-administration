@@ -100,7 +100,27 @@ public class SalaryController {
                 throw new BusinessException(400, "bonusAmount不能为负数");
             }
         }
-        return Result.success(salaryService.calculateSalary(salaryMonth, teacherId, bonusAmount));
+        boolean force = parseBoolean(body.get("force"));
+        return Result.success(salaryService.calculateSalary(salaryMonth, teacherId, bonusAmount, force));
+    }
+
+    /**
+     * 核算前检查：该月已完成但无有效考勤的课次（teacherId 为空时返回全部教师）。
+     * 前端据此提示「先去补录」或「强制核算」，后端核算接口本身也会阻断。
+     */
+    @GetMapping("/attendance-gaps")
+    @RequireRole({"SUPER_ADMIN", "FINANCE"})
+    public Result<java.util.List<Map<String, Object>>> attendanceGaps(
+            @RequestParam String month,
+            @RequestParam(required = false) Long teacherId) {
+        return Result.success(salaryService.listAttendanceGaps(month, teacherId));
+    }
+
+    private boolean parseBoolean(Object value) {
+        if (value instanceof Boolean b) {
+            return b;
+        }
+        return value != null && "true".equalsIgnoreCase(String.valueOf(value));
     }
 
     /**
@@ -124,7 +144,8 @@ public class SalaryController {
                 throw new BusinessException(400, "bonusAmount不能为负数");
             }
         }
-        return Result.success(salaryService.calculateBatchSalary(salaryMonth, bonusAmount));
+        boolean force = parseBoolean(body.get("force"));
+        return Result.success(salaryService.calculateBatchSalary(salaryMonth, bonusAmount, force));
     }
 
     @PutMapping("/{id}/confirm")

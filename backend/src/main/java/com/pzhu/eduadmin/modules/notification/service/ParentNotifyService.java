@@ -242,8 +242,10 @@ public class ParentNotifyService {
         try {
             String studentName = nameResolver.getStudentName(signup.getStudentId());
             String examName = signup.getExamName() != null ? signup.getExamName() : "考级项目";
+            // 项目名本身可能已含「考级」（如“钢琴考级”），避免拼成“钢琴考级考级证书”
+            String certLabel = examName.contains("考级") ? "证书" : "考级证书";
             StringBuilder content = new StringBuilder("学员「").append(studentName)
-                    .append("」的「").append(examName).append("」考级证书已颁发");
+                    .append("」的「").append(examName).append("」").append(certLabel).append("已颁发");
             if (signup.getScore() != null) {
                 content.append("，成绩：").append(signup.getScore().stripTrailingZeros().toPlainString());
             }
@@ -625,6 +627,24 @@ public class ParentNotifyService {
                 .filter(java.util.Objects::nonNull)
                 .distinct()
                 .toList();
+    }
+
+    /**
+     * 线索转正/报名创建后通知家长（复用现有家长通知通道）。
+     * 不要求审核结果，仅告知报名已创建、等待教务审核。
+     */
+    public void notifyEnrollmentCreated(Enrollment enrollment) {
+        if (enrollment == null || enrollment.getStudentId() == null) return;
+        try {
+            String courseName = enrollment.getCourseId() != null
+                    ? nameResolver.getCourseName(enrollment.getCourseId()) : "课程";
+            String content = courseName + " 报名已创建，等待教务审核。";
+            notifyParents(boundParentIds(enrollment.getStudentId()), "ENROLLMENT",
+                    "报名已创建", content, enrollment.getId(),
+                    "ENROLLMENT_CREATED:" + enrollment.getId() + ":");
+        } catch (Exception e) {
+            log.warn("报名创建家长通知失败: enrollmentId={}", enrollment.getId(), e);
+        }
     }
 
     /** 逐家长发送（sendOnce 幂等 + 单家长异常隔离），dedupeKey 追加家长 id 保证全局唯一。 */

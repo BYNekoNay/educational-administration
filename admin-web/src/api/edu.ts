@@ -169,6 +169,7 @@ export const scheduleApi = {
   create: (data: Partial<ScheduleLesson>) => request.post<ScheduleLesson>('/edu/schedules', data),
   update: (id: number, data: Partial<ScheduleLesson>) => request.put<ScheduleLesson>(`/edu/schedules/${id}`, data),
   delete: (id: number) => request.delete<void>(`/edu/schedules/${id}`),
+  complete: (id: number) => request.post<ScheduleLesson>(`/edu/schedules/${id}/complete`),
   checkConflict: (data: Partial<ScheduleLesson>) =>
     request.post<ConflictCheckResult>('/edu/schedules/check-conflict', data),
   batchCreate: (data: Array<Partial<ScheduleLesson>>) => request.post<void>('/edu/schedules/batch', data),
@@ -253,6 +254,13 @@ export const enrollmentApi = {
   /** 通过并收款（单事务：审核通过 + 缴费入账，失败整体回滚） */
   approveAndPay: (id: number, data?: { amount?: number; lessonCount?: number; payType?: number; remark?: string }) =>
     request.post<Record<string, any>>(`/edu/enrollments/${id}/approve-and-pay`, data ?? {}),
+  contracts: (id: number) => request.get<any[]>(`/edu/enrollments/${id}/contracts`),
+  addContract: (id: number, data: { fileUrl: string; fileName?: string; remark?: string; status?: number }) =>
+    request.post<any>(`/edu/enrollments/${id}/contracts`, data),
+  updateContract: (id: number, contractId: number, data: { status?: number; remark?: string }) =>
+    request.put<any>(`/edu/enrollments/${id}/contracts/${contractId}`, data),
+  deleteContract: (id: number, contractId: number) =>
+    request.delete<void>(`/edu/enrollments/${id}/contracts/${contractId}`),
 }
 
 /** 调课管理 */
@@ -272,6 +280,8 @@ export const examApi = {
   signups: (params?: PageParams) => request.get<PageData<ExamSignup>>('/edu/exams/signups', { params }),
   signup: (data: Partial<ExamSignup>) => request.post<ExamSignup>('/edu/exams/signups', data),
   score: (id: number, data: Partial<ExamSignup>) => request.put<ExamSignup>(`/edu/exams/signups/${id}`, data),
+  /** 撤销报名（软删除）：已录成绩/已发证会被后端 409 拦截 */
+  deleteSignup: (id: number) => request.delete<void>(`/edu/exams/signups/${id}`),
   /** 颁发/更换电子证书（V16）：{ certificateNo?, certificateFileUrl? }，状态置为已发证并通知家长 */
   issueCertificate: (id: number, data: { certificateNo?: string; certificateFileUrl?: string }) =>
     request.put<ExamSignup>(`/edu/exams/signups/${id}/certificate`, data),
