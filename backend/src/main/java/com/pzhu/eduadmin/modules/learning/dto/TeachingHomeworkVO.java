@@ -18,6 +18,8 @@ public class TeachingHomeworkVO {
     private String teacherName;
     private String content;
     private String attachmentUrl;
+    /** 作业截止时间（V37） */
+    private LocalDateTime deadline;
     private LocalDateTime createTime;
 
     /** 应交人数（目标班级在班学员数） */

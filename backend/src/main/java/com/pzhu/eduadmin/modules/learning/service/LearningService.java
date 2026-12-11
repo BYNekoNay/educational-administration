@@ -13,6 +13,9 @@ public interface LearningService {
 
     Homework createHomework(Homework homework);
 
+    /** 更新作业（内容/附件/截止时间），不存在返回 404 */
+    Homework updateHomework(Homework homework);
+
     /** 按 ID 查询作业（教师归属校验用）；不存在返回 null */
     Homework getHomeworkById(Long id);
 
@@ -20,6 +23,12 @@ public interface LearningService {
 
     /** 按学员当前所在班级查询全部作业 */
     List<Homework> getHomeworksByStudentId(Long studentId);
+
+    /**
+     * 家长端作业分页：lessonId 为空时查学员所有班级作业，否则只查指定课次；
+     * 统一按创建时间倒序（新作业在前），同时间按 id 倒序保证分页稳定。
+     */
+    Page<Homework> pageForParentStudent(Long studentId, Long lessonId, int pageNum, int pageSize);
 
     Page<LearningRecord> pageLearningRecords(int pageNum, int pageSize);
 

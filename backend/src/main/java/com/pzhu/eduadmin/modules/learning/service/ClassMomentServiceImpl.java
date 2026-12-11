@@ -166,8 +166,23 @@ public class ClassMomentServiceImpl implements ClassMomentService {
         return moments;
     }
 
-    private Set<Long> activeClassIds(Long studentId) {
-        return classStudentMapper.selectList(new LambdaQueryWrapper<ClassStudent>()
+    @Override
+    public Page<ClassMoment> pageForParentStudent(Long studentId, int pageNum, int pageSize) {
+        Set<Long> classIds = activeClassIds(studentId);
+        if (classIds.isEmpty()) {
+            return new Page<>(pageNum, pageSize);
+        }
+        Page<ClassMoment> page = classMomentMapper.selectPage(new Page<>(pageNum, pageSize),
+                new LambdaQueryWrapper<ClassMoment>()
+                        .in(ClassMoment::getClassId, classIds)
+                        .eq(ClassMoment::getStatus, STATUS_NORMAL)
+                        .orderByDesc(ClassMoment::getCreateTime)
+                        .orderByDesc(ClassMoment::getId));
+        fillDisplayNames(page.getRecords());
+        return page;
+    }
+
+    private Set<Long> activeClassIds(Long studentId) {        return classStudentMapper.selectList(new LambdaQueryWrapper<ClassStudent>()
                         .eq(ClassStudent::getStudentId, studentId)
                         .eq(ClassStudent::getStatus, 1))
                 .stream().map(ClassStudent::getClassId).filter(Objects::nonNull)

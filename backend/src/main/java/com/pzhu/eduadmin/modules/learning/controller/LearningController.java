@@ -80,7 +80,33 @@ public class LearningController {
         } else if (homework.getTeacherId() == null) {
             homework.setTeacherId(currentUser.getUserId());
         }
-        return Result.success(learningService.createHomework(homework));
+        Homework saved = learningService.createHomework(homework);
+        // 创建/发布即提醒：deadline 非空时通知该班级绑定学员家长（sendOnce 幂等，失败不影响主流程）
+        parentNotifyService.notifyHomeworkAssigned(saved);
+        return Result.success(saved);
+    }
+
+    @PutMapping("/edu/homeworks/{id}")
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN", "TEACHER"})
+    public Result<Homework> updateHomework(@PathVariable Long id, @Valid @RequestBody Homework homework) {
+        Homework existing = learningService.getHomeworkById(id);
+        if (existing == null) {
+            throw new BusinessException(404, "作业不存在");
+        }
+        LoginUser currentUser = CurrentUserHolder.get();
+        if ("TEACHER".equals(currentUser.getRoleCode())
+                && !currentUser.getUserId().equals(existing.getTeacherId())) {
+            throw new BusinessException(403, "只能修改自己布置的作业");
+        }
+        homework.setId(id);
+        // Mass assignment protection: 作业归属与课次创建后不可变更
+        homework.setLessonId(null);
+        homework.setTeacherId(null);
+        homework.setCreateTime(null);
+        homework.setUpdateTime(null);
+        Homework saved = learningService.updateHomework(homework);
+        parentNotifyService.notifyHomeworkAssigned(saved);
+        return Result.success(saved);
     }
 
     @GetMapping("/edu/learning-records")
@@ -124,7 +150,9 @@ public class LearningController {
         homework.setUpdateTime(null);
         homework.setLessonId(lessonId);
         homework.setTeacherId(CurrentUserHolder.get().getUserId());
-        return Result.success(learningService.createHomework(homework));
+        Homework saved = learningService.createHomework(homework);
+        parentNotifyService.notifyHomeworkAssigned(saved);
+        return Result.success(saved);
     }
 
     @GetMapping("/teacher/lessons/{lessonId}/learning-records")
@@ -246,20 +274,20 @@ public class LearningController {
 
     @GetMapping("/parent/students/{studentId}/homeworks")
     @RequireRole("PARENT")
-    public Result<List<Homework>> childHomeworks(@RequestParam(required = false) Long lessonId,
-                                                  @PathVariable Long studentId) {
+    public Result<PageResult<Homework>> childHomeworks(@RequestParam(required = false) Long lessonId,
+                                                       @PathVariable Long studentId,
+                                                       PageQuery query) {
         Long parentUserId = CurrentUserHolder.get().getUserId();
         checkParentBinding(parentUserId, studentId);
-        List<Homework> homeworks;
-        if (lessonId == null) {
-            homeworks = learningService.getHomeworksByStudentId(studentId);
-        } else {
+        if (lessonId != null) {
             checkLessonBelongsToStudent(lessonId, studentId);
-            homeworks = learningService.getHomeworksByLessonId(lessonId);
         }
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<Homework> page =
+                learningService.pageForParentStudent(studentId, lessonId,
+                        (int) query.getPageNum(), (int) query.getPageSize());
         // 填充该学员的提交状态/内容/附件与批改结果（0未提交/1待批改/2已批改），作业双向闭环展示
-        homeworkSubmissionService.fillSubmissionInfo(homeworks, studentId);
-        return Result.success(homeworks);
+        homeworkSubmissionService.fillSubmissionInfo(page.getRecords(), studentId);
+        return Result.success(PageResult.of(page));
     }
 
     /**

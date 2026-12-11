@@ -130,6 +130,7 @@ public class TeachingHubServiceImpl implements TeachingHubService {
                     ? teacherNames.getOrDefault(homework.getTeacherId(), "") : "");
             vo.setContent(homework.getContent());
             vo.setAttachmentUrl(homework.getAttachmentUrl());
+            vo.setDeadline(homework.getDeadline());
             vo.setCreateTime(homework.getCreateTime());
             ScheduleLesson lesson = homework.getLessonId() != null
                     ? lessons.get(homework.getLessonId()) : null;

@@ -1,6 +1,7 @@
 package com.pzhu.eduadmin.modules.learning.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.pzhu.eduadmin.common.BusinessException;
 import com.pzhu.eduadmin.modules.attendance.entity.Attendance;
@@ -18,6 +19,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -45,6 +47,7 @@ public class LearningServiceImpl implements LearningService {
     @Override
     public Homework createHomework(Homework homework) {
         if (homework.getLessonId() == null) throw new BusinessException(400, "课次ID不能为空");
+        validateDeadline(homework.getDeadline());
         homeworkMapper.insert(homework);
         // E2：教师布置的作业附件绑定到作业本身，否则家长不是上传人、会被文件鉴权拒绝
         try {
@@ -54,6 +57,50 @@ public class LearningServiceImpl implements LearningService {
             // 归属回填失败不影响布置作业
         }
         return homework;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Homework updateHomework(Homework homework) {
+        if (homework == null || homework.getId() == null) {
+            throw new BusinessException(400, "作业ID不能为空");
+        }
+        Homework existing = homeworkMapper.selectById(homework.getId());
+        if (existing == null) {
+            throw new BusinessException(404, "作业不存在");
+        }
+        validateDeadline(homework.getDeadline());
+        LambdaUpdateWrapper<Homework> wrapper = new LambdaUpdateWrapper<Homework>()
+                .eq(Homework::getId, homework.getId());
+        boolean changed = false;
+        if (homework.getContent() != null) {
+            wrapper.set(Homework::getContent, homework.getContent());
+            changed = true;
+        }
+        if (homework.getAttachmentUrl() != null) {
+            wrapper.set(Homework::getAttachmentUrl, homework.getAttachmentUrl());
+            changed = true;
+        }
+        if (homework.getDeadline() != null) {
+            wrapper.set(Homework::getDeadline, homework.getDeadline());
+            changed = true;
+        }
+        if (!changed) {
+            return existing;
+        }
+        // update(null, wrapper) 不触发自动填充，显式刷新 update_time
+        wrapper.set(Homework::getUpdateTime, LocalDateTime.now());
+        if (homeworkMapper.update(null, wrapper) == 0) {
+            throw new BusinessException(404, "作业不存在");
+        }
+        return homeworkMapper.selectById(homework.getId());
+    }
+
+    /** 截止时间不得早于当前时间（创建/更新提交时校验；为空表示不限制）。 */
+    private void validateDeadline(LocalDateTime deadline) {
+        if (deadline != null && deadline.isBefore(LocalDateTime.now())) {
+            throw new BusinessException(400, "作业截止时间不能早于当前时间");
+        }
     }
 
     @Override
@@ -76,6 +123,23 @@ public class LearningServiceImpl implements LearningService {
                 new LambdaQueryWrapper<Homework>()
                         .in(Homework::getLessonId, lessonIds)
                         .orderByDesc(Homework::getCreateTime));
+    }
+
+    @Override
+    public Page<Homework> pageForParentStudent(Long studentId, Long lessonId, int pageNum, int pageSize) {
+        LambdaQueryWrapper<Homework> wrapper = new LambdaQueryWrapper<>();
+        if (lessonId != null) {
+            wrapper.eq(Homework::getLessonId, lessonId);
+        } else {
+            Set<Long> lessonIds = studentLessonIds(studentId);
+            if (lessonIds.isEmpty()) {
+                return new Page<>(pageNum, pageSize);
+            }
+            wrapper.in(Homework::getLessonId, lessonIds);
+        }
+        // 明确按布置时间倒序；同一时间按 id 倒序，保证翻页不重复/不丢行
+        wrapper.orderByDesc(Homework::getCreateTime).orderByDesc(Homework::getId);
+        return homeworkMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
     }
 
     /** 解析学员所在活跃班级对应的全部课次ID集合（用于作业查询与统计） */

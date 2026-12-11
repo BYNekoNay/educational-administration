@@ -21,4 +21,7 @@ public interface ClassMomentService {
 
     /** 家长端：学员当前在读班级的已发布瞬间（status=1） */
     List<ClassMoment> listForParentStudent(Long studentId);
+
+    /** 家长端分页：学员当前在读班级的已发布瞬间，按发布时间倒序 */
+    Page<ClassMoment> pageForParentStudent(Long studentId, int pageNum, int pageSize);
 }

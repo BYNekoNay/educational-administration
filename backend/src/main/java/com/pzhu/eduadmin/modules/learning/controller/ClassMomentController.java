@@ -58,7 +58,7 @@ public class ClassMomentController {
 
     @GetMapping("/parent/students/{studentId}/moments")
     @RequireRole("PARENT")
-    public Result<List<ClassMoment>> childMoments(@PathVariable Long studentId) {
+    public Result<PageResult<ClassMoment>> childMoments(@PathVariable Long studentId, PageQuery query) {
         Long parentUserId = CurrentUserHolder.get().getUserId();
         Long count = parentStudentMapper.selectCount(new LambdaQueryWrapper<ParentStudent>()
                 .eq(ParentStudent::getParentUserId, parentUserId)
@@ -66,6 +66,7 @@ public class ClassMomentController {
         if (count == null || count == 0) {
             throw new com.pzhu.eduadmin.common.BusinessException(403, "无权访问该学员数据");
         }
-        return Result.success(classMomentService.listForParentStudent(studentId));
+        return Result.success(PageResult.of(classMomentService.pageForParentStudent(
+                studentId, (int) query.getPageNum(), (int) query.getPageSize())));
     }
 }

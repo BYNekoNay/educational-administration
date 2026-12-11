@@ -13,8 +13,23 @@
           <el-input v-model="homeworkFilter.keyword" placeholder="搜索作业内容" clearable style="width:200px" @keyup.enter="searchHomeworks" />
           <el-button type="primary" @click="searchHomeworks">查询</el-button>
           <el-button @click="resetHomeworkFilter">重置</el-button>
+          <el-button v-if="canBatch" type="success" @click="openCreateHomework">布置作业</el-button>
         </div>
-        <el-table :data="homeworks" v-loading="homeworkLoading" border stripe>
+        <BatchActionBar :count="selectedHomeworkCount" @clear="clearHomeworkSelection">
+          <template v-if="canBatch">
+            <el-button type="primary" size="small" @click="exportSelectedHomeworks">导出选中</el-button>
+          </template>
+        </BatchActionBar>
+        <el-table
+          :ref="setHomeworkTableRef"
+          :data="homeworks"
+          row-key="id"
+          v-loading="homeworkLoading"
+          border
+          stripe
+          @selection-change="handleHomeworkSelectionChange"
+        >
+          <el-table-column type="selection" width="44" />
           <el-table-column prop="className" label="班级" min-width="120" />
           <el-table-column prop="courseName" label="课程" min-width="110" />
           <el-table-column prop="teacherName" label="教师" width="100" />
@@ -27,9 +42,13 @@
           <el-table-column label="提交率" width="90" align="center">
             <template #default="{ row }">{{ row.submitRate }}%</template>
           </el-table-column>
-          <el-table-column label="操作" width="110" fixed="right">
+          <el-table-column label="截止时间" width="160">
+            <template #default="{ row }">{{ formatDeadline(row.deadline) }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="160" fixed="right">
             <template #default="{ row }">
               <el-button size="small" type="primary" @click="openSubmissions(row)">提交明细</el-button>
+              <el-button v-if="canBatch" size="small" @click="openEditHomework(row)">编辑</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -50,7 +69,24 @@
           </el-select>
           <el-button type="primary" @click="searchMoments">查询</el-button>
         </div>
-        <el-table :data="moments" v-loading="momentLoading" border stripe>
+        <BatchActionBar :count="selectedMomentCount" @clear="clearMomentSelection">
+          <template v-if="canBatch">
+            <el-button type="primary" size="small" @click="exportSelectedMoments">导出选中</el-button>
+            <el-button type="danger" size="small" :loading="batchHidingMoments" @click="batchHideMoments">
+              批量下架
+            </el-button>
+          </template>
+        </BatchActionBar>
+        <el-table
+          :ref="setMomentTableRef"
+          :data="moments"
+          row-key="id"
+          v-loading="momentLoading"
+          border
+          stripe
+          @selection-change="handleMomentSelectionChange"
+        >
+          <el-table-column type="selection" width="44" />
           <el-table-column prop="className" label="班级" width="120" />
           <el-table-column prop="teacherName" label="教师" width="100" />
           <el-table-column prop="content" label="内容" min-width="200" show-overflow-tooltip />
@@ -88,7 +124,21 @@
           <el-input v-model="reportFilter.keyword" placeholder="搜索学员姓名" clearable style="width:200px" @keyup.enter="searchReports" />
           <el-button type="primary" @click="searchReports">查询</el-button>
         </div>
-        <el-table :data="reports" v-loading="reportLoading" border stripe>
+        <BatchActionBar :count="selectedReportCount" @clear="clearReportSelection">
+          <template v-if="canBatch">
+            <el-button type="primary" size="small" @click="exportSelectedReports">导出选中</el-button>
+          </template>
+        </BatchActionBar>
+        <el-table
+          :ref="setReportTableRef"
+          :data="reports"
+          row-key="id"
+          v-loading="reportLoading"
+          border
+          stripe
+          @selection-change="handleReportSelectionChange"
+        >
+          <el-table-column type="selection" width="44" />
           <el-table-column prop="studentName" label="学员" width="110" />
           <el-table-column label="周期" min-width="180">
             <template #default="{ row }">
@@ -107,6 +157,47 @@
         <el-pagination style="margin-top:16px;justify-content:flex-end" v-model:current-page="reportPageNum" v-model:page-size="reportPageSize" :total="reportTotal" layout="sizes, total, prev, pager, next" :page-sizes="[10,20,50]" @change="loadReports" />
       </el-tab-pane>
     </el-tabs>
+
+    <el-dialog :title="editingHomework ? '编辑作业' : '布置作业'" v-model="homeworkFormVisible" width="520px">
+      <el-form ref="homeworkFormRef" :model="homeworkForm" :rules="homeworkRules" label-width="90px">
+        <el-form-item label="课次" prop="lessonId">
+          <el-select
+            v-model="homeworkForm.lessonId"
+            filterable
+            :disabled="!!editingHomework"
+            :loading="lessonLoading"
+            placeholder="选择课次"
+            style="width: 100%"
+          >
+            <el-option v-for="l in lessonOptions" :key="l.id" :label="lessonLabel(l)" :value="l.id ?? 0" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="作业内容" prop="content">
+          <el-input
+            v-model="homeworkForm.content"
+            type="textarea"
+            :rows="4"
+            maxlength="1000"
+            show-word-limit
+            placeholder="请输入作业内容"
+          />
+        </el-form-item>
+        <el-form-item label="截止时间" prop="deadline">
+          <el-date-picker
+            v-model="homeworkForm.deadline"
+            type="datetime"
+            value-format="YYYY-MM-DDTHH:mm:ss"
+            placeholder="请选择截止时间"
+            style="width: 100%"
+            :disabled-date="disabledPastDate"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="homeworkFormVisible = false">取消</el-button>
+        <el-button type="primary" :loading="homeworkSaving" @click="submitHomeworkForm">保存</el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog title="作业提交明细" v-model="submissionVisible" width="760px">
       <el-table :data="submissions" v-loading="submissionLoading" border stripe size="small">
@@ -127,13 +218,133 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { teachingHubApi, classApi, teacherApi } from '@/api/edu'
+import { teachingHubApi, classApi, teacherApi, scheduleApi } from '@/api/edu'
 import { showError } from '@/utils/error'
-import type { ClassGroup, TeacherInfo, TeachingGrowthReportRow, TeachingHomeworkRow, TeachingMomentRow } from '@/types'
+import { useAuthStore } from '@/stores/auth'
+import BatchActionBar from '@/components/BatchActionBar.vue'
+import { useTableSelection } from '@/composables/useTableSelection'
+import { exportCsv } from '@/utils/csv'
+import type { ClassGroup, ScheduleLesson, TeacherInfo, TeachingGrowthReportRow, TeachingHomeworkRow, TeachingMomentRow } from '@/types'
 
 const activeTab = ref('homeworks')
+
+// ---- 批量选择 ----
+const canBatch = computed(() => {
+  try { return useAuthStore().hasPermission('menu:teaching-hub') } catch { return false }
+})
+const {
+  selectedRows: selectedHomeworks,
+  selectedCount: selectedHomeworkCount,
+  handleSelectionChange: handleHomeworkSelectionChange,
+  setTableRef: setHomeworkTableRef,
+  clear: clearHomeworkSelection,
+} = useTableSelection<TeachingHomeworkRow>()
+const {
+  selectedRows: selectedMoments,
+  selectedCount: selectedMomentCount,
+  handleSelectionChange: handleMomentSelectionChange,
+  setTableRef: setMomentTableRef,
+  clear: clearMomentSelection,
+} = useTableSelection<TeachingMomentRow>()
+const {
+  selectedRows: selectedReports,
+  selectedCount: selectedReportCount,
+  handleSelectionChange: handleReportSelectionChange,
+  setTableRef: setReportTableRef,
+  clear: clearReportSelection,
+} = useTableSelection<TeachingGrowthReportRow>()
+const batchHidingMoments = ref(false)
+
+function exportSelectedHomeworks() {
+  if (!canBatch.value) return
+  if (selectedHomeworks.value.length === 0) {
+    ElMessage.warning('请先选择要导出的作业')
+    return
+  }
+  exportCsv(`作业巡检_${new Date().toISOString().slice(0, 10)}.csv`, selectedHomeworks.value, [
+    { label: '班级', value: (r) => r.className },
+    { label: '课程', value: (r) => r.courseName },
+    { label: '教师', value: (r) => r.teacherName },
+    { label: '作业内容', value: (r) => r.content },
+    { label: '应交', value: (r) => r.expectedCount },
+    { label: '已交', value: (r) => r.submittedCount },
+    { label: '待批改', value: (r) => r.pendingReviewCount },
+    { label: '已批改', value: (r) => r.reviewedCount },
+    { label: '提交率(%)', value: (r) => r.submitRate },
+    { label: '创建时间', value: (r) => r.createTime },
+  ])
+  ElMessage.success(`已导出 ${selectedHomeworks.value.length} 条`)
+}
+
+function exportSelectedMoments() {
+  if (!canBatch.value) return
+  if (selectedMoments.value.length === 0) {
+    ElMessage.warning('请先选择要导出的课堂瞬间')
+    return
+  }
+  exportCsv(`课堂瞬间_${new Date().toISOString().slice(0, 10)}.csv`, selectedMoments.value, [
+    { label: '班级', value: (r) => r.className },
+    { label: '教师', value: (r) => r.teacherName },
+    { label: '内容', value: (r) => r.content },
+    { label: '状态', value: (r) => (r.status === 1 ? '正常' : '已隐藏') },
+    { label: '创建时间', value: (r) => r.createTime },
+  ])
+  ElMessage.success(`已导出 ${selectedMoments.value.length} 条`)
+}
+
+function exportSelectedReports() {
+  if (!canBatch.value) return
+  if (selectedReports.value.length === 0) {
+    ElMessage.warning('请先选择要导出的成长报告')
+    return
+  }
+  exportCsv(`成长报告_${new Date().toISOString().slice(0, 10)}.csv`, selectedReports.value, [
+    { label: '学员', value: (r) => r.studentName },
+    { label: '周期类型', value: (r) => (r.periodType === 2 ? '学期' : '月度') },
+    { label: '周期开始', value: (r) => r.periodStart },
+    { label: '周期结束', value: (r) => r.periodEnd },
+    { label: '状态', value: (r) => (r.status === 2 ? '已发布' : '草稿') },
+    { label: '版本', value: (r) => r.version },
+    { label: '发布时间', value: (r) => r.publishedAt },
+    { label: '教师总评', value: (r) => r.teacherComment },
+  ])
+  ElMessage.success(`已导出 ${selectedReports.value.length} 条`)
+}
+
+async function batchHideMoments() {
+  if (!canBatch.value) return
+  const targets = selectedMoments.value.filter((row) => row.id != null && row.status === 1)
+  if (targets.length === 0) {
+    ElMessage.warning('所选课堂瞬间均已是隐藏状态')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确认下架所选 ${targets.length} 条课堂瞬间？家长端将不再可见。`,
+      '批量下架确认',
+      { type: 'warning' }
+    )
+  } catch {
+    return
+  }
+  batchHidingMoments.value = true
+  let success = 0
+  let failed = 0
+  for (const row of targets) {
+    try {
+      await teachingHubApi.hideMoment(row.id!)
+      success++
+    } catch {
+      failed++
+    }
+  }
+  batchHidingMoments.value = false
+  if (success > 0) ElMessage.success(`已下架 ${success} 条`)
+  if (failed > 0) ElMessage.warning(`${failed} 条下架失败`)
+  loadMoments()
+}
 
 const classOptions = ref<ClassGroup[]>([])
 const teacherOptions = ref<TeacherInfo[]>([])
@@ -178,10 +389,102 @@ async function loadHomeworks() {
     })
     homeworks.value = r.data?.records || []
     homeworkTotal.value = r.data?.total || 0
+    clearHomeworkSelection()
   } catch (e) { showError(e, '作业巡检加载失败') } finally { homeworkLoading.value = false }
 }
 function searchHomeworks() { homeworkPageNum.value = 1; loadHomeworks() }
 function resetHomeworkFilter() { homeworkFilter.classId = null; homeworkFilter.teacherId = null; homeworkFilter.keyword = ''; searchHomeworks() }
+
+// ---- 作业布置 / 编辑（截止时间必填且不得早于当前时间）----
+const homeworkFormVisible = ref(false)
+const homeworkSaving = ref(false)
+const homeworkFormRef = ref()
+const editingHomework = ref<TeachingHomeworkRow | null>(null)
+const lessonOptions = ref<ScheduleLesson[]>([])
+const lessonLoading = ref(false)
+const homeworkForm = reactive({ lessonId: null as number | null, content: '', deadline: '' })
+const homeworkRules = {
+  lessonId: [{ required: true, message: '请选择课次', trigger: 'change' }],
+  content: [{ required: true, message: '请输入作业内容', trigger: 'blur' }],
+  deadline: [
+    { required: true, message: '请选择截止时间', trigger: 'change' },
+    {
+      validator: (_rule: unknown, value: string, callback: (e?: Error) => void) => {
+        if (!value) return callback(new Error('请选择截止时间'))
+        const ts = new Date(String(value).replace(/-/g, '/')).getTime()
+        if (Number.isNaN(ts) || ts < Date.now()) return callback(new Error('截止时间不能早于当前时间'))
+        callback()
+      },
+      trigger: 'change',
+    },
+  ],
+}
+
+function disabledPastDate(date: Date) {
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  return date.getTime() < today.getTime()
+}
+
+function lessonLabel(l: ScheduleLesson) {
+  const time = l.startTime ? ` ${String(l.startTime).slice(0, 5)}` : ''
+  return `${l.lessonDate || ''}${time} ${l.className || ''}${l.courseName ? ` · ${l.courseName}` : ''}`.trim()
+}
+
+function formatDeadline(v?: string | null) {
+  if (!v) return '未设置'
+  return String(v).replace('T', ' ').substring(0, 16)
+}
+
+async function loadLessonOptions() {
+  lessonLoading.value = true
+  try {
+    const r = await scheduleApi.list({ pageNum: 1, pageSize: 200, classId: homeworkFilter.classId ?? undefined })
+    lessonOptions.value = r.data?.records || []
+  } catch (e) { showError(e, '课次加载失败') } finally { lessonLoading.value = false }
+}
+
+function openCreateHomework() {
+  editingHomework.value = null
+  homeworkForm.lessonId = null
+  homeworkForm.content = ''
+  homeworkForm.deadline = ''
+  homeworkFormRef.value?.clearValidate()
+  homeworkFormVisible.value = true
+  loadLessonOptions()
+}
+
+function openEditHomework(row: TeachingHomeworkRow) {
+  editingHomework.value = row
+  homeworkForm.lessonId = row.lessonId ?? null
+  homeworkForm.content = row.content || ''
+  homeworkForm.deadline = row.deadline ? String(row.deadline).replace(' ', 'T').substring(0, 19) : ''
+  homeworkFormRef.value?.clearValidate()
+  homeworkFormVisible.value = true
+  // 编辑时课次锁定，但仍需要选项用于回显名称
+  if (!lessonOptions.value.length) loadLessonOptions()
+}
+
+async function submitHomeworkForm() {
+  const valid = await homeworkFormRef.value?.validate().catch(() => false)
+  if (!valid) return
+  homeworkSaving.value = true
+  try {
+    const payload = {
+      content: homeworkForm.content,
+      deadline: homeworkForm.deadline,
+    }
+    if (editingHomework.value?.id) {
+      await teachingHubApi.updateHomework(editingHomework.value.id, payload)
+      ElMessage.success('作业已更新')
+    } else {
+      await teachingHubApi.createHomework({ ...payload, lessonId: homeworkForm.lessonId })
+      ElMessage.success('作业已布置')
+    }
+    homeworkFormVisible.value = false
+    loadHomeworks()
+  } catch (e) { showError(e, '作业保存失败') } finally { homeworkSaving.value = false }
+}
 
 async function openSubmissions(row: TeachingHomeworkRow) {
   submissionVisible.value = true
@@ -204,6 +507,7 @@ async function loadMoments() {
     })
     moments.value = r.data?.records || []
     momentTotal.value = r.data?.total || 0
+    clearMomentSelection()
   } catch (e) { showError(e, '课堂瞬间加载失败') } finally { momentLoading.value = false }
 }
 function searchMoments() { momentPageNum.value = 1; loadMoments() }
@@ -231,6 +535,7 @@ async function loadReports() {
     })
     reports.value = r.data?.records || []
     reportTotal.value = r.data?.total || 0
+    clearReportSelection()
   } catch (e) { showError(e, '成长报告加载失败') } finally { reportLoading.value = false }
 }
 function searchReports() { reportPageNum.value = 1; loadReports() }

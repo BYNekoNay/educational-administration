@@ -13,6 +13,7 @@ import com.pzhu.eduadmin.modules.course.mapper.ClassGroupMapper;
 import com.pzhu.eduadmin.modules.course.mapper.ClassStudentMapper;
 import com.pzhu.eduadmin.modules.exam.entity.ExamSignup;
 import com.pzhu.eduadmin.modules.learning.entity.ClassMoment;
+import com.pzhu.eduadmin.modules.learning.entity.Homework;
 import com.pzhu.eduadmin.modules.learning.entity.HomeworkSubmission;
 import com.pzhu.eduadmin.modules.learning.entity.StudentGrowthReport;
 import com.pzhu.eduadmin.modules.lead.entity.TrialBooking;
@@ -29,6 +30,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.time.format.DateTimeFormatter;
 import java.util.Collections;
 import java.util.List;
 
@@ -226,6 +228,40 @@ public class ParentNotifyService {
                     "HOMEWORK_REVIEW:" + submission.getId() + ":");
         } catch (Exception e) {
             log.warn("作业批改通知发送失败, submissionId={}", submission == null ? null : submission.getId(), e);
+        }
+    }
+
+    // ==================== 4a-2. 作业布置（V37 截止时间提醒） ====================
+
+    /**
+     * 作业创建/发布且设置了截止时间时，通知该课次所属班级在读学员的全部绑定家长。
+     * dedupeKey 以作业 ID 幂等：同一作业的创建、后续编辑、客户端重试都只提醒一次。
+     */
+    public void notifyHomeworkAssigned(Homework homework) {
+        if (homework == null || homework.getId() == null
+                || homework.getLessonId() == null || homework.getDeadline() == null) {
+            return;
+        }
+        try {
+            ScheduleLesson lesson = scheduleLessonMapper.selectById(homework.getLessonId());
+            if (lesson == null || lesson.getClassId() == null) {
+                log.warn("作业提醒跳过：课次不存在或未关联班级 lessonId={}", homework.getLessonId());
+                return;
+            }
+            String className = nameResolver.getClassName(lesson.getClassId());
+            if (className == null || className.isBlank()) {
+                className = "班级";
+            }
+            String deadlineText = homework.getDeadline()
+                    .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+            String content = "老师发布了「" + className + "」的新作业，截止时间 "
+                    + deadlineText + "，请及时完成并提交。";
+            notifyParents(boundParentIdsOfClass(lesson.getClassId()), "HOMEWORK_ASSIGNED",
+                    "新作业提醒", content, homework.getId(),
+                    "HOMEWORK_ASSIGN:" + homework.getId() + ":");
+        } catch (Exception e) {
+            log.warn("作业布置通知发送失败, homeworkId={}",
+                    homework == null ? null : homework.getId(), e);
         }
     }
 

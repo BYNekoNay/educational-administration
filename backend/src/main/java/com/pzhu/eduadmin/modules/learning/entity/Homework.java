@@ -23,6 +23,9 @@ public class Homework {
 
     private String attachmentUrl;
 
+    /** 作业截止时间（V37，可为空；创建/更新时不得早于当前时间） */
+    private LocalDateTime deadline;
+
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createTime;
 

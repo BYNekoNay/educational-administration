@@ -251,6 +251,23 @@ public class GrowthReportServiceImpl implements GrowthReportService {
     }
 
     @Override
+    public com.baomidou.mybatisplus.extension.plugins.pagination.Page<StudentGrowthReport>
+            pageByStudent(Long studentId, boolean publishedOnly, int pageNum, int pageSize) {
+        LambdaQueryWrapper<StudentGrowthReport> wrapper = new LambdaQueryWrapper<StudentGrowthReport>()
+                .eq(StudentGrowthReport::getStudentId, studentId);
+        if (publishedOnly) {
+            wrapper.eq(StudentGrowthReport::getStatus, STATUS_PUBLISHED);
+        }
+        // 明确按报告周期倒序（最新在前），同一周期按 id 倒序保证分页稳定
+        wrapper.orderByDesc(StudentGrowthReport::getPeriodStart)
+                .orderByDesc(StudentGrowthReport::getId);
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<StudentGrowthReport> page =
+                reportMapper.selectPage(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(pageNum, pageSize), wrapper);
+        fillDisplayNames(page.getRecords());
+        return page;
+    }
+
+    @Override
     public List<StudentGrowthReport> listByTeacher(Long teacherId) {
         LambdaQueryWrapper<StudentGrowthReport> wrapper = new LambdaQueryWrapper<>();
         if (teacherId != null) {

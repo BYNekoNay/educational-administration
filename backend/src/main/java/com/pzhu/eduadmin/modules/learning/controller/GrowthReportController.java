@@ -3,6 +3,8 @@ package com.pzhu.eduadmin.modules.learning.controller;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.pzhu.eduadmin.common.BusinessException;
 import com.pzhu.eduadmin.common.Result;
+import com.pzhu.eduadmin.common.dto.BatchResult;
+import com.pzhu.eduadmin.modules.learning.dto.GrowthReportBatchGenerateRequest;
 import com.pzhu.eduadmin.modules.learning.dto.GrowthReportCommentRequest;
 import com.pzhu.eduadmin.modules.learning.dto.GrowthReportGenerateRequest;
 import com.pzhu.eduadmin.modules.learning.dto.GrowthReportRegenerateRequest;
@@ -19,8 +21,10 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 阶段成长报告（V21）。
@@ -45,6 +49,45 @@ public class GrowthReportController {
         StudentGrowthReport report = growthReportService.generate(request,
                 "TEACHER".equals(user.getRoleCode()) ? user.getUserId() : null);
         return Result.success(report);
+    }
+
+    /**
+     * 批量生成成长报告：逐条复用单条生成逻辑，单条失败不影响其他记录。
+     * 权限与单条生成一致（教师逐学员校验授课归属）；template 非空时写入报告总评（teacher_comment）。
+     */
+    @PostMapping("/teacher/growth-reports/batch-generate")
+    @RequireRole({"TEACHER", "SUPER_ADMIN", "EDU_ADMIN"})
+    public Result<BatchResult> batchGenerate(@Valid @RequestBody GrowthReportBatchGenerateRequest request) {
+        if (request.getStudentIds() == null || request.getStudentIds().isEmpty()) {
+            throw new BusinessException(400, "学员ID列表不能为空");
+        }
+        LoginUser user = CurrentUserHolder.get();
+        Long teacherId = "TEACHER".equals(user.getRoleCode()) ? user.getUserId() : null;
+        int periodType = request.getPeriodType() != null ? request.getPeriodType() : 1;
+        BatchResult result = new BatchResult();
+        Set<Long> studentIds = new LinkedHashSet<>(request.getStudentIds());
+        for (Long studentId : studentIds) {
+            if (studentId == null) {
+                result.fail(null, "学员ID不能为空");
+                continue;
+            }
+            try {
+                requireTeacherAccess(user, studentId);
+                GrowthReportGenerateRequest generateRequest = new GrowthReportGenerateRequest();
+                generateRequest.setStudentId(studentId);
+                generateRequest.setPeriodType(periodType);
+                generateRequest.setPeriodStart(request.getPeriodStart());
+                generateRequest.setPeriodEnd(request.getPeriodEnd());
+                StudentGrowthReport report = growthReportService.generate(generateRequest, teacherId);
+                if (request.getTemplate() != null && !request.getTemplate().isBlank()) {
+                    growthReportService.saveComment(report.getId(), request.getTemplate(), teacherId);
+                }
+                result.success();
+            } catch (Exception e) {
+                result.fail(studentId, e.getMessage() != null ? e.getMessage() : "生成失败");
+            }
+        }
+        return Result.success(result);
     }
 
     @GetMapping("/teacher/growth-reports")
@@ -113,7 +156,8 @@ public class GrowthReportController {
 
     @GetMapping("/parent/students/{studentId}/growth-reports")
     @RequireRole("PARENT")
-    public Result<List<StudentGrowthReport>> childReports(@PathVariable Long studentId) {
+    public Result<com.pzhu.eduadmin.common.PageResult<StudentGrowthReport>> childReports(
+            @PathVariable Long studentId, com.pzhu.eduadmin.common.PageQuery query) {
         Long parentUserId = CurrentUserHolder.get().getUserId();
         Long count = parentStudentMapper.selectCount(new LambdaQueryWrapper<ParentStudent>()
                 .eq(ParentStudent::getParentUserId, parentUserId)
@@ -121,7 +165,8 @@ public class GrowthReportController {
         if (count == null || count == 0) {
             throw new BusinessException(403, "无权访问该学员数据");
         }
-        return Result.success(growthReportService.listByStudent(studentId, true));
+        return Result.success(com.pzhu.eduadmin.common.PageResult.of(growthReportService.pageByStudent(
+                studentId, true, (int) query.getPageNum(), (int) query.getPageSize())));
     }
 
     /** 教师只能操作自己授课班级的学员；管理端放行 */

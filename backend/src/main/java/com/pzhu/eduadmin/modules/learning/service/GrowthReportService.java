@@ -26,6 +26,10 @@ public interface GrowthReportService {
     /** 按学员查询（家长端 publishedOnly=true 仅返回已发布） */
     List<StudentGrowthReport> listByStudent(Long studentId, boolean publishedOnly);
 
+    /** 按学员分页（家长端 publishedOnly=true 仅返回已发布；按报告周期倒序） */
+    com.baomidou.mybatisplus.extension.plugins.pagination.Page<StudentGrowthReport>
+            pageByStudent(Long studentId, boolean publishedOnly, int pageNum, int pageSize);
+
     /** 教师可见报告（其授课班级学员）；teacherId 为空时返回全部（管理端） */
     List<StudentGrowthReport> listByTeacher(Long teacherId);
 
