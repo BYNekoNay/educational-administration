@@ -38,8 +38,10 @@ public class TeacherAttendanceController {
     private final MakeupService makeupService;
     private final LessonCompletionService lessonCompletionService;
 
+    // 「我的课次」按登录人 id 作为 teacherId 查询：管理员调用只会命中自己的课次（恒空），
+    // 属于误导性空结果，因此只放行教师本人。管理端课表使用 /api/edu/schedules。
     @GetMapping({"/lessons", "/schedules"})
-    @RequireRole({"TEACHER", "SUPER_ADMIN", "EDU_ADMIN"})
+    @RequireRole({"TEACHER"})
     public Result<PageResult> myLessons(PageQuery query,
             @RequestParam(required = false) String dateFrom,
             @RequestParam(required = false) String dateTo) {
@@ -49,7 +51,7 @@ public class TeacherAttendanceController {
     }
 
     @GetMapping("/today-lessons")
-    @RequireRole({"TEACHER", "SUPER_ADMIN", "EDU_ADMIN"})
+    @RequireRole({"TEACHER"})
     public Result<List<ScheduleLesson>> todayLessons() {
         Long teacherId = CurrentUserHolder.get().getUserId();
         return Result.success(attendanceService.getTodayLessons(teacherId));

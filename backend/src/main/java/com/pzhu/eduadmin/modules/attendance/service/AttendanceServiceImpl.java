@@ -194,6 +194,51 @@ public class AttendanceServiceImpl implements AttendanceService {
         Set<Long> studentIds = students.stream().map(ClassStudent::getStudentId).collect(Collectors.toSet());
         Map<Long, String> names = loadStudentNamesIncludeDeleted(studentIds);
         students.forEach(student -> student.setStudentName(names.getOrDefault(student.getStudentId(), "")));
+        if (studentIds.isEmpty()) {
+            return students;
+        }
+
+        // 该课次所属课程：用于取"本课程"的剩余课时与到期日
+        Long courseId = null;
+        if (lesson.getClassId() != null) {
+            ClassGroup classGroup = classGroupMapper.selectById(lesson.getClassId());
+            if (classGroup != null) {
+                courseId = classGroup.getCourseId();
+            }
+        }
+        Map<Long, BigDecimal> remainingMap = new HashMap<>();
+        Map<Long, LocalDate> expireMap = new HashMap<>();
+        if (courseId != null) {
+            List<LessonAccount> accounts = lessonAccountMapper.selectList(
+                    new LambdaQueryWrapper<LessonAccount>()
+                            .in(LessonAccount::getStudentId, studentIds)
+                            .eq(LessonAccount::getCourseId, courseId));
+            for (LessonAccount account : accounts) {
+                remainingMap.merge(account.getStudentId(),
+                        account.getRemainingLessons() == null ? BigDecimal.ZERO : account.getRemainingLessons(),
+                        BigDecimal::add);
+                if (account.getExpireDate() != null) {
+                    expireMap.merge(account.getStudentId(), account.getExpireDate(),
+                            (left, right) -> left.isBefore(right) ? left : right);
+                }
+            }
+        }
+
+        // 历史欠费：考勤中未核销的 arrear_lessons 合计（跨课程）
+        Map<Long, BigDecimal> arrearMap = new HashMap<>();
+        List<Attendance> arrears = attendanceMapper.selectList(
+                new LambdaQueryWrapper<Attendance>()
+                        .in(Attendance::getStudentId, studentIds)
+                        .gt(Attendance::getArrearLessons, BigDecimal.ZERO));
+        for (Attendance arrear : arrears) {
+            arrearMap.merge(arrear.getStudentId(), arrear.getArrearLessons(), BigDecimal::add);
+        }
+
+        students.forEach(student -> {
+            student.setRemainingLessons(remainingMap.getOrDefault(student.getStudentId(), BigDecimal.ZERO));
+            student.setExpireDate(expireMap.get(student.getStudentId()));
+            student.setArrears(arrearMap.getOrDefault(student.getStudentId(), BigDecimal.ZERO));
+        });
         return students;
     }
 
@@ -550,6 +595,70 @@ public class AttendanceServiceImpl implements AttendanceService {
             }
             s.setClassroomName(classroomNameMap.getOrDefault(s.getClassroomId(), ""));
         }
+    }
+
+    @Override
+    public List<Map<String, Object>> listStudentAttendanceTrend(Long studentId, int months) {
+        int monthCount = Math.max(1, Math.min(months, 24));
+        YearMonth endMonth = YearMonth.now();
+        YearMonth startMonth = endMonth.minusMonths(monthCount - 1L);
+        LocalDate from = startMonth.atDay(1);
+        LocalDate to = endMonth.atEndOfMonth();
+
+        // 预填月份，保证无考勤的月份也返回 0（前端折线图不中断）
+        Map<YearMonth, int[]> buckets = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < monthCount; i++) {
+            buckets.put(startMonth.plusMonths(i), new int[2]);
+        }
+
+        List<Attendance> records = attendanceMapper.selectList(new LambdaQueryWrapper<Attendance>()
+                .eq(Attendance::getStudentId, studentId)
+                .ge(Attendance::getCheckTime, from.atStartOfDay())
+                .lt(Attendance::getCheckTime, to.plusDays(1).atStartOfDay()));
+        if (!records.isEmpty()) {
+            Set<Long> lessonIds = records.stream().map(Attendance::getLessonId)
+                    .filter(Objects::nonNull).collect(Collectors.toSet());
+            Map<Long, ScheduleLesson> lessons = lessonIds.isEmpty() ? Collections.emptyMap()
+                    : scheduleLessonMapper.selectByIdsIncludeDeleted(lessonIds).stream()
+                            .collect(Collectors.toMap(ScheduleLesson::getId, l -> l, (a, b) -> a));
+            for (Attendance attendance : records) {
+                // status=5 为调课/代课后的已作废记录，不纳入出勤统计
+                if (Integer.valueOf(5).equals(attendance.getStatus())) {
+                    continue;
+                }
+                ScheduleLesson lesson = lessons.get(attendance.getLessonId());
+                LocalDate lessonDate = lesson != null && lesson.getLessonDate() != null
+                        ? lesson.getLessonDate()
+                        : (attendance.getCheckTime() != null ? attendance.getCheckTime().toLocalDate() : null);
+                if (lessonDate == null || lessonDate.isBefore(from) || lessonDate.isAfter(to)) {
+                    continue;
+                }
+                int[] bucket = buckets.get(YearMonth.from(lessonDate));
+                if (bucket == null) {
+                    continue;
+                }
+                bucket[0]++;
+                if (Integer.valueOf(1).equals(attendance.getStatus())
+                        || Integer.valueOf(2).equals(attendance.getStatus())) {
+                    bucket[1]++;
+                }
+            }
+        }
+
+        List<Map<String, Object>> result = new java.util.ArrayList<>(monthCount);
+        for (Map.Entry<YearMonth, int[]> entry : buckets.entrySet()) {
+            int total = entry.getValue()[0];
+            int present = entry.getValue()[1];
+            // 保留两位小数：8/10 → 0.8，1/3 → 0.33
+            double rate = total == 0 ? 0.0 : Math.round(present * 100.0 / total) / 100.0;
+            Map<String, Object> row = new java.util.LinkedHashMap<>();
+            row.put("month", entry.getKey().toString());
+            row.put("total", total);
+            row.put("present", present);
+            row.put("rate", rate);
+            result.add(row);
+        }
+        return result;
     }
 
     @Override
