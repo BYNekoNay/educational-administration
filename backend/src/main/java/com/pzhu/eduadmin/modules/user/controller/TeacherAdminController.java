@@ -70,6 +70,21 @@ public class TeacherAdminController {
      * 编辑教师公开档案：简介 / 头像 / 教龄 / 学历资质 / 教学风格 / 荣誉 / 是否对外展示。
      * <p>家长端只读取在职且开启对外展示的教师的公开字段。
      */
+    @PutMapping("/{id}/resign/restore")
+    public Result<Void> restoreResignation(@PathVariable Long id,
+                                           @RequestBody(required = false) java.util.Map<String, Object> body) {
+        Object reasonObj = body != null ? body.get("reason") : null;
+        String reason = reasonObj != null ? reasonObj.toString().trim() : null;
+        if (reason == null || reason.isEmpty()) {
+            throw new com.pzhu.eduadmin.common.BusinessException(400, "撤销原因不能为空");
+        }
+        if (reason.length() > 200) {
+            throw new com.pzhu.eduadmin.common.BusinessException(400, "撤销原因不能超过200字");
+        }
+        teacherAdminService.restoreResignation(id, reason);
+        return Result.success(null);
+    }
+
     @PutMapping("/{id}/profile")
     public Result<TeacherDetailVO> updateProfile(@PathVariable Long id,
                                                  @Valid @RequestBody TeacherProfileUpdateRequest request) {

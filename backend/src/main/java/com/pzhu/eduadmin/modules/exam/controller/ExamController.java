@@ -241,4 +241,22 @@ public class ExamController {
         parentNotifyService.notifyExamCertIssued(issued);
         return Result.success(issued);
     }
+
+    /**
+     * 撤销发证：已发证 → 已考试，证书置为失效，公开校验接口同步无效。原因必填。
+     * 请求体：{ reason }
+     */
+    @PostMapping("/signups/{id}/certificate/revoke")
+    @RequirePermission({"menu:exam"})
+    public Result<ExamSignup> revokeCertificate(@PathVariable Long id,
+                                                @RequestBody(required = false) Map<String, String> body) {
+        String reason = body != null ? body.get("reason") : null;
+        if (reason == null || reason.trim().isEmpty()) {
+            throw new com.pzhu.eduadmin.common.BusinessException(400, "撤销原因不能为空");
+        }
+        if (reason.trim().length() > 200) {
+            throw new com.pzhu.eduadmin.common.BusinessException(400, "撤销原因不能超过200字");
+        }
+        return Result.success(examService.revokeCertificate(id, reason.trim()));
+    }
 }

@@ -226,6 +226,40 @@ public class TeacherAdminServiceImpl implements TeacherAdminService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public void restoreResignation(Long teacherId, String reason) {
+        User teacher = userMapper.selectById(teacherId);
+        if (teacher == null) {
+            throw new BusinessException(404, "教师不存在");
+        }
+        if (!ROLE_TEACHER.equals(teacher.getRoleCode())) {
+            throw new BusinessException(400, "该用户不是教师");
+        }
+        if (Integer.valueOf(1).equals(teacher.getStatus()) && teacher.getLeaveDate() == null) {
+            throw new BusinessException(409, "该教师当前在职，无需撤销离职");
+        }
+        LocalDate originalLeaveDate = teacher.getLeaveDate();
+        int updated = userMapper.update(null, new LambdaUpdateWrapper<User>()
+                .eq(User::getId, teacherId)
+                .and(w -> w.ne(User::getStatus, 1).or().isNotNull(User::getLeaveDate))
+                .set(User::getLeaveDate, null)
+                .set(User::getStatus, 1)
+                .setSql("version = version + 1"));
+        if (updated == 0) {
+            User latest = userMapper.selectById(teacherId);
+            if (latest != null && Integer.valueOf(1).equals(latest.getStatus())
+                    && latest.getLeaveDate() == null) {
+                return;
+            }
+            throw new BusinessException(409, "教师状态已变更，请刷新后重试");
+        }
+        operationLogService.logStrict("教师管理",
+                "撤销离职（教师=" + teacher.getRealName() + "，原离职日=" + originalLeaveDate
+                        + "，已离职→在职，原因=" + reason + "）",
+                "USER", teacherId);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public TeacherDetailVO updateProfile(Long teacherId, TeacherProfileUpdateRequest request) {
         User teacher = userMapper.selectById(teacherId);
         if (teacher == null) {

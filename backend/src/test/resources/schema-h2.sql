@@ -139,6 +139,7 @@ CREATE TABLE schedule_lesson (
   start_time TIME NOT NULL,
   end_time TIME NOT NULL,
   status TINYINT NOT NULL DEFAULT 1,
+  complete_time DATETIME,
   attendance_pending TINYINT NOT NULL DEFAULT 0,
   source_lesson_id BIGINT,
   period_id BIGINT,
@@ -224,6 +225,10 @@ CREATE TABLE payment_record (
   operator_id BIGINT,
   operator_role VARCHAR(30),
   remark VARCHAR(255),
+  status TINYINT NOT NULL DEFAULT 1,
+  void_reason VARCHAR(200),
+  void_time DATETIME,
+  void_operator_id BIGINT,
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   is_deleted TINYINT NOT NULL DEFAULT 0,
@@ -357,6 +362,7 @@ CREATE TABLE exam_signup (
   certificate_file_url VARCHAR(255),
   certificate_issued_at DATETIME,
   status TINYINT NOT NULL DEFAULT 1,
+  certificate_status TINYINT,
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   is_deleted TINYINT NOT NULL DEFAULT 0
@@ -452,6 +458,23 @@ CREATE TABLE student_status_log (
 );
 CREATE INDEX idx_student_created ON student_status_log (student_id, created_at);
 CREATE INDEX idx_change_type ON student_status_log (change_type);
+
+DROP TABLE IF EXISTS leave_request;
+CREATE TABLE leave_request (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  student_id BIGINT NOT NULL,
+  parent_user_id BIGINT NOT NULL,
+  lesson_date DATE NOT NULL,
+  schedule_id BIGINT,
+  reason VARCHAR(255),
+  status TINYINT NOT NULL DEFAULT 1,
+  audit_user_id BIGINT,
+  audit_remark VARCHAR(255),
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_leave_request_student ON leave_request (student_id);
+CREATE INDEX IF NOT EXISTS idx_leave_request_status ON leave_request (status);
 
 DROP TABLE IF EXISTS makeup_lesson;
 CREATE TABLE makeup_lesson (

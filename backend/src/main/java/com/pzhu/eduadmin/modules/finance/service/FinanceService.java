@@ -26,6 +26,15 @@ public interface FinanceService {
 
     PaymentRecord createPayment(PaymentRecord record);
 
+    /**
+     * 收费作废/冲正：校验无有效退费、回冲已加课时、释放报名关联，并写审计日志。
+     * 已作废记录重复调用按幂等返回。
+     */
+    PaymentRecord voidPayment(Long id, Long operatorId, String reason);
+
+    /** 家长撤回本人待审核退费申请（status 1→4），幂等。 */
+    RefundRecord withdrawRefund(Long id, Long parentUserId, String reason);
+
     // 退费
     Page<RefundRecord> pageRefundRecords(int pageNum, int pageSize, String sortField, String sortOrder, String keyword);
 

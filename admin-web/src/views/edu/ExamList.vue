@@ -83,11 +83,12 @@
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="220">
+          <el-table-column label="操作" width="300">
             <template #default="{ row }">
               <div style="display: flex; gap: 4px; white-space: nowrap; align-items: center">
                 <el-button size="small" @click="showSignupDialog(row)">编辑</el-button>
                 <el-button size="small" type="success" @click="showCertDialog(row)">证书</el-button>
+                <el-button v-if="row.status === 3" size="small" type="warning" @click="revokeCertificate(row)">撤销发证</el-button>
                 <el-tooltip :content="signupCancelReason(row)" :disabled="!signupCancelReason(row)">
                   <span>
                     <el-button size="small" type="danger" :disabled="!!signupCancelReason(row)"
@@ -412,6 +413,29 @@ function showSignupDialog(row: ExamSignup | null) {
   signupFormRef.value?.clearValidate()
   signupVisible.value = true
 }
+/** 撤销发证：二次确认 + 必填原因，证书随即在公开校验接口失效 */
+async function revokeCertificate(row: ExamSignup) {
+  try {
+    const { value } = await ElMessageBox.prompt(
+      `确认撤销证书「${row.certificateNo || '未编号'}」？撤销后公开校验将返回无效，可重新发证。请填写原因：`,
+      '撤销发证',
+      {
+        inputPlaceholder: '请输入撤销原因（必填）',
+        inputValidator: (v: string) => (v && v.trim() ? true : '撤销原因不能为空'),
+        confirmButtonText: '确认撤销',
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
+    )
+    await examApi.revokeCertificate(row.id!, value.trim())
+    ElMessage.success('已撤销发证')
+    loadSignups()
+  } catch (e: any) {
+    if (e === 'cancel' || e === 'close') return
+    showError(e, '撤销发证失败')
+  }
+}
+
 async function saveSignup() {
   const valid = await signupFormRef.value?.validate().catch(() => false)
   if (!valid) { ElMessage.warning('请选择考级项目与学员'); return }

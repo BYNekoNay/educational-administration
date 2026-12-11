@@ -66,15 +66,19 @@
               <el-tag :type="leaveStatusType(row.status)">{{ leaveStatusText(row.status) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="220" fixed="right">
+          <el-table-column label="操作" width="300" fixed="right">
             <template #default="{ row }">
               <div style="display: flex; gap: 4px; white-space: nowrap; align-items: center">
                 <template v-if="row.status === 1">
                   <el-button type="success" size="small" @click="handleApprove(row)">通过</el-button>
                   <el-button type="danger" size="small" @click="showRejectDialog(row)">拒绝</el-button>
                 </template>
-                <!-- 已批准请假：安排补课（V18） -->
-                <el-button v-else-if="row.status === 2" type="primary" size="small" @click="openMakeupDialog(row)">安排补课</el-button>
+                <!-- 已批准请假：安排补课 + 撤销审批（恢复考勤为未录、扣回已回冲课时） -->
+                <template v-else-if="row.status === 2">
+                  <el-button type="primary" size="small" @click="openMakeupDialog(row)">安排补课</el-button>
+                  <el-button type="warning" size="small" @click="handleRevokeLeave(row)">撤销审批</el-button>
+                </template>
+                <span v-else-if="row.status === 4" style="color: #999; font-size: 13px">家长已撤回</span>
                 <span v-else style="color: #999; font-size: 13px">已拒绝</span>
               </div>
             </template>
@@ -124,6 +128,9 @@
               <template v-if="row.status === 0">
                 <el-button type="success" size="small" @click="handleMakeupComplete(row)">完成</el-button>
                 <el-button type="danger" size="small" @click="handleMakeupCancel(row)">取消</el-button>
+              </template>
+              <template v-else-if="row.status === 1">
+                <el-button type="warning" size="small" @click="handleMakeupUncomplete(row)">撤销完成</el-button>
               </template>
               <span v-else style="color: #999; font-size: 13px">-</span>
             </template>
@@ -285,7 +292,7 @@ const total = ref(0)
 
 // ---- 批量选择（无批量写接口，仅提供选中导出） ----
 const canExport = computed(() => {
-  try { return useAuthStore().hasPermission('menu:attendance') } catch { return false }
+  try { return useAuthStore().canWrite('menu:attendance') } catch { return false }
 })
 const {
   selectedRows,
@@ -455,10 +462,10 @@ const rejectRemark = ref('')
 const rejectingRow = ref<LeaveRequest | null>(null)
 
 function leaveStatusType(s: number) {
-  return s === 1 ? 'warning' : s === 2 ? 'success' : 'danger'
+  return s === 1 ? 'warning' : s === 2 ? 'success' : s === 4 ? 'info' : 'danger'
 }
 function leaveStatusText(s: number) {
-  return { 1: '待审核', 2: '已通过', 3: '已拒绝' }[s] || s
+  return { 1: '待审核', 2: '已通过', 3: '已拒绝', 4: '已撤回' }[s] || s
 }
 
 async function loadLeaveData() {
@@ -501,6 +508,29 @@ async function handleReject() {
     rejectDialogVisible.value = false
     loadLeaveData()
   } catch (e) { showError(e, '审核失败') }
+}
+
+/** 撤销请假审批：二次确认 + 必填原因；成功后考勤回到未录、课时扣回 */
+async function handleRevokeLeave(row: LeaveRequest) {
+  try {
+    const { value } = await ElMessageBox.prompt(
+      '撤销后该请假回到待审核，对应考勤恢复为未录，并扣回审批时回冲的课时。请填写撤销原因：',
+      '撤销请假审批',
+      {
+        inputPlaceholder: '请输入撤销原因（必填）',
+        inputValidator: (v: string) => (v && v.trim() ? true : '撤销原因不能为空'),
+        confirmButtonText: '确认撤销',
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
+    )
+    await leaveRequestApi.revoke(row.id!, value.trim())
+    ElMessage.success('已撤销审批')
+    loadLeaveData()
+  } catch (e) {
+    if (e === 'cancel' || e === 'close') return
+    showError(e, '撤销审批失败')
+  }
 }
 
 // 切换到请假审核 tab 时自动加载数据
@@ -593,6 +623,29 @@ async function handleMakeupComplete(row: Record<string, unknown>) {
     ElMessage.success('已标记完成')
     loadMakeups()
   } catch (e) { showError(e, '操作失败') }
+}
+
+/** A10 撤销补课完成：回到待补课，不影响已录考勤与课时 */
+async function handleMakeupUncomplete(row: Record<string, unknown>) {
+  try {
+    const { value } = await ElMessageBox.prompt(
+      '撤销后该补课回到待补课，已录入的考勤与课时不受影响。请填写撤销原因：',
+      '撤销补课完成',
+      {
+        inputPlaceholder: '请输入撤销原因（必填）',
+        inputValidator: (v: string) => (v && v.trim() ? true : '撤销原因不能为空'),
+        confirmButtonText: '确认撤销',
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
+    )
+    await makeupApi.uncomplete(row.id as number, value.trim())
+    ElMessage.success('已撤销完成')
+    loadMakeups()
+  } catch (e) {
+    if (e === 'cancel' || e === 'close') return
+    showError(e, '操作失败')
+  }
 }
 
 async function handleMakeupCancel(row: Record<string, unknown>) {

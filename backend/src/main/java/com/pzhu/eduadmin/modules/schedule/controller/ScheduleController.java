@@ -175,6 +175,24 @@ public class ScheduleController {
         return Result.success(lessonCompletionService.confirmComplete(id));
     }
 
+    /** 教务撤销结课：已完成 → 待上课；薪资已确认/发放时拒绝。原因必填。 */
+    @PostMapping("/schedules/{id}/uncomplete")
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    @RequirePermission({"menu:schedule"})
+    public Result<ScheduleLesson> uncompleteLesson(@PathVariable Long id,
+                                                   @RequestBody(required = false) java.util.Map<String, Object> body) {
+        Object reasonObj = body != null ? body.get("reason") : null;
+        String reason = reasonObj != null ? reasonObj.toString().trim() : null;
+        if (reason == null || reason.isEmpty()) {
+            throw new com.pzhu.eduadmin.common.BusinessException(400, "撤销原因不能为空");
+        }
+        if (reason.length() > 200) {
+            throw new com.pzhu.eduadmin.common.BusinessException(400, "撤销原因不能超过200字");
+        }
+        return Result.success(lessonCompletionService.revokeComplete(id,
+                com.pzhu.eduadmin.security.CurrentUserHolder.get().getUserId(), reason));
+    }
+
     /** P1 教务快速调课：直接更新原课次时间（免审批），成功后通知该班教师与学员家长 */
     @PostMapping("/schedules/{id}/quick-adjust")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})

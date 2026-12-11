@@ -80,7 +80,8 @@ class MakeupServiceTest {
     void setUp() {
         service = new MakeupServiceImpl(makeupLessonMapper, leaveRequestMapper,
                 scheduleLessonMapper, classGroupMapper, classroomMapper,
-                classStudentMapper, parentStudentMapper, nameResolver);
+                classStudentMapper, parentStudentMapper, nameResolver,
+                org.mockito.Mockito.mock(com.pzhu.eduadmin.modules.statistics.service.OperationLogService.class));
         lenient().when(nameResolver.getStudentName(5L)).thenReturn("刘子轩");
         lenient().when(nameResolver.getCourseName(7L)).thenReturn("主持表演");
         lenient().when(nameResolver.getUserDisplayName(18L)).thenReturn("主持老师");

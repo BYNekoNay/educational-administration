@@ -38,6 +38,23 @@ public class OperationLogServiceImpl implements OperationLogService {
         write(operatorId, resolveOperatorName(operatorId, operatorName), module, operation, targetType, targetId);
     }
 
+    @Override
+    public void logStrict(String module, String operation, String targetType, Long targetId) {
+        LoginUser operator = CurrentUserHolder.get();
+        Long operatorId = operator != null ? operator.getUserId() : 0L;
+        String operatorName = operator != null ? operator.getUsername() : null;
+        OperationLog record = new OperationLog();
+        record.setOperatorId(operatorId != null ? operatorId : 0L);
+        record.setOperatorName(truncate(resolveOperatorName(operatorId, operatorName), 64));
+        record.setModule(module);
+        record.setOperation(operation);
+        record.setTargetType(truncate(targetType, 30));
+        record.setTargetId(targetId);
+        record.setHitCount(1);
+        record.setIp(IpUtil.getCurrentIp());
+        operationLogMapper.insert(record);
+    }
+
     private void write(Long operatorId, String operatorName, String module, String operation,
                        String targetType, Long targetId) {
         try {

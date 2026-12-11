@@ -65,6 +65,22 @@ public class MakeupController {
         return Result.success(makeupService.completeMakeup(id, operatorId));
     }
 
+    @PutMapping("/edu/makeups/{id}/uncomplete")
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    public Result<MakeupVO> uncomplete(@PathVariable Long id,
+                                       @RequestBody(required = false) java.util.Map<String, Object> body) {
+        Object reasonObj = body != null ? body.get("reason") : null;
+        String reason = reasonObj != null ? reasonObj.toString().trim() : null;
+        if (reason == null || reason.isEmpty()) {
+            throw new com.pzhu.eduadmin.common.BusinessException(400, "撤销原因不能为空");
+        }
+        if (reason.length() > 200) {
+            throw new com.pzhu.eduadmin.common.BusinessException(400, "撤销原因不能超过200字");
+        }
+        Long operatorId = CurrentUserHolder.get() != null ? CurrentUserHolder.get().getUserId() : null;
+        return Result.success(makeupService.revokeComplete(id, operatorId, reason));
+    }
+
     @PutMapping("/edu/makeups/{id}/cancel")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
     public Result<MakeupVO> cancel(@PathVariable Long id) {

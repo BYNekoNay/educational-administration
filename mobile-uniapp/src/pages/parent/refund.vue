@@ -56,6 +56,16 @@
           <text class="detail-label">申请时间</text>
           <text class="detail-value">{{ formatTime(r.createTime) }}</text>
         </view>
+        <!-- A7：驳回原因展示（后端 auditRemark） -->
+        <view v-if="Number(r.status) === 3 && r.auditRemark" class="audit-remark">
+          <text class="audit-label">驳回原因</text>
+          <text class="audit-text">{{ r.auditRemark }}</text>
+        </view>
+      </view>
+
+      <!-- A5：待审核可撤回 -->
+      <view v-if="Number(r.status) === 1" class="card-action">
+        <button class="withdraw-btn" @click="withdrawRefund(r)">撤回申请</button>
       </view>
 
       <!-- 进度时间线：提交 → 审核 → 退款完成（缺失时间用中性占位） -->
@@ -149,12 +159,12 @@ const {
 }, { pageSize: PAGE_SIZE })
 
 function statusText(s) {
-  const map = { 1: '待审核', 2: '已通过', 3: '已驳回' }
+  const map = { 1: '待审核', 2: '已通过', 3: '已驳回', 4: '已撤回' }
   return map[s] || '未知'
 }
 
 function statusClass(s) {
-  const map = { 1: 'status-pending', 2: 'status-approved', 3: 'status-rejected' }
+  const map = { 1: 'status-pending', 2: 'status-approved', 3: 'status-rejected', 4: 'status-withdrawn' }
   return map[s] || ''
 }
 
@@ -204,6 +214,31 @@ function timelineOf(r) {
       state: refundState,
     },
   ]
+}
+
+/** 家长撤回待审核退费申请（仅本人、仅待审核） */
+async function withdrawRefund(r) {
+  const res = await new Promise((resolve) => {
+    uni.showModal({
+      title: '撤回退费申请',
+      content: '撤回后该申请将关闭，如需退费可重新申请。',
+      confirmText: '确认撤回',
+      success: resolve,
+      fail: () => resolve({ confirm: false }),
+    })
+  })
+  if (!res.confirm) return
+  try {
+    await api({
+      url: `/api/parent/refunds/${r.id}/withdraw`,
+      method: 'POST',
+      data: {},
+    })
+    uni.showToast({ title: '已撤回', icon: 'success' })
+    loadData()
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '撤回失败'), icon: 'none' })
+  }
 }
 
 function onStudentChange(id) {
@@ -354,6 +389,41 @@ onReachBottom(loadMoreRecords)
 }
 
 .refund-btn::after { border: none; }
+
+.withdraw-btn {
+  width: 100%;
+  height: 88rpx;
+  line-height: 88rpx;
+  font-size: 28rpx;
+  color: #8C7E74;
+  background: #FAF8F5;
+  border: 1rpx solid #E8E0DA;
+  border-radius: 16rpx;
+  text-align: center;
+}
+.withdraw-btn::after { border: none; }
+
+.audit-remark {
+  margin-top: 12rpx;
+  padding: 12rpx 16rpx;
+  background: #FFF5F5;
+  border-radius: 12rpx;
+}
+.audit-label {
+  display: block;
+  font-size: 22rpx;
+  color: #C62828;
+  font-weight: 600;
+}
+.audit-text {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 24rpx;
+  color: #8C7E74;
+  line-height: 1.5;
+  word-break: break-all;
+}
+.status-withdrawn { background: #F0ECE8; color: #8C7E74; }
 
 /* ─── Record Card ─── */
 .record-card {

@@ -42,6 +42,12 @@ public interface ExamService {
      */
     ExamSignup issueCertificate(Long signupId, String certificateNo, String certificateFileUrl);
 
+    /**
+     * 撤销发证：已发证(3) → 已考试(2)，证书状态置为已撤销；公开校验接口随即返回无效。
+     * 原因必填；重复撤销按幂等返回。
+     */
+    ExamSignup revokeCertificate(Long signupId, String reason);
+
     /** 学员的全部考级报名（含项目名/成绩/证书信息），供家长端「考级与证书」展示 */
     List<ExamSignup> listByStudent(Long studentId);
 }

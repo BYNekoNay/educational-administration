@@ -66,6 +66,18 @@ public class PaymentRecord {
 
     private String remark;
 
+    /** 1-正常，2-已作废（V38） */
+    private Integer status;
+
+    /** 作废原因（V38） */
+    private String voidReason;
+
+    /** 作废时间（V38） */
+    private LocalDateTime voidTime;
+
+    /** 作废操作人（V38） */
+    private Long voidOperatorId;
+
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createTime;
 

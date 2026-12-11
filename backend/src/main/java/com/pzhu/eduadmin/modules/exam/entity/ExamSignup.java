@@ -25,6 +25,9 @@ public class ExamSignup {
     /** 1=已报名, 2=已考试, 3=已发证（与 sql/schema.sql 及前端文案一致） */
     private Integer status;
 
+    /** 证书状态：1-有效，2-已撤销；NULL 视为历史有效（V38） */
+    private Integer certificateStatus;
+
     /** 考级项目名称（不持久化） */
     @TableField(exist = false)
     private String examName;

@@ -1,0 +1,509 @@
+package com.pzhu.eduadmin.integration;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.pzhu.eduadmin.common.BusinessException;
+import com.pzhu.eduadmin.modules.attendance.entity.Attendance;
+import com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest;
+import com.pzhu.eduadmin.modules.attendance.mapper.LeaveRequestMapper;
+import com.pzhu.eduadmin.modules.attendance.service.LeaveRequestService;
+import com.pzhu.eduadmin.modules.course.entity.ClassGroup;
+import com.pzhu.eduadmin.modules.course.entity.Course;
+import com.pzhu.eduadmin.modules.exam.entity.ExamSignup;
+import com.pzhu.eduadmin.modules.exam.mapper.ExamSignupMapper;
+import com.pzhu.eduadmin.modules.exam.service.CertificateVerifyService;
+import com.pzhu.eduadmin.modules.exam.service.ExamService;
+import com.pzhu.eduadmin.modules.finance.entity.LessonAccount;
+import com.pzhu.eduadmin.modules.finance.entity.LessonFlow;
+import com.pzhu.eduadmin.modules.finance.entity.PaymentRecord;
+import com.pzhu.eduadmin.modules.finance.entity.RefundRecord;
+import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
+import com.pzhu.eduadmin.modules.schedule.service.LessonCompletionService;
+import com.pzhu.eduadmin.modules.salary.entity.TeacherSalary;
+import com.pzhu.eduadmin.modules.salary.mapper.TeacherSalaryMapper;
+import com.pzhu.eduadmin.modules.student.entity.MakeupLesson;
+import com.pzhu.eduadmin.modules.student.mapper.MakeupLessonMapper;
+import com.pzhu.eduadmin.modules.student.service.MakeupService;
+import com.pzhu.eduadmin.modules.user.entity.User;
+import com.pzhu.eduadmin.modules.user.service.TeacherAdminService;
+import com.pzhu.eduadmin.security.CurrentUserHolder;
+import com.pzhu.eduadmin.security.LoginUser;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * 回正（作废/撤销）动作集成测试：真实 Spring 上下文 + H2。
+ * 每个动作覆盖成功、非法状态、越权（服务层可判定的归属校验）三类。
+ */
+@DisplayName("回正动作集成测试")
+class ReversalActionsIntegrationTest extends IntegrationTestSupport {
+
+    @Autowired private LeaveRequestMapper leaveRequestMapper;
+    @Autowired private LeaveRequestService leaveRequestService;
+    @Autowired private LessonCompletionService lessonCompletionService;
+    @Autowired private TeacherAdminService teacherAdminService;
+    @Autowired private ExamSignupMapper examSignupMapper;
+    @Autowired private ExamService examService;
+    @Autowired private CertificateVerifyService certificateVerifyService;
+    @Autowired private TeacherSalaryMapper teacherSalaryMapper;
+    @Autowired private MakeupLessonMapper makeupLessonMapper;
+    @Autowired private MakeupService makeupService;
+
+    // ==================== A1 收费作废/冲正 ====================
+
+    @Test
+    @DisplayName("A1 作废收费：回冲课时、释放报名、写审计且重复调用幂等")
+    void voidPaymentReversesLessonsAndIsIdempotent() {
+        Long studentId = givenStudent("作废学员");
+        Course course = givenCourse("钢琴", 24, "2400");
+        ClassGroup classGroup = givenClassGroup(course.getId(), 10);
+        PaymentRecord payment = givenPaidEnrollment(studentId, course, classGroup, 10, "1000");
+
+        assertThat(accountOf(studentId, course.getId()).getRemainingLessons())
+                .isEqualByComparingTo("10");
+
+        loginAs("FINANCE");
+        PaymentRecord voided = financeService.voidPayment(payment.getId(), AUDITOR_ID, "家长刷卡重复扣款");
+
+        assertThat(voided.getStatus()).isEqualTo(2);
+        assertThat(voided.getVoidReason()).contains("重复扣款");
+        LessonAccount account = accountOf(studentId, course.getId());
+        assertThat(account.getRemainingLessons()).isEqualByComparingTo("0");
+        assertThat(account.getTotalLessons()).isEqualByComparingTo("0");
+        List<LessonFlow> flows = flowsOf(account.getId());
+        assertThat(flows).anyMatch(f -> f.getChangeType() == 2
+                && f.getChangeAmount().compareTo(BigDecimal.ZERO) < 0
+                && f.getRemark().contains("收费作废回冲"));
+        assertThat(enrollmentMapper.selectById(payment.getEnrollmentId()).getStatus()).isEqualTo(2);
+        assertThat(auditCount("作废收费")).isEqualTo(1);
+
+        // 幂等：再次作废不报错、不重复回冲
+        PaymentRecord again = financeService.voidPayment(payment.getId(), AUDITOR_ID, "再次作废");
+        assertThat(again.getStatus()).isEqualTo(2);
+        assertThat(flowsOf(account.getId())).hasSize(flows.size());
+        assertThat(auditCount("作废收费")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("A1 存在有效退费时拒绝作废")
+    void voidPaymentRejectedWhenActiveRefundExists() {
+        Long studentId = givenStudent("退费中学员");
+        Course course = givenCourse("钢琴", 24, "2400");
+        ClassGroup classGroup = givenClassGroup(course.getId(), 10);
+        PaymentRecord payment = givenPaidEnrollment(studentId, course, classGroup, 10, "1000");
+
+        RefundRecord refund = new RefundRecord();
+        refund.setStudentId(studentId);
+        refund.setPaymentRecordId(payment.getId());
+        refund.setEnrollmentId(payment.getEnrollmentId());
+        refund.setApplicantId(PARENT_ID);
+        refund.setApplicantRole("PARENT");
+        refund.setAmount(new BigDecimal("500"));
+        refund.setLessonCount(new BigDecimal("5"));
+        refund.setStatus(1);
+        refundRecordMapper.insert(refund);
+
+        loginAs("FINANCE");
+        assertThatThrownBy(() -> financeService.voidPayment(payment.getId(), AUDITOR_ID, "重复"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("不能作废");
+        assertThat(paymentRecordMapper.selectById(payment.getId()).getStatus()).isEqualTo(1);
+    }
+
+    // ==================== A2 撤销请假审批 ====================
+
+    @Test
+    @DisplayName("A2 撤销请假审批：考勤恢复未录、反向扣回课时、写审计")
+    void revokeLeaveApprovalRestoresAttendanceAndLessons() {
+        Long studentId = givenStudent("请假学员");
+        Course course = givenCourse("钢琴", 24, "2400");
+        ClassGroup classGroup = givenClassGroup(course.getId(), 10);
+        givenClassStudent(classGroup.getId(), studentId, 1);
+        ScheduleLesson lesson = givenLesson(classGroup.getId());
+        LessonAccount account = givenAccount(studentId, course.getId(), "11", 0);
+
+        Attendance attendance = new Attendance();
+        attendance.setLessonId(lesson.getId());
+        attendance.setStudentId(studentId);
+        attendance.setStatus(3);
+        attendance.setDeductLessons(BigDecimal.ZERO);
+        attendance.setRequiredLessons(new BigDecimal("1"));
+        attendance.setArrearLessons(BigDecimal.ZERO);
+        attendance.setRemark("请假审批自动创建");
+        attendanceMapper.insert(attendance);
+
+        LessonFlow refundFlow = new LessonFlow();
+        refundFlow.setAccountId(account.getId());
+        refundFlow.setStudentId(studentId);
+        refundFlow.setLessonId(lesson.getId());
+        refundFlow.setSourceType(3);
+        refundFlow.setSourceId(attendance.getId());
+        refundFlow.setChangeAmount(new BigDecimal("1"));
+        refundFlow.setChangeType(1);
+        refundFlow.setBeforeBalance(new BigDecimal("10"));
+        refundFlow.setAfterBalance(new BigDecimal("11"));
+        refundFlow.setRemark("请假审批回冲出勤扣减");
+        lessonFlowMapper.insert(refundFlow);
+
+        LeaveRequest lr = givenLeaveRequest(studentId, PARENT_ID, lesson.getLessonDate(), 2);
+
+        loginAs("EDU_ADMIN");
+        LeaveRequest revoked = leaveRequestService.revokeApproval(lr.getId(), AUDITOR_ID, "家长已销假");
+
+        assertThat(revoked.getStatus()).isEqualTo(1);
+        assertThat(attendanceCountOf(lesson.getId(), studentId)).isZero();
+        LessonAccount latest = accountOf(studentId, course.getId());
+        assertThat(latest.getRemainingLessons()).isEqualByComparingTo("10");
+        assertThat(flowsOf(account.getId()))
+                .anyMatch(f -> f.getChangeType() == 2
+                        && f.getRemark().contains("撤销请假审批扣回课时"));
+        assertThat(auditCount("撤销请假审批")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("A2 非法状态：仅已通过的请假可撤销审批")
+    void revokeLeaveApprovalRejectsIllegalStatus() {
+        Long studentId = givenStudent("已拒绝学员");
+        LeaveRequest lr = givenLeaveRequest(studentId, PARENT_ID, LocalDate.now().minusDays(1), 3);
+        loginAs("EDU_ADMIN");
+        assertThatThrownBy(() -> leaveRequestService.revokeApproval(lr.getId(), AUDITOR_ID, "x"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("仅已通过");
+    }
+
+    @Test
+    @DisplayName("A2 越权：教师不能撤销非本人班级学员的请假审批")
+    void teacherCannotRevokeForeignLeaveApproval() {
+        Long studentId = givenStudent("他班学员");
+        Course course = givenCourse("钢琴", 24, "2400");
+        ClassGroup classGroup = givenClassGroup(course.getId(), 10);
+        givenClassStudent(classGroup.getId(), studentId, 1);
+        ScheduleLesson lesson = givenLesson(classGroup.getId());
+        LeaveRequest lr = givenLeaveRequest(studentId, PARENT_ID, lesson.getLessonDate(), 2);
+
+        assertThatThrownBy(() -> leaveRequestService.revokeApprovalByTeacher(lr.getId(), 888888L, "越权"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("不属于您的班级");
+    }
+
+    // ==================== A3 撤销结课 ====================
+
+    @Test
+    @DisplayName("A3 撤销结课：已完成回到待上课并清结课时间")
+    void revokeLessonCompletionClearsCompleteTime() {
+        Course course = givenCourse("钢琴", 24, "2400");
+        ClassGroup classGroup = givenClassGroup(course.getId(), 10);
+        ScheduleLesson lesson = givenLesson(classGroup.getId());
+        lesson.setStatus(2);
+        lesson.setCompleteTime(LocalDateTime.now());
+        scheduleLessonMapper.updateById(lesson);
+
+        loginAs("EDU_ADMIN");
+        ScheduleLesson reverted = lessonCompletionService.revokeComplete(lesson.getId(), AUDITOR_ID, "错点结课");
+
+        assertThat(reverted.getStatus()).isEqualTo(1);
+        ScheduleLesson latest = scheduleLessonMapper.selectById(lesson.getId());
+        assertThat(latest.getStatus()).isEqualTo(1);
+        assertThat(latest.getCompleteTime()).isNull();
+        assertThat(auditCount("撤销结课")).isEqualTo(1);
+
+        // 幂等
+        assertThat(lessonCompletionService.revokeComplete(lesson.getId(), AUDITOR_ID, "再次撤销").getStatus())
+                .isEqualTo(1);
+        assertThat(auditCount("撤销结课")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("A3 薪资已确认时拒绝撤销结课")
+    void revokeLessonCompletionRejectedWhenSalaryConfirmed() {
+        Course course = givenCourse("钢琴", 24, "2400");
+        ClassGroup classGroup = givenClassGroup(course.getId(), 10);
+        ScheduleLesson lesson = givenLesson(classGroup.getId());
+        lesson.setStatus(2);
+        lesson.setCompleteTime(LocalDateTime.now());
+        scheduleLessonMapper.updateById(lesson);
+
+        TeacherSalary salary = new TeacherSalary();
+        salary.setTeacherId(TEACHER_ID);
+        salary.setSalaryMonth(lesson.getLessonDate().format(DateTimeFormatter.ofPattern("yyyy-MM")));
+        salary.setStatus(2);
+        salary.setCalcSnapshotTime(LocalDateTime.now());
+        teacherSalaryMapper.insert(salary);
+
+        loginAs("EDU_ADMIN");
+        assertThatThrownBy(() -> lessonCompletionService.revokeComplete(lesson.getId(), AUDITOR_ID, "改口径"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("薪资已确认");
+        assertThat(scheduleLessonMapper.selectById(lesson.getId()).getStatus()).isEqualTo(2);
+    }
+
+    // ==================== A4 家长撤回请假 ====================
+
+    @Test
+    @DisplayName("A4 家长撤回待审批请假")
+    void parentWithdrawPendingLeave() {
+        Long studentId = givenStudent("撤回请假学员");
+        LeaveRequest lr = givenLeaveRequest(studentId, PARENT_ID, LocalDate.now().plusDays(1), 1);
+        loginAs("PARENT");
+        LeaveRequest withdrawn = leaveRequestService.withdrawByParent(lr.getId(), PARENT_ID, "行程取消");
+        assertThat(withdrawn.getStatus()).isEqualTo(4);
+        assertThat(auditCount("家长撤回请假申请")).isEqualTo(1);
+
+        // 幂等
+        assertThat(leaveRequestService.withdrawByParent(lr.getId(), PARENT_ID, null).getStatus()).isEqualTo(4);
+    }
+
+    @Test
+    @DisplayName("A4 非法状态：已通过的请假不可撤回")
+    void parentCannotWithdrawApprovedLeave() {
+        Long studentId = givenStudent("已通过学员");
+        LeaveRequest lr = givenLeaveRequest(studentId, PARENT_ID, LocalDate.now().minusDays(1), 2);
+        loginAs("PARENT");
+        assertThatThrownBy(() -> leaveRequestService.withdrawByParent(lr.getId(), PARENT_ID, "x"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("仅待审批");
+    }
+
+    @Test
+    @DisplayName("A4 越权：家长不能撤回他人请假")
+    void parentCannotWithdrawOthersLeave() {
+        Long studentId = givenStudent("他人学员");
+        LeaveRequest lr = givenLeaveRequest(studentId, PARENT_ID, LocalDate.now().plusDays(1), 1);
+        loginAs("PARENT");
+        assertThatThrownBy(() -> leaveRequestService.withdrawByParent(lr.getId(), 777777L, "x"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("无权撤回");
+    }
+
+    // ==================== A5 家长撤回退费 ====================
+
+    @Test
+    @DisplayName("A5 家长撤回待审核退费")
+    void parentWithdrawPendingRefund() {
+        Long studentId = givenStudent("退费学员");
+        Course course = givenCourse("钢琴", 24, "2400");
+        ClassGroup classGroup = givenClassGroup(course.getId(), 10);
+        PaymentRecord payment = givenPaidEnrollment(studentId, course, classGroup, 10, "1000");
+        RefundRecord refund = givenRefund(studentId, payment, PARENT_ID, 1);
+
+        loginAs("PARENT");
+        RefundRecord withdrawn = financeService.withdrawRefund(refund.getId(), PARENT_ID, "暂不退费");
+        assertThat(withdrawn.getStatus()).isEqualTo(4);
+        assertThat(auditCount("家长撤回退费申请")).isEqualTo(1);
+        assertThat(financeService.withdrawRefund(refund.getId(), PARENT_ID, null).getStatus()).isEqualTo(4);
+    }
+
+    @Test
+    @DisplayName("A5 非法状态：已通过的退费不可撤回")
+    void parentCannotWithdrawApprovedRefund() {
+        Long studentId = givenStudent("已通过退费学员");
+        Course course = givenCourse("钢琴", 24, "2400");
+        ClassGroup classGroup = givenClassGroup(course.getId(), 10);
+        PaymentRecord payment = givenPaidEnrollment(studentId, course, classGroup, 10, "1000");
+        RefundRecord refund = givenRefund(studentId, payment, PARENT_ID, 2);
+
+        loginAs("PARENT");
+        assertThatThrownBy(() -> financeService.withdrawRefund(refund.getId(), PARENT_ID, "x"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("仅待审核");
+    }
+
+    @Test
+    @DisplayName("A5 越权：家长不能撤回他人退费")
+    void parentCannotWithdrawOthersRefund() {
+        Long studentId = givenStudent("他人退费学员");
+        Course course = givenCourse("钢琴", 24, "2400");
+        ClassGroup classGroup = givenClassGroup(course.getId(), 10);
+        PaymentRecord payment = givenPaidEnrollment(studentId, course, classGroup, 10, "1000");
+        RefundRecord refund = givenRefund(studentId, payment, PARENT_ID, 1);
+
+        loginAs("PARENT");
+        assertThatThrownBy(() -> financeService.withdrawRefund(refund.getId(), 777777L, "x"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("无权撤回");
+    }
+
+    // ==================== A8 撤销教师离职 ====================
+
+    @Test
+    @DisplayName("A8 撤销离职：恢复在职、清离职日、token 版本递增")
+    void restoreResignationClearsLeaveDateAndBumpsVersion() {
+        Long teacherId = givenTeacher(0, LocalDate.now().minusDays(10));
+        loginAs("SUPER_ADMIN");
+        teacherAdminService.restoreResignation(teacherId, "离职撤回，继续任教");
+
+        User teacher = userMapper.selectById(teacherId);
+        assertThat(teacher.getStatus()).isEqualTo(1);
+        assertThat(teacher.getLeaveDate()).isNull();
+        assertThat(teacher.getVersion()).isEqualTo(1);
+        assertThat(auditCount("撤销离职")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("A8 非法状态：在职教师无需撤销离职")
+    void restoreResignationRejectsActiveTeacher() {
+        Long teacherId = givenTeacher(1, null);
+        loginAs("SUPER_ADMIN");
+        assertThatThrownBy(() -> teacherAdminService.restoreResignation(teacherId, "x"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("无需撤销离职");
+    }
+
+    // ==================== A9 撤销发证 ====================
+
+    @Test
+    @DisplayName("A9 撤销发证：证书失效且公开校验返回无效")
+    void revokeCertificateMakesVerificationInvalid() {
+        Long studentId = givenStudent("考级学员");
+        ExamSignup signup = givenIssuedSignup(studentId, "CERT-2026-001");
+
+        loginAs("EDU_ADMIN");
+        ExamSignup revoked = examService.revokeCertificate(signup.getId(), "证书信息有误");
+
+        assertThat(revoked.getStatus()).isEqualTo(2);
+        assertThat(revoked.getCertificateStatus()).isEqualTo(2);
+        assertThat(certificateVerifyService.verify("CERT-2026-001").isValid()).isFalse();
+        assertThat(auditCount("撤销发证")).isEqualTo(1);
+
+        // 幂等
+        assertThat(examService.revokeCertificate(signup.getId(), "再次撤销").getCertificateStatus())
+                .isEqualTo(2);
+        assertThat(auditCount("撤销发证")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("A9 非法状态：未发证记录不可撤销")
+    void revokeCertificateRejectsNotIssued() {
+        Long studentId = givenStudent("未发证学员");
+        ExamSignup signup = givenIssuedSignup(studentId, null);
+        loginAs("EDU_ADMIN");
+        assertThatThrownBy(() -> examService.revokeCertificate(signup.getId(), "x"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("仅已发证");
+    }
+
+    // ==================== A10 撤销补课完成 ====================
+
+    @Test
+    @DisplayName("A10 撤销补课完成：回到待补课，不影响考勤与课时")
+    void revokeMakeupCompletionKeepsAttendanceAndLessons() {
+        Long studentId = givenStudent("补课学员");
+        Course course = givenCourse("钢琴", 24, "2400");
+        ClassGroup classGroup = givenClassGroup(course.getId(), 10);
+        ScheduleLesson lesson = givenLesson(classGroup.getId());
+        LessonAccount account = givenAccount(studentId, course.getId(), "10", 0);
+        MakeupLesson makeup = givenMakeup(studentId, course.getId(), lesson.getId(), 1);
+
+        loginAs("EDU_ADMIN");
+        makeupService.revokeComplete(makeup.getId(), AUDITOR_ID, "补课未实际上课");
+
+        MakeupLesson latest = makeupLessonMapper.selectById(makeup.getId());
+        assertThat(latest.getStatus()).isZero();
+        assertThat(latest.getCompletedAt()).isNull();
+        assertThat(accountOf(studentId, course.getId()).getRemainingLessons())
+                .isEqualByComparingTo("10");
+        assertThat(auditCount("撤销补课完成")).isEqualTo(1);
+
+        assertThat(makeupService.revokeComplete(makeup.getId(), AUDITOR_ID, "再次撤销").getStatus()).isZero();
+    }
+
+    @Test
+    @DisplayName("A10 非法状态：已取消补课不可撤销完成")
+    void revokeMakeupCompletionRejectsCancelled() {
+        Long studentId = givenStudent("已取消补课学员");
+        Course course = givenCourse("钢琴", 24, "2400");
+        ClassGroup classGroup = givenClassGroup(course.getId(), 10);
+        ScheduleLesson lesson = givenLesson(classGroup.getId());
+        MakeupLesson makeup = givenMakeup(studentId, course.getId(), lesson.getId(), 2);
+
+        loginAs("EDU_ADMIN");
+        assertThatThrownBy(() -> makeupService.revokeComplete(makeup.getId(), AUDITOR_ID, "x"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("仅已完成");
+    }
+
+    // ==================== 夹具 ====================
+
+    private LeaveRequest givenLeaveRequest(Long studentId, Long parentUserId, LocalDate date, int status) {
+        LeaveRequest lr = new LeaveRequest();
+        lr.setStudentId(studentId);
+        lr.setParentUserId(parentUserId);
+        lr.setLessonDate(date);
+        lr.setReason("集成测试请假");
+        lr.setStatus(status);
+        leaveRequestMapper.insert(lr);
+        return lr;
+    }
+
+    private RefundRecord givenRefund(Long studentId, PaymentRecord payment, Long applicantId, int status) {
+        RefundRecord refund = new RefundRecord();
+        refund.setStudentId(studentId);
+        refund.setPaymentRecordId(payment.getId());
+        refund.setEnrollmentId(payment.getEnrollmentId());
+        refund.setApplicantId(applicantId);
+        refund.setApplicantRole("PARENT");
+        refund.setAmount(new BigDecimal("300"));
+        refund.setLessonCount(new BigDecimal("3"));
+        refund.setStatus(status);
+        refundRecordMapper.insert(refund);
+        return refund;
+    }
+
+    private Long givenTeacher(int status, LocalDate leaveDate) {
+        User user = new User();
+        user.setUsername("teacher-" + System.nanoTime());
+        user.setPassword("integration-test-placeholder");
+        user.setRealName("集成测试教师");
+        user.setRoleCode("TEACHER");
+        user.setStatus(status);
+        user.setLeaveDate(leaveDate);
+        user.setVersion(0);
+        userMapper.insert(user);
+        return user.getId();
+    }
+
+    private ExamSignup givenIssuedSignup(Long studentId, String certNo) {
+        ExamSignup signup = new ExamSignup();
+        signup.setExamId(1L);
+        signup.setStudentId(studentId);
+        signup.setStatus(certNo == null ? 1 : 3);
+        signup.setCertificateNo(certNo);
+        if (certNo != null) {
+            signup.setCertificateIssuedAt(LocalDateTime.now());
+            signup.setCertificateStatus(1);
+        }
+        examSignupMapper.insert(signup);
+        return signup;
+    }
+
+    private MakeupLesson givenMakeup(Long studentId, Long courseId, Long targetLessonId, int status) {
+        MakeupLesson makeup = new MakeupLesson();
+        makeup.setLeaveRequestId(1L);
+        makeup.setStudentId(studentId);
+        makeup.setCourseId(courseId);
+        makeup.setTargetScheduleId(targetLessonId);
+        makeup.setStatus(status);
+        if (status == 1) {
+            makeup.setCompletedAt(LocalDateTime.now());
+            makeup.setCompletedBy(AUDITOR_ID);
+        }
+        makeupLessonMapper.insert(makeup);
+        return makeup;
+    }
+
+    private int auditCount(String keyword) {
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM operation_log WHERE operation LIKE ?",
+                Integer.class, "%" + keyword + "%");
+        return count == null ? 0 : count;
+    }
+}

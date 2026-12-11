@@ -87,11 +87,12 @@
           <span v-else class="muted">-</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="210" fixed="right">
+      <el-table-column label="操作" width="260" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="openDetail(row)">详情</el-button>
           <el-button link type="primary" :disabled="row.status !== 1" @click="openTransfer(row)">换师</el-button>
-          <el-button link type="danger" :disabled="row.status !== 1" @click="openResign(row)">离职</el-button>
+          <el-button v-if="row.status === 1" link type="danger" @click="openResign(row)">离职</el-button>
+          <el-button v-else link type="warning" @click="handleRestoreResign(row)">撤销离职</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -312,7 +313,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { teacherApi } from '@/api/edu'
 import UploadFile from '@/components/UploadFile.vue'
 import BatchActionBar from '@/components/BatchActionBar.vue'
@@ -333,7 +334,7 @@ const statusFilter = ref<number | undefined>(undefined)
 
 // ---- 批量选择（无批量写接口，仅提供选中导出） ----
 const canExport = computed(() => {
-  try { return useAuthStore().hasPermission('menu:teacher') } catch { return false }
+  try { return useAuthStore().canWrite('menu:teacher') } catch { return false }
 })
 const {
   selectedRows,
@@ -608,6 +609,30 @@ function openResign(row: TeacherListItem) {
   resignTarget.value = row
   resignForm.leaveDate = new Date().toISOString().slice(0, 10)
   resignVisible.value = true
+}
+
+/** 撤销离职：二次确认 + 必填原因；恢复在职后账号可重新登录 */
+async function handleRestoreResign(row: TeacherListItem) {
+  try {
+    const { value } = await ElMessageBox.prompt(
+      `确认撤销 ${row.realName || row.username || ''} 的离职？将清空离职日、恢复在职并让旧登录态失效。请填写原因：`,
+      '撤销离职',
+      {
+        inputPlaceholder: '请输入撤销原因（必填）',
+        inputValidator: (v: string) => (v && v.trim() ? true : '撤销原因不能为空'),
+        confirmButtonText: '确认撤销',
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
+    )
+    await teacherApi.restoreResignation(row.id, value.trim())
+    ElMessage.success('已撤销离职，教师恢复在职')
+    detailVisible.value = false
+    loadData()
+  } catch (e: any) {
+    if (e === 'cancel' || e === 'close') return
+    ElMessage.error(e?.message || '撤销离职失败')
+  }
 }
 
 async function submitResign() {

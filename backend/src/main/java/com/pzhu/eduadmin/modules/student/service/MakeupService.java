@@ -23,6 +23,12 @@ public interface MakeupService {
     /** 标记补课完成（0→1 CAS）；不扣课时（请假口径不扣，补课不做课时增减） */
     MakeupVO completeMakeup(Long id, Long operatorId);
 
+    /**
+     * 撤销补课完成：已完成(1) → 待补课(0)，清空完成时间/操作人。
+     * 按需求不影响考勤与课时；原因必填；重复撤销幂等。
+     */
+    MakeupVO revokeComplete(Long id, Long operatorId, String reason);
+
     /** 查询单条补课（教师端完成前做课次归属校验） */
     MakeupVO getMakeup(Long id);
 

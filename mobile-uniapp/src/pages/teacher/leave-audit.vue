@@ -55,6 +55,9 @@
             <button class="btn-approve" :disabled="auditingId === item.id" @click="handleAudit(item, 2)">通过</button>
             <button class="btn-reject" :disabled="auditingId === item.id" @click="openReject(item)">驳回</button>
           </view>
+          <view v-else-if="Number(item.status) === 2" class="record-actions">
+            <button class="btn-revoke" :disabled="revokeSubmitting" @click="openRevoke(item)">撤销审批</button>
+          </view>
         </view>
       </view>
     </view>
@@ -64,6 +67,25 @@
     </view>
     <view v-else-if="filteredRequests.length > 0" class="list-end">
       <text>没有更多了</text>
+    </view>
+
+    <!-- 撤销审批备注弹窗 -->
+    <view v-if="revokeTarget" class="dialog-mask" @click="closeRevoke">
+      <view class="dialog" @click.stop>
+        <text class="dialog-title">撤销请假审批</text>
+        <text class="dialog-sub">学员：{{ revokeTarget.studentName }} · {{ revokeTarget.lessonDate }}</text>
+        <text class="dialog-sub">撤销后考勤恢复为未录，并扣回审批时回冲的课时。</text>
+        <textarea
+          class="wx-textarea"
+          v-model="revokeReason"
+          placeholder="请输入撤销原因（必填，≤200字）"
+          :maxlength="200"
+        />
+        <view class="dialog-footer">
+          <button class="dialog-btn" @click="closeRevoke">取消</button>
+          <button class="dialog-btn dialog-btn-danger" :disabled="revokeSubmitting" @click="submitRevoke">确认撤销</button>
+        </view>
+      </view>
     </view>
 
     <!-- 驳回备注弹窗 -->
@@ -103,8 +125,8 @@ const allRequests = ref([])
 const loading = ref(false)
 const loadedCount = ref(PAGE_SIZE)
 
-const statusOptions = ['全部状态', '待审核', '已通过', '已驳回']
-const statusValues = [null, 1, 2, 3]
+const statusOptions = ['全部状态', '待审核', '已通过', '已驳回', '已撤回']
+const statusValues = [null, 1, 2, 3, 4]
 const statusIndex = ref(0)
 const dateFrom = ref('')
 const dateTo = ref('')
@@ -125,6 +147,50 @@ const hasMore = computed(() => loadedCount.value < filteredRequests.value.length
 const rejectTarget = ref(null)
 const rejectRemark = ref('')
 const rejectSubmitting = ref(false)
+
+// 撤销审批
+const revokeTarget = ref(null)
+const revokeReason = ref('')
+const revokeSubmitting = ref(false)
+
+function openRevoke(item) {
+  if (Number(item.status) !== 2) return
+  revokeTarget.value = item
+  revokeReason.value = ''
+}
+
+function closeRevoke() {
+  if (revokeSubmitting.value) return
+  revokeTarget.value = null
+  revokeReason.value = ''
+}
+
+async function submitRevoke() {
+  const target = revokeTarget.value
+  if (!target) return
+  if (!revokeReason.value.trim()) {
+    uni.showToast({ title: '请输入撤销原因', icon: 'none' })
+    return
+  }
+  revokeSubmitting.value = true
+  try {
+    const res = await api({
+      url: `/api/teacher/leave-requests/${target.id}/revoke`,
+      method: 'PUT',
+      data: { reason: revokeReason.value.trim() },
+    })
+    const updated = res.data || {}
+    target.status = updated.status != null ? updated.status : 1
+    target.auditRemark = updated.auditRemark || ''
+    uni.showToast({ title: '已撤销审批', icon: 'success' })
+    revokeTarget.value = null
+    revokeReason.value = ''
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '撤销失败'), icon: 'none' })
+  } finally {
+    revokeSubmitting.value = false
+  }
+}
 
 function statusText(s) { return leaveStatusText(s) }
 function statusClass(s) { return leaveStatusClass(s) }
@@ -336,8 +402,18 @@ onReachBottom(loadMoreRequests)
   color: #E54848;
   border: 2rpx solid #F3C2C2;
 }
-.btn-approve[disabled], .btn-reject[disabled] {
+.btn-approve[disabled], .btn-reject[disabled], .btn-revoke[disabled] {
   opacity: 0.6;
+}
+.btn-revoke {
+  flex: 1;
+  height: 88rpx;
+  line-height: 88rpx;
+  font-size: 26rpx;
+  border-radius: 12rpx;
+  background: #FFF7E6;
+  color: #B45309;
+  border: 2rpx solid #F5D9A8;
 }
 
 .dialog-mask {

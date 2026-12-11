@@ -71,6 +71,9 @@ export const financeReportApi = {
 export const paymentApi = {
   list: (params?: PageParams) => request.get<PageData<PaymentRecord>>('/finance/payments', { params }),
   create: (data: Partial<PaymentRecord>) => request.post<PaymentRecord>('/finance/payments', data),
+  // 收费作废/冲正：回冲课时并释放报名，原因必填
+  voidPayment: (id: number, reason: string) =>
+    request.post<PaymentRecord>(`/finance/payments/${id}/void`, { reason }),
   /** 电子缴费收据（V17） */
   receipt: (id: number) => request.get<PaymentReceipt>(`/finance/payments/${id}/receipt`),
 }

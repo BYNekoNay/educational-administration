@@ -44,11 +44,22 @@
         </template>
       </el-table-column>
       <el-table-column prop="remark" label="备注" />
-      <el-table-column label="操作" width="210" fixed="right">
+      <el-table-column prop="status" label="状态" width="90">
         <template #default="{ row }">
-          <el-button link type="primary" size="small" @click="openAdjust(row)">调整课时</el-button>
-          <el-button link type="success" size="small" @click="openReceipt(row)">收据</el-button>
-          <el-button link type="danger" size="small" @click="openRefund(row)">发起退费</el-button>
+          <el-tag :type="row.status === 2 ? 'danger' : 'success'" size="small">
+            {{ row.status === 2 ? '已作废' : '正常' }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="300" fixed="right">
+        <template #default="{ row }">
+          <template v-if="row.status !== 2">
+            <el-button link type="primary" size="small" @click="openAdjust(row)">调整课时</el-button>
+            <el-button link type="success" size="small" @click="openReceipt(row)">收据</el-button>
+            <el-button link type="danger" size="small" @click="openRefund(row)">发起退费</el-button>
+            <el-button link type="warning" size="small" @click="voidPayment(row)">作废</el-button>
+          </template>
+          <span v-else class="voided-tip" :title="row.voidReason">已作废{{ row.voidReason ? '：' + row.voidReason : '' }}</span>
         </template>
       </el-table-column>
       <template #empty>
@@ -189,7 +200,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { showError } from '@/utils/error'
 import { paymentApi, financeOptionApi, lessonAccountApi, pricingApi } from '@/api/finance'
 import ExportButton from '@/components/ExportButton.vue'
@@ -461,6 +472,30 @@ function openRefund(row: PaymentRecord) {
   })
 }
 
+/** 收费作废/冲正：二次确认 + 必填原因，成功后可看到课时回冲与报名释放 */
+async function voidPayment(row: PaymentRecord) {
+  if (row.status === 2) return
+  try {
+    const { value } = await ElMessageBox.prompt(
+      `作废后将回冲 ${row.lessonCount ?? 0} 课时并释放报名关联，且不可恢复。请填写作废原因：`,
+      `作废收费 #${row.id}`,
+      {
+        inputPlaceholder: '请输入作废原因（必填）',
+        inputValidator: (v: string) => (v && v.trim() ? true : '作废原因不能为空'),
+        confirmButtonText: '确认作废',
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
+    )
+    await paymentApi.voidPayment(row.id!, value.trim())
+    ElMessage.success('已作废并回冲课时')
+    loadData()
+  } catch (e) {
+    if (e === 'cancel' || e === 'close') return
+    showError(e, '作废收费失败')
+  }
+}
+
 async function openAdjust(row: PaymentRecord) {
   if (!row.studentId || !row.courseId) {
     ElMessage.warning('该缴费记录缺少学员或课程信息')
@@ -609,6 +644,7 @@ onMounted(async () => {
 .rs-table th { width: 90px; color: #8C7E74; font-weight: 400; }
 .rs-amount { font-size: 22px; color: #D97706; font-weight: 700; }
 .rs-discount { color: #10B981; font-weight: 700; }
+.voided-tip { font-size: 12px; color: #C0C4CC; }
 .rs-stamp {
   margin: 8px 24px 0 0;
   text-align: right;

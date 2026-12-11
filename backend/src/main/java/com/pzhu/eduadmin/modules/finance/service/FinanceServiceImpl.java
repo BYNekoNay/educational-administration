@@ -212,6 +212,7 @@ public class FinanceServiceImpl implements FinanceService {
     public PaymentRecord createPayment(PaymentRecord record) {
         // 服务端控制字段：版本号由 DB 默认 0 起算，禁止客户端伪造
         record.setVersion(null);
+        record.setStatus(1);
         // 未选套餐/优惠券时保持原口径校验；选择后由计价引擎推导课时与金额
         boolean priced = record.getPackageId() != null
                 || (record.getPromotionCode() != null && !record.getPromotionCode().isBlank());
@@ -407,6 +408,141 @@ public class FinanceServiceImpl implements FinanceService {
             log.warn("操作日志写入失败，不影响缴费业务", e);
         }
 
+        return record;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
+    public PaymentRecord voidPayment(Long id, Long operatorId, String reason) {
+        PaymentRecord record = paymentRecordMapper.selectById(id);
+        if (record == null) throw new BusinessException(404, "缴费记录不存在");
+        // 幂等：已作废直接返回
+        if (Integer.valueOf(2).equals(record.getStatus())) {
+            return record;
+        }
+        if (record.getStatus() != null && !Integer.valueOf(1).equals(record.getStatus())) {
+            throw new BusinessException(409, "当前缴费状态不支持作废");
+        }
+        // 有效退费校验：待审核(1)/已通过(2) 均视为有效退费，已驳回(3)/已撤回(4) 不阻断
+        Long activeRefunds = refundRecordMapper.selectCount(new LambdaQueryWrapper<RefundRecord>()
+                .eq(RefundRecord::getPaymentRecordId, id)
+                .in(RefundRecord::getStatus, 1, 2));
+        if (activeRefunds != null && activeRefunds > 0) {
+            throw new BusinessException(409, "该笔收费存在待审核或已通过的退费，不能作废");
+        }
+        LessonAccount account = lessonAccountMapper.selectOne(new LambdaQueryWrapper<LessonAccount>()
+                .eq(LessonAccount::getStudentId, record.getStudentId())
+                .eq(LessonAccount::getCourseId, record.getCourseId()));
+        if (account == null) {
+            throw new BusinessException(409, "该学员不存在课时账户，无法作废");
+        }
+        BigDecimal lessonCount = record.getLessonCount() != null ? record.getLessonCount() : BigDecimal.ZERO;
+        BigDecimal before = account.getRemainingLessons() != null ? account.getRemainingLessons() : BigDecimal.ZERO;
+        if (before.compareTo(lessonCount) < 0) {
+            throw new BusinessException(409, "该笔课时已消耗，剩余课时不足回冲，不能作废");
+        }
+        LocalDateTime now = LocalDateTime.now();
+        // CAS：仅正常状态可作废
+        int updated = paymentRecordMapper.update(null, new LambdaUpdateWrapper<PaymentRecord>()
+                .eq(PaymentRecord::getId, id)
+                .and(w -> w.eq(PaymentRecord::getStatus, 1).or().isNull(PaymentRecord::getStatus))
+                .set(PaymentRecord::getStatus, 2)
+                .set(PaymentRecord::getVoidReason, reason)
+                .set(PaymentRecord::getVoidTime, now)
+                .set(PaymentRecord::getVoidOperatorId, operatorId));
+        if (updated == 0) {
+            PaymentRecord latest = paymentRecordMapper.selectById(id);
+            if (latest != null && Integer.valueOf(2).equals(latest.getStatus())) {
+                return latest;
+            }
+            throw new BusinessException(409, "缴费状态已变更，请刷新后重试");
+        }
+        // 回冲已加课时（remaining + total 同步扣减，version CAS 防并发）
+        int version = account.getVersion() == null ? 0 : account.getVersion();
+        int rows = lessonAccountMapper.update(null, new LambdaUpdateWrapper<LessonAccount>()
+                .eq(LessonAccount::getId, account.getId())
+                .eq(LessonAccount::getVersion, version)
+                .setSql("remaining_lessons = remaining_lessons - " + lessonCount.toPlainString()
+                        + ", total_lessons = total_lessons - " + lessonCount.toPlainString()
+                        + ", version = version + 1"));
+        if (rows == 0) {
+            throw new BusinessException(409, "课时账户更新冲突，请重试");
+        }
+        BigDecimal after = before.subtract(lessonCount);
+        LessonFlow flow = new LessonFlow();
+        flow.setAccountId(account.getId());
+        flow.setStudentId(record.getStudentId());
+        flow.setSourceType(1);
+        flow.setSourceId(record.getId());
+        flow.setChangeAmount(lessonCount.negate());
+        flow.setChangeType(2);
+        flow.setBeforeBalance(before);
+        flow.setAfterBalance(after);
+        flow.setRemark("收费作废回冲（原因：" + reason + "）");
+        lessonFlowMapper.insert(flow);
+
+        // 释放报名关联：该报名已无其他有效缴费时，从已缴费(3)回到待缴费(2)
+        Long validPayments = paymentRecordMapper.selectCount(new LambdaQueryWrapper<PaymentRecord>()
+                .eq(PaymentRecord::getEnrollmentId, record.getEnrollmentId())
+                .and(w -> w.eq(PaymentRecord::getStatus, 1).or().isNull(PaymentRecord::getStatus)));
+        if (validPayments == null || validPayments == 0) {
+            enrollmentMapper.update(null, new LambdaUpdateWrapper<Enrollment>()
+                    .eq(Enrollment::getId, record.getEnrollmentId())
+                    .eq(Enrollment::getStatus, 3)
+                    .set(Enrollment::getStatus, 2));
+        }
+
+        record.setStatus(2);
+        record.setVoidReason(reason);
+        record.setVoidTime(now);
+        record.setVoidOperatorId(operatorId);
+
+        // 审计留痕必须成功：失败回滚整个作废事务
+        operationLogService.logStrict("财务管理",
+                "作废收费（学员=" + nameResolver.getStudentName(record.getStudentId())
+                        + "，缴费id=" + id + "，金额=" + record.getAmount()
+                        + "，回冲课时=" + lessonCount.toPlainString()
+                        + "，原因=" + reason + "）",
+                "PAYMENT", id);
+        return record;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public RefundRecord withdrawRefund(Long id, Long parentUserId, String reason) {
+        RefundRecord record = refundRecordMapper.selectById(id);
+        if (record == null) throw new BusinessException(404, "退费记录不存在");
+        if (!Objects.equals(record.getApplicantId(), parentUserId)
+                || !"PARENT".equals(record.getApplicantRole())) {
+            throw new BusinessException(403, "无权撤回该退费申请");
+        }
+        if (Integer.valueOf(4).equals(record.getStatus())) {
+            return record;
+        }
+        if (!Integer.valueOf(1).equals(record.getStatus())) {
+            throw new BusinessException(409, "仅待审核的退费申请可撤回");
+        }
+        String remark = (reason == null || reason.isBlank())
+                ? "家长撤回退费申请" : "家长撤回退费申请：" + reason;
+        int updated = refundRecordMapper.update(null, new LambdaUpdateWrapper<RefundRecord>()
+                .eq(RefundRecord::getId, id)
+                .eq(RefundRecord::getStatus, 1)
+                .set(RefundRecord::getStatus, 4)
+                .set(RefundRecord::getAuditRemark, remark));
+        if (updated == 0) {
+            RefundRecord latest = refundRecordMapper.selectById(id);
+            if (latest != null && Integer.valueOf(4).equals(latest.getStatus())) {
+                return latest;
+            }
+            throw new BusinessException(409, "退费申请状态已变更，请刷新后重试");
+        }
+        record.setStatus(4);
+        record.setAuditRemark(remark);
+        operationLogService.logStrict("财务管理",
+                "家长撤回退费申请（学员=" + nameResolver.getStudentName(record.getStudentId())
+                        + "，退费id=" + id + "，原因=" + (reason == null || reason.isBlank() ? "未填写" : reason) + "）",
+                "REFUND", id);
         return record;
     }
 

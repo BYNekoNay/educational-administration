@@ -70,9 +70,25 @@ public class FinanceController {
         return Result.success(financeService.createPayment(record));
     }
 
-    @GetMapping("/refunds")
+    /** 收费作废/冲正：回冲课时并释放报名，原因必填；已作废重复调用幂等。 */
+    @PostMapping("/payments/{id}/void")
     @RequireRole({"SUPER_ADMIN", "FINANCE"})
-    public Result<PageResult<RefundRecord>> listRefunds(PageQuery query,
+    @RequirePermission({"menu:payment"})
+    public Result<PaymentRecord> voidPayment(@PathVariable Long id,
+                                             @RequestBody(required = false) Map<String, Object> body) {
+        Object reasonObj = body != null ? body.get("reason") : null;
+        String reason = reasonObj != null ? reasonObj.toString().trim() : null;
+        if (reason == null || reason.isEmpty()) {
+            throw new BusinessException(400, "作废原因不能为空");
+        }
+        if (reason.length() > 200) {
+            throw new BusinessException(400, "作废原因不能超过200字");
+        }
+        return Result.success(financeService.voidPayment(id, CurrentUserHolder.get().getUserId(), reason));
+    }
+
+    @GetMapping("/refunds")
+    @RequireRole({"SUPER_ADMIN", "FINANCE"})    public Result<PageResult<RefundRecord>> listRefunds(PageQuery query,
             @RequestParam(required = false) Integer status,
             @RequestParam(required = false) String startDate,
             @RequestParam(required = false) String endDate) {

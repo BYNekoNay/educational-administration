@@ -44,6 +44,7 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
     private final com.pzhu.eduadmin.modules.course.mapper.ClassGroupMapper classGroupMapper;
     private final com.pzhu.eduadmin.modules.finance.mapper.LessonAccountMapper lessonAccountMapper;
     private final com.pzhu.eduadmin.modules.finance.mapper.LessonFlowMapper lessonFlowMapper;
+    private final com.pzhu.eduadmin.modules.statistics.service.OperationLogService operationLogService;
 
     @Override
     public List<LeaveRequest> getByParent(Long parentUserId, Long studentId) {
@@ -303,14 +304,18 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
     public LeaveRequest auditByTeacher(Long id, Integer status, Long auditUserId, String remark) {
         LeaveRequest lr = leaveRequestMapper.selectById(id);
         if (lr == null) throw new BusinessException(404, "请假记录不存在");
+        assertTeacherAuthorized(lr, auditUserId);
+        return audit(id, status, auditUserId, remark);
+    }
 
-        // 校验教师是否有权审批该学员的请假申请
+    /** 校验教师是否有权审批/撤销该学员的请假申请（课次归属或班级链路） */
+    private void assertTeacherAuthorized(LeaveRequest lr, Long teacherId) {
         boolean authorized = false;
 
         // 快速路径：如果 scheduleId 已填充（已审批过的记录），直接校验课次归属
         if (lr.getScheduleId() != null) {
             ScheduleLesson lesson = scheduleLessonMapper.selectById(lr.getScheduleId());
-            if (lesson != null && auditUserId.equals(lesson.getTeacherId())) {
+            if (lesson != null && teacherId.equals(lesson.getTeacherId())) {
                 authorized = true;
             }
         }
@@ -329,7 +334,7 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
                 Long matchCount = scheduleLessonMapper.selectCount(
                         new LambdaQueryWrapper<ScheduleLesson>()
                                 .in(ScheduleLesson::getClassId, classIds)
-                                .eq(ScheduleLesson::getTeacherId, auditUserId)
+                                .eq(ScheduleLesson::getTeacherId, teacherId)
                                 .eq(ScheduleLesson::getLessonDate, lr.getLessonDate())
                                 .in(ScheduleLesson::getStatus, 1, 2));
                 if (matchCount != null && matchCount > 0) {
@@ -341,8 +346,169 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
         if (!authorized) {
             throw new BusinessException(403, "该学员不属于您的班级，无法审批");
         }
+    }
 
-        return audit(id, status, auditUserId, remark);
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public LeaveRequest revokeApproval(Long id, Long operatorId, String reason) {
+        LeaveRequest lr = leaveRequestMapper.selectById(id);
+        if (lr == null) throw new BusinessException(404, "请假记录不存在");
+        if (lr.getStatus() != null && lr.getStatus() == 1) {
+            return lr; // 幂等：已回退到待审批
+        }
+        if (lr.getStatus() == null || lr.getStatus() != 2) {
+            throw new BusinessException(409, "仅已通过的请假可撤销审批");
+        }
+        if (!StringUtils.hasText(reason)) {
+            throw new BusinessException(400, "撤销原因不能为空");
+        }
+        int updated = leaveRequestMapper.update(null,
+                new LambdaUpdateWrapper<LeaveRequest>()
+                        .eq(LeaveRequest::getId, id)
+                        .eq(LeaveRequest::getStatus, 2)
+                        .set(LeaveRequest::getStatus, 1)
+                        .set(LeaveRequest::getAuditUserId, null)
+                        .set(LeaveRequest::getAuditRemark, null));
+        if (updated == 0) {
+            LeaveRequest latest = leaveRequestMapper.selectById(id);
+            if (latest != null && latest.getStatus() != null && latest.getStatus() == 1) {
+                return latest;
+            }
+            throw new BusinessException(409, "请假状态已变更，请刷新后重试");
+        }
+        // 恢复考勤为未录 + 反向扣回审批时回冲的课时
+        restoreLeaveAttendance(lr);
+
+        lr.setStatus(1);
+        lr.setAuditUserId(null);
+        lr.setAuditRemark(null);
+        operationLogService.logStrict("考勤管理",
+                "撤销请假审批（学员id=" + lr.getStudentId() + "，请假id=" + id + "，已通过→待审核，原因=" + reason + "）",
+                "LEAVE_REQUEST", id);
+        return lr;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public LeaveRequest revokeApprovalByTeacher(Long id, Long teacherId, String reason) {
+        LeaveRequest lr = leaveRequestMapper.selectById(id);
+        if (lr == null) throw new BusinessException(404, "请假记录不存在");
+        assertTeacherAuthorized(lr, teacherId);
+        return revokeApproval(id, teacherId, reason);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public LeaveRequest withdrawByParent(Long id, Long parentUserId, String reason) {
+        LeaveRequest lr = leaveRequestMapper.selectById(id);
+        if (lr == null) throw new BusinessException(404, "请假记录不存在");
+        if (!java.util.Objects.equals(lr.getParentUserId(), parentUserId)) {
+            throw new BusinessException(403, "无权撤回该请假申请");
+        }
+        if (lr.getStatus() != null && lr.getStatus() == 4) {
+            return lr; // 幂等
+        }
+        if (lr.getStatus() == null || lr.getStatus() != 1) {
+            throw new BusinessException(409, "仅待审批的请假申请可撤回");
+        }
+        String remark = StringUtils.hasText(reason) ? "家长撤回请假申请：" + reason : "家长撤回请假申请";
+        int updated = leaveRequestMapper.update(null,
+                new LambdaUpdateWrapper<LeaveRequest>()
+                        .eq(LeaveRequest::getId, id)
+                        .eq(LeaveRequest::getStatus, 1)
+                        .set(LeaveRequest::getStatus, 4)
+                        .set(LeaveRequest::getAuditRemark, remark));
+        if (updated == 0) {
+            LeaveRequest latest = leaveRequestMapper.selectById(id);
+            if (latest != null && latest.getStatus() != null && latest.getStatus() == 4) {
+                return latest;
+            }
+            throw new BusinessException(409, "请假状态已变更，请刷新后重试");
+        }
+        lr.setStatus(4);
+        lr.setAuditRemark(remark);
+        operationLogService.logStrict("考勤管理",
+                "家长撤回请假申请（学员id=" + lr.getStudentId() + "，请假id=" + id
+                        + "，待审批→已撤回，原因=" + (StringUtils.hasText(reason) ? reason : "未填写") + "）",
+                "LEAVE_REQUEST", id);
+        return lr;
+    }
+
+    /**
+     * 撤销请假审批时：删除审批生成的请假考勤（恢复为未录），并扣回审批时回冲的课时。
+     */
+    private void restoreLeaveAttendance(LeaveRequest lr) {
+        List<ClassStudent> enrollments = classStudentMapper.selectList(
+                new LambdaQueryWrapper<ClassStudent>()
+                        .eq(ClassStudent::getStudentId, lr.getStudentId())
+                        .eq(ClassStudent::getStatus, 1));
+        if (enrollments.isEmpty()) return;
+        List<Long> classIds = enrollments.stream().map(ClassStudent::getClassId).toList();
+        List<ScheduleLesson> lessons = scheduleLessonMapper.selectList(
+                new LambdaQueryWrapper<ScheduleLesson>()
+                        .in(ScheduleLesson::getClassId, classIds)
+                        .eq(ScheduleLesson::getLessonDate, lr.getLessonDate())
+                        .in(ScheduleLesson::getStatus, 1, 2));
+        for (ScheduleLesson lesson : lessons) {
+            Attendance attendance = attendanceMapper.selectOne(
+                    new LambdaQueryWrapper<Attendance>()
+                            .eq(Attendance::getLessonId, lesson.getId())
+                            .eq(Attendance::getStudentId, lr.getStudentId()));
+            if (attendance == null || attendance.getStatus() == null || attendance.getStatus() != 3) {
+                continue;
+            }
+            // 统计审批时回冲的课时流水（sourceType=3 考勤，sourceId=考勤id）
+            List<com.pzhu.eduadmin.modules.finance.entity.LessonFlow> flows = lessonFlowMapper.selectList(
+                    new LambdaQueryWrapper<com.pzhu.eduadmin.modules.finance.entity.LessonFlow>()
+                            .eq(com.pzhu.eduadmin.modules.finance.entity.LessonFlow::getSourceType, 3)
+                            .eq(com.pzhu.eduadmin.modules.finance.entity.LessonFlow::getSourceId, attendance.getId())
+                            .eq(com.pzhu.eduadmin.modules.finance.entity.LessonFlow::getChangeType, 1)
+                            .likeRight(com.pzhu.eduadmin.modules.finance.entity.LessonFlow::getRemark, "请假审批回冲"));
+            BigDecimal refunded = flows.stream()
+                    .map(com.pzhu.eduadmin.modules.finance.entity.LessonFlow::getChangeAmount)
+                    .filter(java.util.Objects::nonNull)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+            if (refunded.compareTo(BigDecimal.ZERO) > 0) {
+                Long courseId = classGroupMapper.selectCourseIdByIdIncludeDeleted(lesson.getClassId());
+                if (courseId == null) {
+                    throw new BusinessException(409, "课次班级不存在，无法撤销请假审批");
+                }
+                com.pzhu.eduadmin.modules.finance.entity.LessonAccount account = lessonAccountMapper.selectOne(
+                        new LambdaQueryWrapper<com.pzhu.eduadmin.modules.finance.entity.LessonAccount>()
+                                .eq(com.pzhu.eduadmin.modules.finance.entity.LessonAccount::getStudentId, lr.getStudentId())
+                                .eq(com.pzhu.eduadmin.modules.finance.entity.LessonAccount::getCourseId, courseId));
+                if (account == null) {
+                    throw new BusinessException(409, "课时账户不存在，无法撤销请假审批");
+                }
+                BigDecimal before = account.getRemainingLessons();
+                if (before == null || before.compareTo(refunded) < 0) {
+                    throw new BusinessException(409, "剩余课时不足，无法撤销请假审批");
+                }
+                BigDecimal after = before.subtract(refunded);
+                int rows = lessonAccountMapper.update(null,
+                        new LambdaUpdateWrapper<com.pzhu.eduadmin.modules.finance.entity.LessonAccount>()
+                                .eq(com.pzhu.eduadmin.modules.finance.entity.LessonAccount::getId, account.getId())
+                                .eq(com.pzhu.eduadmin.modules.finance.entity.LessonAccount::getVersion, account.getVersion())
+                                .set(com.pzhu.eduadmin.modules.finance.entity.LessonAccount::getRemainingLessons, after)
+                                .set(com.pzhu.eduadmin.modules.finance.entity.LessonAccount::getVersion, account.getVersion() + 1));
+                if (rows == 0) throw new BusinessException(409, "课时账户更新冲突，请重试");
+
+                com.pzhu.eduadmin.modules.finance.entity.LessonFlow out = new com.pzhu.eduadmin.modules.finance.entity.LessonFlow();
+                out.setAccountId(account.getId());
+                out.setStudentId(lr.getStudentId());
+                out.setLessonId(lesson.getId());
+                out.setSourceType(3);
+                out.setSourceId(attendance.getId());
+                out.setChangeAmount(refunded.negate());
+                out.setChangeType(2);
+                out.setBeforeBalance(before);
+                out.setAfterBalance(after);
+                out.setRemark("撤销请假审批扣回课时");
+                lessonFlowMapper.insert(out);
+            }
+            // 恢复为未录：删除审批生成的请假考勤
+            attendanceMapper.deleteById(attendance.getId());
+        }
     }
 
     /** 填充请假记录的关联名称 */

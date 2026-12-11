@@ -32,6 +32,7 @@
         <el-option :value="1" label="待审核" />
         <el-option :value="2" label="已通过" />
         <el-option :value="3" label="已驳回" />
+        <el-option :value="4" label="已撤回" />
       </el-select>
       <el-date-picker
         v-model="dateRange"
@@ -55,8 +56,8 @@
       <el-table-column prop="lessonCount" label="课时数" width="80" />
       <el-table-column prop="status" label="状态" width="90" sortable="custom">
         <template #default="{ row }">
-          <el-tag :type="row.status === 1 ? 'warning' : row.status === 2 ? 'success' : 'danger'" size="small">
-            {{ row.status === 1 ? '待审核' : row.status === 2 ? '已通过' : '已拒绝' }}
+          <el-tag :type="row.status === 1 ? 'warning' : row.status === 2 ? 'success' : row.status === 4 ? 'info' : 'danger'" size="small">
+            {{ row.status === 1 ? '待审核' : row.status === 2 ? '已通过' : row.status === 4 ? '已撤回' : '已拒绝' }}
           </el-tag>
         </template>
       </el-table-column>
@@ -146,7 +147,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import type { Enrollment, PaymentRecord, RefundRecord, Student } from '@/types'
 
 // 按钮级权限：仅持有退费菜单权限的角色可见行内审核按钮（防御性隐藏，避免点击后 403）
-const canRefund = computed(() => useAuthStore().hasPermission('menu:refund'))
+const canRefund = computed(() => useAuthStore().canWrite('menu:refund'))
 
 const keyword = ref(''), sortField = ref(''), sortOrder = ref('')
 const statusFilter = ref<number | undefined>(undefined)

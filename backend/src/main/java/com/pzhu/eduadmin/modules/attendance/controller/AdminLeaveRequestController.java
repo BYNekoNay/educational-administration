@@ -44,4 +44,20 @@ public class AdminLeaveRequestController {
         parentNotifyService.notifyLeaveAudit(audited);
         return Result.success(audited);
     }
+
+    @PutMapping("/leave-requests/{id}/revoke")
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    public Result<LeaveRequest> revoke(@PathVariable Long id,
+                                       @RequestBody(required = false) java.util.Map<String, Object> body) {
+        Object reasonObj = body != null ? body.get("reason") : null;
+        String reason = reasonObj != null ? reasonObj.toString().trim() : null;
+        if (reason == null || reason.isEmpty()) {
+            throw new BusinessException(400, "撤销原因不能为空");
+        }
+        if (reason.length() > 200) {
+            throw new BusinessException(400, "撤销原因不能超过200字");
+        }
+        LoginUser loginUser = CurrentUserHolder.get();
+        return Result.success(leaveRequestService.revokeApproval(id, loginUser.getUserId(), reason));
+    }
 }

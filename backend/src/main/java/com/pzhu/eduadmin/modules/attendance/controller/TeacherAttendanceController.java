@@ -174,6 +174,22 @@ public class TeacherAttendanceController {
                 (int) query.getPageNum(), (int) query.getPageSize())));
     }
 
+    @PutMapping("/leave-requests/{id}/revoke")
+    @RequireRole({"TEACHER"})
+    public Result<LeaveRequest> revokeLeaveRequest(@PathVariable Long id,
+                                                  @RequestBody(required = false) Map<String, Object> body) {
+        Object reasonObj = body != null ? body.get("reason") : null;
+        String reason = reasonObj != null ? reasonObj.toString().trim() : null;
+        if (reason == null || reason.isEmpty()) {
+            throw new com.pzhu.eduadmin.common.BusinessException(400, "撤销原因不能为空");
+        }
+        if (reason.length() > 200) {
+            throw new com.pzhu.eduadmin.common.BusinessException(400, "撤销原因不能超过200字");
+        }
+        return Result.success(leaveRequestService.revokeApprovalByTeacher(id,
+                CurrentUserHolder.get().getUserId(), reason));
+    }
+
     @PutMapping("/leave-requests/{id}/audit")
     @RequireRole({"TEACHER", "SUPER_ADMIN", "EDU_ADMIN"})
     public Result<LeaveRequest> auditLeaveRequest(@PathVariable Long id,

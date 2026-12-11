@@ -29,4 +29,10 @@ public interface OperationLogService {
      */
     void logAs(Long operatorId, String operatorName, String module, String operation,
                String targetType, Long targetId);
+
+    /**
+     * 严格写入：写入失败直接抛出，使业务事务回滚。
+     * <p>用于「回正」类动作（作废/撤销）等必须留痕的场景，避免只改状态不留痕。</p>
+     */
+    void logStrict(String module, String operation, String targetType, Long targetId);
 }

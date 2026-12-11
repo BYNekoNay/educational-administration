@@ -61,6 +61,7 @@ public class MakeupServiceImpl implements MakeupService {
     private final ClassStudentMapper classStudentMapper;
     private final ParentStudentMapper parentStudentMapper;
     private final EntityNameResolver nameResolver;
+    private final com.pzhu.eduadmin.modules.statistics.service.OperationLogService operationLogService;
 
     /** 补课完成后写入到课记录（不扣课时），纳入家长考勤/出勤率/画像；测试环境可缺省。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -229,6 +230,48 @@ public class MakeupServiceImpl implements MakeupService {
         makeup.setStatus(STATUS_COMPLETED);
         makeup.setCompletedAt(LocalDateTime.now());
         makeup.setCompletedBy(operatorId);
+        return toVOs(List.of(makeup)).get(0);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public MakeupVO revokeComplete(Long id, Long operatorId, String reason) {
+        MakeupLesson makeup = requireMakeup(id);
+        if (makeup.getStatus() != null && makeup.getStatus() == STATUS_PENDING) {
+            return toVOs(List.of(makeup)).get(0); // 幂等
+        }
+        if (makeup.getStatus() == null || makeup.getStatus() != STATUS_COMPLETED) {
+            throw new BusinessException(409, "仅已完成的补课可撤销完成");
+        }
+        // 唯一键 uk_leave_active(leave_request_id, status) 保证同一请假只有一条待补课；
+        // 若已存在待补课安排，回退会与其冲突，这里给出明确业务提示。
+        Long pendingSiblings = makeupLessonMapper.selectCount(new LambdaQueryWrapper<MakeupLesson>()
+                .eq(MakeupLesson::getLeaveRequestId, makeup.getLeaveRequestId())
+                .eq(MakeupLesson::getStatus, STATUS_PENDING)
+                .ne(MakeupLesson::getId, id));
+        if (pendingSiblings != null && pendingSiblings > 0) {
+            throw new BusinessException(409, "该请假已存在待补课安排，请先处理待补课记录后再撤销");
+        }
+        int updated = makeupLessonMapper.update(null, new LambdaUpdateWrapper<MakeupLesson>()
+                .eq(MakeupLesson::getId, id)
+                .eq(MakeupLesson::getStatus, STATUS_COMPLETED)
+                .set(MakeupLesson::getStatus, STATUS_PENDING)
+                .set(MakeupLesson::getCompletedAt, null)
+                .set(MakeupLesson::getCompletedBy, null));
+        if (updated == 0) {
+            MakeupLesson latest = makeupLessonMapper.selectById(id);
+            if (latest != null && latest.getStatus() != null && latest.getStatus() == STATUS_PENDING) {
+                return toVOs(List.of(latest)).get(0);
+            }
+            throw new BusinessException(409, "补课状态已变更，请刷新后重试");
+        }
+        makeup.setStatus(STATUS_PENDING);
+        makeup.setCompletedAt(null);
+        makeup.setCompletedBy(null);
+        operationLogService.logStrict("学员管理",
+                "撤销补课完成（学员=" + nameResolver.getStudentName(makeup.getStudentId())
+                        + "，补课id=" + id + "，已完成→待补课，原因=" + reason + "）",
+                "MAKEUP", id);
         return toVOs(List.of(makeup)).get(0);
     }
 

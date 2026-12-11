@@ -48,6 +48,8 @@ public class CertificateVerifyService {
             List<ExamSignup> matches = examSignupMapper.selectList(new LambdaQueryWrapper<ExamSignup>()
                     .eq(ExamSignup::getCertificateNo, normalized)
                     .eq(ExamSignup::getStatus, STATUS_ISSUED)
+                    .and(w -> w.isNull(ExamSignup::getCertificateStatus)
+                            .or().ne(ExamSignup::getCertificateStatus, 2))
                     .orderByDesc(ExamSignup::getCertificateIssuedAt)
                     .orderByDesc(ExamSignup::getId)
                     .last("LIMIT 1"));

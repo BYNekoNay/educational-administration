@@ -32,6 +32,12 @@ public interface TeacherAdminService {
     void resign(Long teacherId, LocalDate leaveDate);
 
     /**
+     * 撤销教师离职：清离职日、恢复在职与账号可用状态、version+1 使旧 token 失效。
+     * 原因必填；重复撤销按幂等返回。
+     */
+    void restoreResignation(Long teacherId, String reason);
+
+    /**
      * 更新教师公开档案（简介/头像/教龄/学历资质/教学风格/荣誉/是否对外展示）。
      * <p>头像若为受保护文件，会同步回填 file_asset 归属，供家长端读取。
      */

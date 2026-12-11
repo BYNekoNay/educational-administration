@@ -104,7 +104,8 @@ abstract class IntegrationTestSupport {
             "class_student", "schedule_lesson", "enrollment", "class_group", "course",
             "student", "parent_student", "user", "classroom", "room_booking", "period",
             "operation_log", "notification", "salary_adjustment", "teacher_salary", "salary_rule",
-            "enrollment_contract", "exam_signup", "exam_level", "lesson_evaluation", "schedule_share",
+            "enrollment_contract", "exam_signup", "exam_level", "leave_request", "makeup_lesson",
+            "lesson_evaluation", "schedule_share",
             "schedule_template_item", "schedule_template", "file_asset",
             "class_moment", "student_growth_report", "homework_submission", "homework");
 

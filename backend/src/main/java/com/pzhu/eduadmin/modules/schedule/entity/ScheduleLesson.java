@@ -29,6 +29,9 @@ public class ScheduleLesson {
 
     private Integer status;
 
+    /** 结课时间（V38；撤销结课时清空） */
+    private LocalDateTime completeTime;
+
     /** 结课考勤待补录：0-否 1-是 */
     private Integer attendancePending;
 

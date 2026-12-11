@@ -58,6 +58,18 @@ public class ParentLeaveRequestController {
         return Result.success(leaveRequestService.getByParent(parentUserId, studentId));
     }
 
+    @PostMapping("/leave-requests/{id}/withdraw")
+    public Result<LeaveRequest> withdraw(@PathVariable Long id,
+                                         @RequestBody(required = false) java.util.Map<String, Object> body) {
+        Object reasonObj = body != null ? body.get("reason") : null;
+        String reason = reasonObj != null ? reasonObj.toString().trim() : null;
+        if (reason != null && reason.length() > 200) {
+            throw new BusinessException(400, "撤回原因不能超过200字");
+        }
+        Long parentUserId = CurrentUserHolder.get().getUserId();
+        return Result.success(leaveRequestService.withdrawByParent(id, parentUserId, reason));
+    }
+
     private void checkParentBinding(Long parentUserId, Long studentId) {
         Long count = parentStudentMapper.selectCount(
                 new LambdaQueryWrapper<ParentStudent>()

@@ -87,7 +87,9 @@ public class ParentRefundController {
 
         // 取缴费金额和剩余课时
         List<PaymentRecord> payments = paymentRecordMapper.selectList(
-                new LambdaQueryWrapper<PaymentRecord>().in(PaymentRecord::getEnrollmentId, enrollmentIds));
+                new LambdaQueryWrapper<PaymentRecord>()
+                        .in(PaymentRecord::getEnrollmentId, enrollmentIds)
+                        .ne(PaymentRecord::getStatus, 2));
         Map<Long, BigDecimal> paidMap = new HashMap<>();
         for (PaymentRecord p : payments) {
             paidMap.merge(p.getEnrollmentId(), p.getAmount() != null ? p.getAmount() : BigDecimal.ZERO, BigDecimal::add);
@@ -182,6 +184,21 @@ public class ParentRefundController {
     }
 
     /**
+     * 家长撤回本人待审核退费申请（status 1→4），幂等。
+     */
+    @PostMapping("/refunds/{id}/withdraw")
+    public Result<RefundRecord> withdraw(@PathVariable Long id,
+                                         @RequestBody(required = false) Map<String, Object> body) {
+        Long parentUserId = CurrentUserHolder.get().getUserId();
+        Object reasonObj = body != null ? body.get("reason") : null;
+        String reason = reasonObj != null ? reasonObj.toString().trim() : null;
+        if (reason != null && reason.length() > 200) {
+            throw new BusinessException(400, "撤回原因不能超过200字");
+        }
+        return Result.success(financeService.withdrawRefund(id, parentUserId, reason));
+    }
+
+    /**
      * 家长查看自己的退费记录
      */
     @GetMapping("/refunds")
@@ -239,6 +256,8 @@ public class ParentRefundController {
             m.put("amount", r.getAmount());
             m.put("lessonCount", r.getLessonCount());
             m.put("status", r.getStatus());
+            m.put("auditRemark", r.getAuditRemark());
+            m.put("auditTime", r.getAuditTime());
             m.put("createTime", r.getCreateTime());
             Enrollment enr = enrollmentMap.get(r.getEnrollmentId());
             if (enr != null) {

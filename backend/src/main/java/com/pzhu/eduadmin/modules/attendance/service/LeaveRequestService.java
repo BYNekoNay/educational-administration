@@ -25,4 +25,16 @@ public interface LeaveRequestService {
 
     /** 教师审批请假（直接确认或拒绝本人课次的请假） */
     LeaveRequest auditByTeacher(Long id, Integer status, Long auditUserId, String remark);
+
+    /**
+     * 撤销请假审批（status 2→1）：恢复对应考勤为未录、反向扣回审批时回冲的课时，写审计。
+     * 需校验非空原因；重复撤销按幂等返回。
+     */
+    LeaveRequest revokeApproval(Long id, Long operatorId, String reason);
+
+    /** 教师撤销本人课次的请假审批，先校验课次归属。 */
+    LeaveRequest revokeApprovalByTeacher(Long id, Long teacherId, String reason);
+
+    /** 家长撤回本人待审批请假申请（status 1→4），幂等。 */
+    LeaveRequest withdrawByParent(Long id, Long parentUserId, String reason);
 }

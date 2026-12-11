@@ -284,6 +284,45 @@ public class ExamServiceImpl implements ExamService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public ExamSignup revokeCertificate(Long signupId, String reason) {
+        ExamSignup existing = examSignupMapper.selectById(signupId);
+        if (existing == null) {
+            throw new BusinessException(404, "报名记录不存在");
+        }
+        if (Integer.valueOf(2).equals(existing.getCertificateStatus())) {
+            return existing; // 幂等：已撤销
+        }
+        if (!Integer.valueOf(3).equals(existing.getStatus())) {
+            throw new BusinessException(409, "仅已发证的报名可撤销发证");
+        }
+        int updated = examSignupMapper.update(null, new LambdaUpdateWrapper<ExamSignup>()
+                .eq(ExamSignup::getId, signupId)
+                .eq(ExamSignup::getStatus, 3)
+                .set(ExamSignup::getStatus, 2)
+                .set(ExamSignup::getCertificateStatus, 2)
+                .set(ExamSignup::getUpdateTime, LocalDateTime.now()));
+        if (updated == 0) {
+            ExamSignup latest = examSignupMapper.selectById(signupId);
+            if (latest != null && Integer.valueOf(2).equals(latest.getCertificateStatus())) {
+                return latest;
+            }
+            throw new BusinessException(409, "报名状态已变更，请刷新后重试");
+        }
+        existing.setStatus(2);
+        existing.setCertificateStatus(2);
+        // selectById 不带学员姓名（仅在列表 enrich 时回填），审计前单独取一次，避免记录成“学员=null”
+        Student student = studentMapper.selectById(existing.getStudentId());
+        String studentName = student != null ? student.getName() : ("id=" + existing.getStudentId());
+        operationLogService.logStrict("考级管理",
+                "撤销发证（学员=" + studentName + "，报名id=" + signupId
+                        + "，证书编号=" + existing.getCertificateNo()
+                        + "，已发证→已考试，原因=" + reason + "）",
+                "EXAM_SIGNUP", signupId);
+        return existing;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public ExamSignup issueCertificate(Long signupId, String certificateNo, String certificateFileUrl) {
         ExamSignup existing = examSignupMapper.selectById(signupId);
         if (existing == null) {
@@ -304,6 +343,7 @@ public class ExamServiceImpl implements ExamService {
                 .eq(ExamSignup::getId, signupId)
                 .eq(ExamSignup::getStatus, current)
                 .set(ExamSignup::getStatus, 3)
+                .set(ExamSignup::getCertificateStatus, 1)
                 .set(ExamSignup::getCertificateIssuedAt, LocalDateTime.now())
                 .set(ExamSignup::getUpdateTime, LocalDateTime.now());
         if (hasNo) {

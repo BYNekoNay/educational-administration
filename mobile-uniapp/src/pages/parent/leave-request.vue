@@ -53,6 +53,9 @@
             <text class="tag" :class="statusClass(item.status)">{{ statusText(item.status) }}</text>
           </view>
           <text class="record-reason">{{ truncate(item.reason, 40) }}</text>
+          <view v-if="Number(item.status) === 1" class="record-actions">
+            <text class="revoke-link" @click="withdraw(item)">撤回申请</text>
+          </view>
         </view>
       </view>
     </view>
@@ -132,11 +135,36 @@ function onDateChange(e) {
 }
 
 function statusText(s) {
-  return { 1: '待审核', 2: '已通过', 3: '已拒绝' }[s] || '未知'
+  return { 1: '待审核', 2: '已通过', 3: '已拒绝', 4: '已撤回' }[s] || '未知'
 }
 
 function statusClass(s) {
-  return { 1: 'tag-warning', 2: 'tag-success', 3: 'tag-danger' }[s] || 'tag-muted'
+  return { 1: 'tag-warning', 2: 'tag-success', 3: 'tag-danger', 4: 'tag-muted' }[s] || 'tag-muted'
+}
+
+/** 家长撤回待审批请假（仅本人、仅待审核） */
+async function withdraw(item) {
+  const res = await new Promise((resolve) => {
+    uni.showModal({
+      title: '撤回请假申请',
+      content: '撤回后该申请将关闭，如需请假可重新提交。',
+      confirmText: '确认撤回',
+      success: resolve,
+      fail: () => resolve({ confirm: false }),
+    })
+  })
+  if (!res.confirm) return
+  try {
+    await api({
+      url: `/api/parent/leave-requests/${item.id}/withdraw`,
+      method: 'POST',
+      data: {},
+    })
+    uni.showToast({ title: '已撤回', icon: 'success' })
+    fetchRecords()
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '撤回失败'), icon: 'none' })
+  }
 }
 
 function truncate(str, len) {
@@ -275,5 +303,17 @@ onMounted(() => { fetchRecords(); fetchMakeups() })
   color: #8C7E74;
   display: block;
   line-height: 1.5;
+}
+.record-actions {
+  margin-top: 8rpx;
+  display: flex;
+  justify-content: flex-end;
+}
+.revoke-link {
+  min-height: 88rpx;
+  line-height: 88rpx;
+  padding: 0 16rpx;
+  font-size: 24rpx;
+  color: #DC2626;
 }
 </style>

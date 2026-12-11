@@ -9,6 +9,8 @@ import com.pzhu.eduadmin.modules.attendance.mapper.AttendanceMapper;
 import com.pzhu.eduadmin.modules.course.entity.ClassStudent;
 import com.pzhu.eduadmin.modules.course.mapper.ClassStudentMapper;
 import com.pzhu.eduadmin.modules.notification.service.ReminderService;
+import com.pzhu.eduadmin.modules.salary.entity.TeacherSalary;
+import com.pzhu.eduadmin.modules.salary.mapper.TeacherSalaryMapper;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
 import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
 import com.pzhu.eduadmin.modules.statistics.service.OperationLogService;
@@ -56,6 +58,7 @@ public class LessonCompletionService {
     private final ClassStudentMapper classStudentMapper;
     private final AttendanceMapper attendanceMapper;
     private final StudentMapper studentMapper;
+    private final TeacherSalaryMapper teacherSalaryMapper;
 
     /** 提醒服务为可选依赖，便于单测；生产由 Spring 注入。 */
     @Autowired(required = false)
@@ -82,7 +85,8 @@ public class LessonCompletionService {
                         new LambdaUpdateWrapper<ScheduleLesson>()
                                 .eq(ScheduleLesson::getId, lesson.getId())
                                 .eq(ScheduleLesson::getStatus, 1)
-                                .set(ScheduleLesson::getStatus, 2));
+                                .set(ScheduleLesson::getStatus, 2)
+                                .set(ScheduleLesson::getCompleteTime, LocalDateTime.now()));
                 if (rows > 0) {
                     updated++;
                     lesson.setStatus(2);
@@ -125,7 +129,8 @@ public class LessonCompletionService {
                 new LambdaUpdateWrapper<ScheduleLesson>()
                         .eq(ScheduleLesson::getId, lessonId)
                         .eq(ScheduleLesson::getStatus, 1)
-                        .set(ScheduleLesson::getStatus, 2));
+                        .set(ScheduleLesson::getStatus, 2)
+                        .set(ScheduleLesson::getCompleteTime, LocalDateTime.now()));
         if (updated == 0) {
             ScheduleLesson latest = scheduleLessonMapper.selectById(lessonId);
             if (latest != null && Integer.valueOf(2).equals(latest.getStatus())) {
@@ -145,6 +150,58 @@ public class LessonCompletionService {
         } catch (Exception e) {
             log.warn("结课考勤待补录评估失败, lessonId={}", lessonId, e);
         }
+        return lesson;
+    }
+
+    /**
+     * 撤销结课：已完成(2) → 待上课(1)，清空结课时间，允许重新录入考勤。
+     * 该课次所属月份薪资已确认(2)/已发放(3) 时拒绝，避免结课口径被事后改写。
+     * 已回退到待上课时按幂等返回。
+     */
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
+    public ScheduleLesson revokeComplete(Long lessonId, Long operatorId, String reason) {
+        ScheduleLesson lesson = scheduleLessonMapper.selectById(lessonId);
+        if (lesson == null) {
+            throw new BusinessException(404, "课次不存在或已删除");
+        }
+        if (Integer.valueOf(1).equals(lesson.getStatus())) {
+            return lesson; // 幂等
+        }
+        if (!Integer.valueOf(2).equals(lesson.getStatus())) {
+            throw new BusinessException(409, "仅已完成的课次可撤销结课");
+        }
+        if (lesson.getTeacherId() != null && lesson.getLessonDate() != null) {
+            String month = lesson.getLessonDate().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM"));
+            Long confirmed = teacherSalaryMapper.selectCount(
+                    new LambdaQueryWrapper<TeacherSalary>()
+                            .eq(TeacherSalary::getTeacherId, lesson.getTeacherId())
+                            .eq(TeacherSalary::getSalaryMonth, month)
+                            .in(TeacherSalary::getStatus, 2, 3));
+            if (confirmed != null && confirmed > 0) {
+                throw new BusinessException(409, "该课次所在月份薪资已确认/发放，无法撤销结课");
+            }
+        }
+        int updated = scheduleLessonMapper.update(null,
+                new LambdaUpdateWrapper<ScheduleLesson>()
+                        .eq(ScheduleLesson::getId, lessonId)
+                        .eq(ScheduleLesson::getStatus, 2)
+                        .set(ScheduleLesson::getStatus, 1)
+                        .set(ScheduleLesson::getCompleteTime, null)
+                        .set(ScheduleLesson::getAttendancePending, 0));
+        if (updated == 0) {
+            ScheduleLesson latest = scheduleLessonMapper.selectById(lessonId);
+            if (latest != null && Integer.valueOf(1).equals(latest.getStatus())) {
+                return latest;
+            }
+            throw new BusinessException(409, "课次状态已变更，请刷新后重试");
+        }
+        lesson.setStatus(1);
+        lesson.setCompleteTime(null);
+        lesson.setAttendancePending(0);
+        operationLogService.logStrict("排课管理",
+                "撤销结课（课次id=" + lessonId + "，教师id=" + lesson.getTeacherId()
+                        + "，已完成→待上课，原因=" + reason + "）",
+                "SCHEDULE_LESSON", lessonId);
         return lesson;
     }
 

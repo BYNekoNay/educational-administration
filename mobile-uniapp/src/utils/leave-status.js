@@ -4,15 +4,17 @@ const LEAVE_STATUS_TEXT = {
   1: '待审',
   2: '通过',
   3: '驳回',
+  4: '已撤回',
 }
 
 const LEAVE_STATUS_CLASS = {
   1: 'tag-warning',
   2: 'tag-success',
   3: 'tag-danger',
+  4: 'tag-muted',
 }
 
-// status: 1待审 / 2通过 / 3驳回
+// status: 1待审 / 2通过 / 3驳回 / 4家长撤回
 export function leaveStatusText(status) {
   return LEAVE_STATUS_TEXT[status] || '未知'
 }
