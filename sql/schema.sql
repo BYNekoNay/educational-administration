@@ -346,6 +346,7 @@ CREATE TABLE `schedule_lesson` (
   start_time TIME NOT NULL,
   end_time TIME NOT NULL,
   status TINYINT NOT NULL DEFAULT 1 COMMENT '1-待上课，2-已完成，3-已取消，4-已调课',
+  attendance_pending TINYINT NOT NULL DEFAULT 0 COMMENT '结课后考勤未补录标记：1-待补录',
   complete_time DATETIME NULL COMMENT '结课时间（撤销结课时清空）',
   source_lesson_id BIGINT COMMENT '调课后新课次回填原课次ID',
   period_id BIGINT COMMENT '关联时段表，null 表示自由时间模式',
