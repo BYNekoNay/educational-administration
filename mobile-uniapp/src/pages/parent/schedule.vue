@@ -4,6 +4,11 @@
     <text class="page-title">学员课表</text>
     <text class="page-sub">近期课程安排（按课程分组）</text>
 
+    <view class="schedule-actions">
+      <button class="action-btn" @click="openShare">分享课表</button>
+      <button class="action-btn action-btn-primary" @click="goEvaluations">课程评价</button>
+    </view>
+
     <view v-if="loading" class="empty-state"><text>加载中...</text></view>
     <view v-else-if="groups.length === 0" class="empty-state">
       <text>暂无课次安排</text>
@@ -62,6 +67,29 @@
             <text class="lesson-label">教室</text>
             <text class="lesson-value">{{ lesson.classroomName || '—' }}</text>
           </view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 课表分享 -->
+    <view v-if="shareVisible" class="dialog-mask" @click="shareVisible = false">
+      <view class="dialog" @click.stop>
+        <text class="dialog-title">课表分享</text>
+        <text class="dialog-sub">链接默认 72 小时有效，姓名/手机号已脱敏，可随时失效。</text>
+        <view v-if="shares.length === 0" class="share-empty">暂无分享链接</view>
+        <view v-for="s in shares" :key="s.id" class="share-row">
+          <view class="share-info">
+            <text class="share-status" :class="{ 'share-status-off': !isShareValid(s) }">{{ shareStatusText(s) }}</text>
+            <text class="share-expire">到期 {{ formatShareTime(s.expireTime) }}</text>
+          </view>
+          <view class="share-actions" v-if="isShareValid(s)">
+            <text class="share-action" @click="copyShare(s)">复制链接</text>
+            <text class="share-action share-action-danger" @click="revokeShare(s)">失效</text>
+          </view>
+        </view>
+        <view class="dialog-actions">
+          <button class="btn-cancel" @click="shareVisible = false">关闭</button>
+          <button class="btn-confirm" :loading="creatingShare" @click="createShare">生成新链接</button>
         </view>
       </view>
     </view>
@@ -194,6 +222,93 @@ async function fetchSchedule() {
 }
 
 onMounted(fetchSchedule)
+
+// ---- 课表分享 ----
+const shareVisible = ref(false)
+const shares = ref([])
+const creatingShare = ref(false)
+
+function goEvaluations() {
+  uni.navigateTo({ url: '/pages/parent/evaluations' })
+}
+
+async function openShare() {
+  if (!studentId.value) {
+    uni.showToast({ title: '未找到学员', icon: 'none' })
+    return
+  }
+  shareVisible.value = true
+  await loadShares()
+}
+
+async function loadShares() {
+  if (!studentId.value) return
+  try {
+    const res = await api({ url: `/api/parent/schedule-shares?studentId=${studentId.value}` })
+    shares.value = res.data || []
+  } catch {
+    shares.value = []
+  }
+}
+
+async function createShare() {
+  if (!studentId.value) return
+  creatingShare.value = true
+  try {
+    await api({
+      url: '/api/parent/schedule-shares',
+      method: 'POST',
+      data: { studentId: studentId.value, expireHours: 72 }
+    })
+    uni.showToast({ title: '链接已生成', icon: 'success' })
+    await loadShares()
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '生成失败'), icon: 'none' })
+  } finally {
+    creatingShare.value = false
+  }
+}
+
+function isShareValid(s) {
+  if (!s || s.status !== 1) return false
+  return new Date(String(s.expireTime).replace('T', ' ').replace(/-/g, '/')).getTime() > Date.now()
+}
+
+function shareStatusText(s) {
+  return isShareValid(s) ? '有效' : '已失效'
+}
+
+function formatShareTime(t) {
+  return t ? String(t).replace('T', ' ').substring(0, 16) : '-'
+}
+
+function shareLink(s) {
+  // H5 部署在 /mobile/ 下，使用 hash 路由
+  // #ifdef H5
+  const base = window.location.pathname.replace(/#.*$/, '')
+  return `${window.location.origin}${base}#/pages/public/schedule-share?token=${s.token}`
+  // #endif
+  // #ifndef H5
+  return s.token
+  // #endif
+}
+
+function copyShare(s) {
+  uni.setClipboardData({
+    data: shareLink(s),
+    success: () => uni.showToast({ title: '链接已复制', icon: 'success' })
+  })
+}
+
+async function revokeShare(s) {
+  try {
+    await api({ url: `/api/parent/schedule-shares/${s.id}/revoke`, method: 'PUT' })
+    uni.showToast({ title: '链接已失效', icon: 'none' })
+    await loadShares()
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '操作失败'), icon: 'none' })
+  }
+}
 </script>
 
 <style scoped>
@@ -385,4 +500,87 @@ onMounted(fetchSchedule)
   color: #8C7E74;
   margin-top: 12rpx;
 }
+
+.schedule-actions {
+  display: flex;
+  gap: 16rpx;
+  padding: 0 24rpx 16rpx;
+}
+.action-btn {
+  flex: 1;
+  height: 68rpx;
+  line-height: 68rpx;
+  font-size: 26rpx;
+  border-radius: 34rpx;
+  background: #FFF;
+  color: #0E7490;
+  border: 1rpx solid #0E7490;
+}
+.action-btn-primary {
+  background: #0E7490;
+  color: #FFF;
+}
+.dialog-mask {
+  position: fixed;
+  left: 0; right: 0; top: 0; bottom: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 999;
+}
+.dialog {
+  width: 620rpx;
+  background: #FFF;
+  border-radius: 20rpx;
+  padding: 32rpx;
+  box-sizing: border-box;
+}
+.dialog-title {
+  display: block;
+  font-size: 32rpx;
+  font-weight: 700;
+  color: #2D2A26;
+}
+.dialog-sub {
+  display: block;
+  font-size: 24rpx;
+  color: #8C7E74;
+  margin: 8rpx 0 20rpx;
+  line-height: 1.5;
+}
+.dialog-actions {
+  display: flex;
+  gap: 20rpx;
+  margin-top: 24rpx;
+}
+.btn-cancel, .btn-confirm {
+  flex: 1;
+  height: 76rpx;
+  line-height: 76rpx;
+  border-radius: 12rpx;
+  font-size: 28rpx;
+}
+.btn-cancel { background: #F3EEE9; color: #4D4139; }
+.btn-confirm { background: #0E7490; color: #FFF; }
+.share-empty {
+  text-align: center;
+  color: #8C7E74;
+  font-size: 24rpx;
+  padding: 30rpx 0;
+}
+.share-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16rpx 0;
+  border-bottom: 1rpx solid #F0ECE8;
+}
+.share-info { display: flex; flex-direction: column; gap: 4rpx; }
+.share-status { font-size: 26rpx; color: #0E7490; font-weight: 600; }
+.share-status-off { color: #8C7E74; }
+.share-expire { font-size: 22rpx; color: #8C7E74; }
+.share-actions { display: flex; gap: 20rpx; }
+.share-action { font-size: 24rpx; color: #0E7490; }
+.share-action-danger { color: #E11D48; }
 </style>

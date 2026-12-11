@@ -43,7 +43,8 @@
         { "path": "class-moments", "style": { "navigationBarTitleText": "课堂瞬间" } },
         { "path": "growth-report", "style": { "navigationBarTitleText": "成长报告" } },
         { "path": "receipt", "style": { "navigationBarTitleText": "电子收据" } },
-        { "path": "trials", "style": { "navigationBarTitleText": "我的试听" } }
+        { "path": "trials", "style": { "navigationBarTitleText": "我的试听" } },
+        { "path": "evaluations", "style": { "navigationBarTitleText": "课程评价" } }
       ]
     },
     {
@@ -60,7 +61,14 @@
         { "path": "homework-review", "style": { "navigationBarTitleText": "作业批改" } },
         { "path": "class-moment", "style": { "navigationBarTitleText": "课堂瞬间" } },
         { "path": "growth-report", "style": { "navigationBarTitleText": "成长报告" } },
-        { "path": "teacher-leave", "style": { "navigationBarTitleText": "教师请假" } }
+        { "path": "teacher-leave", "style": { "navigationBarTitleText": "教师请假" } },
+        { "path": "evaluations", "style": { "navigationBarTitleText": "我的评价" } }
+      ]
+    },
+    {
+      "root": "pages/public",
+      "pages": [
+        { "path": "schedule-share", "style": { "navigationBarTitleText": "课表分享" } }
       ]
     }
   ],

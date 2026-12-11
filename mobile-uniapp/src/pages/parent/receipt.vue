@@ -94,6 +94,21 @@
       </view>
     </view>
 
+    <!-- 保存 / 分享引导（使用现有浏览器能力，无新依赖） -->
+    <view v-if="receipt" class="save-guide">
+      <text class="guide-title">保存与分享</text>
+      <!-- #ifdef H5 -->
+      <text class="guide-text">长按收据可保存图片；也可使用浏览器「打印 → 另存为 PDF」保存，或复制页面链接分享给家人。</text>
+      <!-- #endif -->
+      <!-- #ifndef H5 -->
+      <text class="guide-text">请长按收据卡片保存图片，或使用系统分享功能发送给家人。</text>
+      <!-- #endif -->
+      <view class="guide-actions">
+        <button class="btn-secondary guide-btn" @click="copyShareLink">复制链接分享</button>
+        <button class="btn-primary guide-btn" @click="saveReceipt">保存 / 导出 PDF</button>
+      </view>
+    </view>
+
     <view v-if="loadFailed" class="empty-state"><text>{{ loadFailed }}</text></view>
 
     <!-- 复制成功提示由 showToast 展示 -->
@@ -135,6 +150,30 @@ async function copyReceiptNo() {
   } catch (e) {
     uni.showToast({ title: '复制失败', icon: 'none' })
   }
+}
+
+function copyShareLink() {
+  let link = ''
+  // #ifdef H5
+  link = window.location.href
+  // #endif
+  if (!link) {
+    uni.showToast({ title: '请使用系统分享功能', icon: 'none' })
+    return
+  }
+  uni.setClipboardData({
+    data: link,
+    success: () => uni.showToast({ title: '链接已复制', icon: 'success' })
+  })
+}
+
+function saveReceipt() {
+  // #ifdef H5
+  window.print()
+  // #endif
+  // #ifndef H5
+  uni.showToast({ title: '请长按收据保存图片', icon: 'none' })
+  // #endif
 }
 
 async function loadData() {
@@ -243,6 +282,18 @@ onLoad((query) => {
   z-index: 2;
 }
 .void-text { color: #FFF; font-size: 26rpx; font-weight: 700; letter-spacing: 6rpx; }
+
+.save-guide {
+  margin: 0 24rpx 32rpx;
+  padding: 24rpx;
+  background: #FFF;
+  border-radius: 20rpx;
+  box-shadow: 0 4rpx 16rpx rgba(45, 42, 38, 0.06);
+}
+.guide-title { display: block; font-size: 28rpx; font-weight: 600; color: #2D2A26; }
+.guide-text { display: block; margin-top: 10rpx; font-size: 23rpx; color: #8C7E74; line-height: 1.6; }
+.guide-actions { display: flex; gap: 16rpx; margin-top: 20rpx; }
+.guide-btn { flex: 1; margin: 0; font-size: 26rpx; }
 
 .empty-state {
   display: flex;

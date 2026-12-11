@@ -41,6 +41,7 @@
           <view class="cell student-cell" v-for="s in students" :key="s.studentId">
             <view class="cell-body">
               <text class="cell-title">{{ s.studentName || '学员' + s.studentId }}</text>
+              <text class="stu-account" :class="{ 'stu-account-warn': isAccountWarn(s) }">{{ accountText(s) }}</text>
             </view>
             <view class="cell-footer">
               <text class="contact-link" @click.stop="showParentContact(s.studentId, s.studentName)">联系家长</text>
@@ -104,6 +105,7 @@
 
 <script setup>
 import { ref, onMounted } from 'vue'
+import { onLoad } from '@dcloudio/uni-app'
 import { api } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
 import { todayLocalDate } from '@/utils/date'
@@ -117,6 +119,13 @@ const makeupStudents = ref([])
 const makeupSubmitting = ref(false)
 // 提交防重锁：涉课时扣减，提交进行中禁止重复触发
 const submitting = ref(false)
+/** 首页「今日课程」直达时携带的 lessonId，课次列表加载后自动打开 */
+const pendingLessonId = ref(null)
+
+onLoad((options) => {
+  const id = Number(options?.lessonId)
+  if (id) pendingLessonId.value = id
+})
 
 // 联系家长弹层：只展示姓名与电话，不提供批量导出
 const contactVisible = ref(false)
@@ -164,6 +173,17 @@ function statusClass(i) {
   return ''
 }
 function setStatus(sid, idx) { statusMap.value = { ...statusMap.value, [sid]: idx + 1 } }
+
+/** 剩余课时不足 1 或有历史欠费时高亮提示（不影响考勤提交） */
+function isAccountWarn(s) {
+  return Number(s.remainingLessons || 0) < 1 || Number(s.arrears || 0) > 0
+}
+
+function accountText(s) {
+  let text = `剩余 ${Number(s.remainingLessons || 0)} 课时`
+  if (Number(s.arrears || 0) > 0) text += ` · 欠费 ${Number(s.arrears)} 课时`
+  return text
+}
 
 /** 一键全部到课：批量写 status=1，仍可对个别学员用 picker 微调后统一提交 */
 function markAllPresent() {
@@ -262,13 +282,21 @@ async function submitAttendance() {  if (submitting.value) return
 
 onMounted(async () => {
   try {
-    const r = await api({ url: '/api/teacher/lessons?pageNum=1&pageSize=200' })
-    const all = r.data?.records || []
     // 用本地时区取日期：toISOString() 得到的是 UTC，UTC+8 下每天 00:00–08:00
     // 会取到「前一天」，与后端 LocalDate 比对不上导致今日课次为空。
     const today = todayLocalDate()
+    // 只查今日课次，避免全量 pageSize 上限截断
+    const r = await api({ url: `/api/teacher/lessons?pageNum=1&pageSize=200&dateFrom=${today}&dateTo=${today}` })
+    const all = r.data?.records || []
     // 仅显示今日待上课(status=1)课次，历史课次请到"考勤记录"
     lessons.value = all.filter(l => l.lessonDate === today && Number(l.status) === 1)
+    if (pendingLessonId.value) {
+      const target = lessons.value.find(l => Number(l.id) === pendingLessonId.value)
+      if (target) {
+        pendingLessonId.value = null
+        await openAttendance(target)
+      }
+    }
   } catch (e) {
     if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '加载课表失败'), icon: 'none' })
   }
@@ -341,6 +369,16 @@ onMounted(async () => {
   margin-bottom: 2rpx;
   background: #FFF;
   border-bottom: 1rpx solid #F5F0ED;
+}
+.stu-account {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 22rpx;
+  color: #8C7E74;
+}
+.stu-account-warn {
+  color: #D97706;
+  font-weight: 600;
 }
 .picker-label {
   font-size: 28rpx;

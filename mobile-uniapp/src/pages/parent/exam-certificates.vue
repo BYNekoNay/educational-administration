@@ -4,6 +4,33 @@
     <text class="page-title">考级与证书</text>
     <text class="page-sub">考级成绩与电子证书查询</text>
 
+    <!-- 证书真伪校验（公开接口，仅返回脱敏信息） -->
+    <view class="verify-card">
+      <text class="verify-title">证书真伪校验</text>
+      <text class="verify-sub">输入证书编号查询发证记录，仅展示脱敏信息</text>
+      <view class="verify-row">
+        <input
+          v-model="verifyNo"
+          class="verify-input"
+          placeholder="请输入证书编号"
+          maxlength="60"
+        />
+        <button class="btn-primary verify-btn" :disabled="verifying" @click="verifyCertificate()">
+          {{ verifying ? '校验中...' : '校验' }}
+        </button>
+      </view>
+      <view v-if="verifyResult" class="verify-result" :class="verifyResult.valid ? 'valid' : 'invalid'">
+        <text class="verify-status">{{ verifyResult.valid ? '✓ 有效证书' : '✕ 无效证书' }}</text>
+        <template v-if="verifyResult.valid">
+          <text class="verify-line">学员：{{ verifyResult.studentName || '***' }}</text>
+          <text class="verify-line">项目：{{ verifyResult.examName || '—' }}{{ verifyResult.levelName ? ' · ' + verifyResult.levelName : '' }}</text>
+          <text class="verify-line">发证日期：{{ verifyResult.issueDate || '—' }}</text>
+        </template>
+        <text v-else class="verify-line">未查询到有效发证记录，请核对编号或联系机构。</text>
+      </view>
+      <text v-if="verifyError" class="verify-error">{{ verifyError }}</text>
+    </view>
+
     <view v-if="!studentId" class="empty-state"><text>请先绑定学员</text></view>
     <template v-else>
       <view v-if="signups.length === 0" class="empty-state"><text>暂无考级记录</text></view>
@@ -26,9 +53,10 @@
                 <text class="cert-label">发证时间</text>
                 <text class="cert-value">{{ fmtTime(s.certificateIssuedAt) || '—' }}</text>
               </view>
-              <view v-if="s.certificateFileUrl" class="cert-actions">
-                <button class="btn-secondary cert-btn" @click="previewCert(s)">在线预览</button>
-                <button class="btn-secondary cert-btn" @click="downloadCert(s)">下载证书</button>
+              <view class="cert-actions">
+                <button v-if="s.certificateFileUrl" class="btn-secondary cert-btn" @click="previewCert(s)">在线预览</button>
+                <button v-if="s.certificateFileUrl" class="btn-secondary cert-btn" @click="downloadCert(s)">下载证书</button>
+                <button v-if="s.certificateNo" class="btn-secondary cert-btn" @click="verifySignup(s)">校验此证书</button>
               </view>
             </view>
             <text v-else-if="Number(s.status) === 2" class="exam-hint">成绩已录入，证书颁发后将在此展示</text>
@@ -48,6 +76,11 @@ import StudentSwitcher from '@/components/StudentSwitcher.vue'
 const studentId = ref(getCurrentStudentId())
 const signups = ref([])
 
+const verifyNo = ref('')
+const verifying = ref(false)
+const verifyResult = ref(null)
+const verifyError = ref('')
+
 function onStudentChange(id) {
   studentId.value = id
   loadData()
@@ -62,6 +95,34 @@ function statusTagClass(s) {
 function fmtTime(t) {
   if (!t) return ''
   return String(t).replace('T', ' ').slice(0, 16)
+}
+
+async function verifyCertificate(certNo) {
+  const no = String(certNo || verifyNo.value || '').trim()
+  verifyError.value = ''
+  verifyResult.value = null
+  if (!no) {
+    verifyError.value = '请输入证书编号'
+    return
+  }
+  verifyNo.value = no
+  verifying.value = true
+  try {
+    const res = await api({ url: `/api/public/certificates/verify?certNo=${encodeURIComponent(no)}` })
+    verifyResult.value = res.data || { valid: false, validStatus: '无效' }
+  } catch (e) {
+    if (!e || !e._handled) verifyError.value = getErrorMessage(e, '证书校验失败')
+  } finally {
+    verifying.value = false
+  }
+}
+
+function verifySignup(signup) {
+  if (!signup.certificateNo) {
+    uni.showToast({ title: '该证书暂无编号，请在上方手动输入', icon: 'none' })
+    return
+  }
+  verifyCertificate(signup.certificateNo)
 }
 
 async function loadData() {
@@ -128,6 +189,45 @@ onMounted(loadData)
 
 .page-sub { font-size: 24rpx; color: #8C7E74; }
 
+.verify-card {
+  margin: 8rpx 24rpx 20rpx;
+  padding: 24rpx;
+  background: #FFF;
+  border-radius: 20rpx;
+  box-shadow: 0 4rpx 16rpx rgba(14, 116, 144, 0.06);
+}
+.verify-title { display: block; font-size: 28rpx; font-weight: 600; color: #2D2A26; }
+.verify-sub { display: block; margin-top: 6rpx; font-size: 22rpx; color: #8C7E74; }
+.verify-row { display: flex; gap: 16rpx; align-items: center; margin-top: 16rpx; }
+.verify-input {
+  flex: 1;
+  height: 88rpx;
+  padding: 0 24rpx;
+  box-sizing: border-box;
+  background: #F5F0ED;
+  border-radius: 12rpx;
+  font-size: 26rpx;
+  color: #2D2A26;
+}
+.verify-btn {
+  width: 180rpx;
+  flex-shrink: 0;
+  margin: 0;
+  font-size: 26rpx;
+}
+.verify-result {
+  margin-top: 18rpx;
+  padding: 20rpx;
+  border-radius: 12rpx;
+}
+.verify-result.valid { background: #ECFDF5; border-left: 6rpx solid #10B981; }
+.verify-result.invalid { background: #FEF2F2; border-left: 6rpx solid #DC2626; }
+.verify-status { display: block; font-size: 27rpx; font-weight: 700; }
+.verify-result.valid .verify-status { color: #059669; }
+.verify-result.invalid .verify-status { color: #DC2626; }
+.verify-line { display: block; margin-top: 6rpx; font-size: 24rpx; color: #4D4139; }
+.verify-error { display: block; margin-top: 10rpx; font-size: 22rpx; color: #DC2626; }
+
 .exam-head { display: flex; justify-content: space-between; align-items: center; }
 .exam-name { font-size: 30rpx; font-weight: 600; color: #2D2A26; }
 .exam-meta { font-size: 24rpx; color: #8C7E74; margin-top: 8rpx; display: block; }
@@ -141,6 +241,6 @@ onMounted(loadData)
 .cert-row { display: flex; justify-content: space-between; padding: 4rpx 0; }
 .cert-label { font-size: 24rpx; color: #4d6b52; }
 .cert-value { font-size: 26rpx; color: #2D2A26; font-weight: 600; }
-.cert-actions { display: flex; gap: 16rpx; margin-top: 16rpx; }
+.cert-actions { display: flex; flex-wrap: wrap; gap: 16rpx; margin-top: 16rpx; }
 .cert-btn { font-size: 26rpx; }
 </style>

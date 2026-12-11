@@ -49,7 +49,7 @@
 
     <!-- 我发布的瞬间 -->
     <text class="section-title">我发布的</text>
-    <view v-if="moments.length === 0" class="empty-state"><text>暂无发布记录</text></view>
+    <view v-if="moments.length === 0 && !hasMore && !loadingMoments" class="empty-state"><text>暂无发布记录</text></view>
     <view v-else>
       <view v-for="m in moments" :key="m.id" class="moment-item">
         <view class="moment-head">
@@ -65,21 +65,41 @@
         </view>
       </view>
     </view>
+
+    <view v-if="hasMore" class="list-end" @click="loadMoreMoments">
+      <text>{{ loadingMoments ? '加载中...' : '上拉加载更多' }}</text>
+    </view>
+    <view v-else-if="moments.length > 0" class="list-end">
+      <text>没有更多了</text>
+    </view>
   </view>
 </template>
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import { onReachBottom } from '@dcloudio/uni-app'
 import { api, uploadFile } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
+import { fetchAllPages, useInfiniteList } from '@/utils/pagination'
 
+const PAGE_SIZE = 20
 const classes = ref([])
 const classIndex = ref(0)
 const lessonIndex = ref(0)
 const content = ref('')
 const images = ref([])
 const submitting = ref(false)
-const moments = ref([])
+
+const {
+  list: moments,
+  hasMore,
+  loading: loadingMoments,
+  reset: resetMoments,
+  loadMore: loadMoreMomentsPage,
+} = useInfiniteList(async ({ pageNum, pageSize }) => {
+  const res = await api({ url: `/api/teacher/moments?pageNum=${pageNum}&pageSize=${pageSize}` })
+  return res.data || { records: [], total: 0 }
+}, { pageSize: PAGE_SIZE })
 
 // 客户端幂等键：同一 token 重试不会重复发布；发布成功后换新 token
 let clientToken = newToken()
@@ -119,8 +139,11 @@ function imageCount(m) {
 
 async function loadClasses() {
   try {
-    const res = await api({ url: '/api/teacher/lessons?pageNum=1&pageSize=200' })
-    const rows = (res.data && res.data.records) || []
+    // 班级/课次选择器需要完整数据，逐页拉全避免 pageSize 上限截断
+    const rows = await fetchAllPages(async ({ pageNum, pageSize }) => {
+      const res = await api({ url: `/api/teacher/lessons?pageNum=${pageNum}&pageSize=${pageSize}` })
+      return res.data || { records: [], total: 0 }
+    })
     const map = new Map()
     for (const l of rows) {
       if (!map.has(l.classId)) {
@@ -141,8 +164,16 @@ async function loadClasses() {
 
 async function loadMoments() {
   try {
-    const res = await api({ url: '/api/teacher/moments?pageNum=1&pageSize=20' })
-    moments.value = (res.data && res.data.records) || []
+    await resetMoments()
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '加载发布记录失败'), icon: 'none' })
+  }
+}
+
+async function loadMoreMoments() {
+  if (!hasMore.value || loadingMoments.value) return
+  try {
+    await loadMoreMomentsPage()
   } catch (e) {
     if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '加载发布记录失败'), icon: 'none' })
   }
@@ -231,6 +262,7 @@ onMounted(() => {
   loadClasses()
   loadMoments()
 })
+onReachBottom(loadMoreMoments)
 </script>
 
 <style scoped>
@@ -296,4 +328,11 @@ onMounted(() => {
 .moment-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 12rpx; }
 .moment-meta { font-size: 22rpx; color: #A89C93; }
 .moment-hide { font-size: 24rpx; color: #E11D48; }
+
+.list-end {
+  text-align: center;
+  padding: 24rpx 0 40rpx;
+  font-size: 22rpx;
+  color: #B8ADA4;
+}
 </style>

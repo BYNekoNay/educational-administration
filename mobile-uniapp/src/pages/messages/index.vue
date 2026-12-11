@@ -46,6 +46,9 @@
         <view class="cell-footer"><view class="cell-arrow"></view></view>
       </view>
     </view>
+    <view v-if="recentNotices.length > 0" class="list-end">
+      <text>{{ hasMore ? (loadingMore ? '加载中...' : '上拉加载更多') : '没有更多消息了' }}</text>
+    </view>
 
     <!-- 教师端机构公告 -->
     <template v-if="isTeacher">
@@ -83,10 +86,11 @@
 
 <script setup>
 import { ref } from 'vue'
-import { onShow } from '@dcloudio/uni-app'
+import { onShow, onReachBottom } from '@dcloudio/uni-app'
 import { api } from '@/utils/request'
 import { formatBadge, shouldShowBadge } from '@/utils/unread-count'
 import { buildNotificationUrl } from '@/utils/notification-link'
+import { fetchAllPages } from '@/utils/pagination'
 
 const recentNotices = ref([])
 const teacherNotices = ref([])
@@ -94,6 +98,11 @@ const detail = ref(null)
 const isTeacher = ref(false)
 const roleCode = ref('PARENT')
 const unreadTotal = ref(0)
+/** 最近消息分页（上拉增量加载） */
+const PAGE_SIZE = 10
+const pageNum = ref(1)
+const hasMore = ref(true)
+const loadingMore = ref(false)
 
 function readRole() {
   try {
@@ -111,13 +120,29 @@ function goNotices() {
   uni.navigateTo({ url: '/pages/parent/notices' })
 }
 
-async function loadRecent() {
+async function loadRecent(reset = false) {
+  if (loadingMore.value) return
+  if (!reset && !hasMore.value) return
+  const targetPage = reset ? 1 : pageNum.value
+  loadingMore.value = true
   try {
-    const res = await api({ url: '/api/notifications?pageNum=1&pageSize=10' })
-    recentNotices.value = res.data?.records || []
+    const res = await api({ url: `/api/notifications?pageNum=${targetPage}&pageSize=${PAGE_SIZE}` })
+    const records = res.data?.records || []
+    const total = Number(res.data?.total || 0)
+    if (reset) {
+      recentNotices.value = records
+    } else {
+      // 去重：分页期间如有新消息插入，避免同一 id 重复展示
+      const existing = new Set(recentNotices.value.map(i => i.id))
+      recentNotices.value = recentNotices.value.concat(records.filter(i => !existing.has(i.id)))
+    }
+    pageNum.value = targetPage + 1
+    hasMore.value = records.length >= PAGE_SIZE && (total <= 0 || recentNotices.value.length < total)
   } catch (e) {
     // 失败时保留上一次成功加载的数据，避免把"加载失败"展示成"暂无新消息"
     if (!e || !e._handled) console.warn('最近消息加载失败', e)
+  } finally {
+    loadingMore.value = false
   }
 }
 
@@ -127,8 +152,11 @@ async function loadTeacherNotices() {
     return
   }
   try {
-    const res = await api({ url: '/api/teacher/notices?pageNum=1&pageSize=20' })
-    teacherNotices.value = res.data?.records || []
+    // 公告数量有限，逐页拉全，避免固定 pageSize=20 截断
+    teacherNotices.value = await fetchAllPages(async ({ pageNum, pageSize }) => {
+      const res = await api({ url: `/api/teacher/notices?pageNum=${pageNum}&pageSize=${pageSize}` })
+      return res.data || { records: [], total: 0 }
+    })
   } catch (e) {
     if (!e || !e._handled) console.warn('教师公告加载失败', e)
   }
@@ -164,9 +192,13 @@ async function markAllRead() {
 // tabBar 页切走再切回不会重建，用 onShow 保证每次显示都刷新最近消息与角标
 onShow(() => {
   readRole()
-  loadRecent()
+  loadRecent(true)
   loadTeacherNotices()
   refreshUnreadBadge()
+})
+
+onReachBottom(() => {
+  loadRecent(false)
 })
 
 // 进入消息中心即视为已读场景，刷新"消息"Tab 红点（全角色通用端点）
@@ -223,6 +255,12 @@ async function refreshUnreadBadge() {
   font-size: 24rpx;
   color: #BEBEBE;
   margin-top: 24rpx;
+}
+.list-end {
+  text-align: center;
+  padding: 24rpx 0 40rpx;
+  font-size: 22rpx;
+  color: #B8ADA4;
 }
 
 .header-gradient {

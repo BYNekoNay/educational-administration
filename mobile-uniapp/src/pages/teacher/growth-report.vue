@@ -29,6 +29,7 @@
       <button class="btn-primary generate-btn" :disabled="busy" @click="generate">
         {{ busy ? '处理中...' : '生成 / 重算报告' }}
       </button>
+      <button class="btn-secondary batch-btn" :disabled="busy" @click="openBatch">批量生成报告</button>
     </view>
 
     <!-- 当前报告 -->
@@ -88,6 +89,17 @@
       </view>
 
       <text class="form-label">教师总评</text>
+      <view class="template-row">
+        <text class="template-label">评语模板</text>
+        <view class="template-chips">
+          <text
+            v-for="t in commentTemplates"
+            :key="t.label"
+            class="template-chip"
+            @click="applyCommentTemplate(t)"
+          >{{ t.label }}</text>
+        </view>
+      </view>
       <textarea
         v-model="comment"
         class="comment-textarea"
@@ -121,6 +133,73 @@
         </text>
       </view>
     </view>
+
+    <!-- 批量生成弹层：复用后端 POST /api/teacher/growth-reports/batch-generate -->
+    <view v-if="batchVisible" class="overlay" @click="closeBatch">
+      <view class="batch-panel" @click.stop>
+        <view class="batch-header">
+          <text class="batch-title">批量生成成长报告</text>
+          <text class="batch-close" @click="closeBatch">×</text>
+        </view>
+        <scroll-view scroll-y class="batch-body">
+          <view class="batch-period">
+            <text>{{ periodType === 2 ? '学期' : '月度' }}：{{ periodStart }} ~ {{ periodEnd }}</text>
+            <text class="batch-period-tip">周期沿用上方设置，可关闭弹层调整</text>
+          </view>
+
+          <view class="batch-select-head">
+            <text class="form-label">选择学员（已选 {{ selectedIds.length }}/{{ students.length }}）</text>
+            <view class="select-actions">
+              <text class="select-link" @click="selectAll">全选</text>
+              <text class="select-link" @click="clearSelected">清空</text>
+            </view>
+          </view>
+          <view
+            v-for="(s, i) in students"
+            :key="s.studentId"
+            class="batch-student"
+            @click="toggleStudent(s.studentId)"
+          >
+            <view class="check-box" :class="{ checked: selectedIds.includes(s.studentId) }">
+              <text v-if="selectedIds.includes(s.studentId)">✓</text>
+            </view>
+            <text class="batch-student-name">{{ studentLabels[i] }}</text>
+          </view>
+
+          <text class="form-label">评语模板（可选，写入总评）</text>
+          <view class="template-chips">
+            <text
+              v-for="t in commentTemplates"
+              :key="'b' + t.label"
+              class="template-chip"
+              :class="{ active: batchTemplate === t.text }"
+              @click="batchTemplate = t.text"
+            >{{ t.label }}</text>
+          </view>
+          <textarea
+            v-model="batchTemplate"
+            class="comment-textarea"
+            maxlength="1000"
+            placeholder="可选：批量写入的统一评语..."
+          />
+
+          <view v-if="batchResult" class="batch-result">
+            <text class="batch-result-text">成功 {{ batchResult.successCount }} 条，失败 {{ batchResult.failCount }} 条</text>
+            <text
+              v-for="(f, i) in (batchResult.failures || [])"
+              :key="i"
+              class="batch-fail"
+            >学员 {{ f.id }}：{{ f.message }}</text>
+          </view>
+        </scroll-view>
+        <view class="batch-actions">
+          <button class="btn-secondary" :disabled="batchSubmitting" @click="closeBatch">取消</button>
+          <button class="btn-primary" :disabled="batchSubmitting" @click="submitBatch">
+            {{ batchSubmitting ? '生成中...' : '开始批量生成' }}
+          </button>
+        </view>
+      </view>
+    </view>
   </view>
 </template>
 
@@ -138,6 +217,20 @@ const report = ref(null)
 const reports = ref([])
 const comment = ref('')
 const busy = ref(false)
+
+const commentTemplates = [
+  { label: '进步明显', text: '本阶段进步明显，基本功更加扎实，课堂专注度与表现力都有提升。' },
+  { label: '基础扎实', text: '基础扎实，动作完成度较高，建议继续保持练习频率。' },
+  { label: '需加强练习', text: '课堂表现认真，但基本功还需加强，建议课后增加针对性练习。' },
+  { label: '保持热情', text: '学习热情高，参与度好，继续保持对艺术的热爱与坚持。' }
+]
+
+// 批量生成
+const batchVisible = ref(false)
+const batchTemplate = ref('')
+const selectedIds = ref([])
+const batchSubmitting = ref(false)
+const batchResult = ref(null)
 
 const studentLabels = computed(() => students.value.map(s =>
   `${s.studentName || ('学员' + s.studentId)}${s.className ? ' · ' + s.className : ''}`))
@@ -158,6 +251,72 @@ function setPeriodType(type) {
     const lastDay = new Date(y, m, 0).getDate()
     periodStart.value = `${y}-${String(m).padStart(2, '0')}-01`
     periodEnd.value = `${y}-${String(m).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`
+  }
+}
+
+function applyCommentTemplate(t) {
+  if (!comment.value.trim()) {
+    comment.value = t.text
+    return
+  }
+  if (comment.value === t.text) return
+  comment.value = `${comment.value}\n${t.text}`
+}
+
+function openBatch() {
+  batchResult.value = null
+  batchTemplate.value = ''
+  selectedIds.value = []
+  batchVisible.value = true
+}
+
+function closeBatch() {
+  if (batchSubmitting.value) return
+  batchVisible.value = false
+}
+
+function toggleStudent(studentId) {
+  const idx = selectedIds.value.indexOf(studentId)
+  if (idx >= 0) {
+    selectedIds.value.splice(idx, 1)
+  } else {
+    selectedIds.value.push(studentId)
+  }
+}
+
+function selectAll() {
+  selectedIds.value = students.value.map(s => s.studentId)
+}
+
+function clearSelected() {
+  selectedIds.value = []
+}
+
+async function submitBatch() {
+  if (!selectedIds.value.length) return uni.showToast({ title: '请选择学员', icon: 'none' })
+  if (!periodStart.value || !periodEnd.value) return uni.showToast({ title: '请先设置统计周期', icon: 'none' })
+  if (periodEnd.value < periodStart.value) return uni.showToast({ title: '结束日期不能早于开始日期', icon: 'none' })
+  batchSubmitting.value = true
+  batchResult.value = null
+  try {
+    const res = await api({
+      url: '/api/teacher/growth-reports/batch-generate',
+      method: 'POST',
+      data: {
+        studentIds: selectedIds.value,
+        template: batchTemplate.value.trim() || null,
+        periodType: periodType.value,
+        periodStart: periodStart.value,
+        periodEnd: periodEnd.value
+      }
+    })
+    batchResult.value = res.data || { successCount: 0, failCount: 0, failures: [] }
+    uni.showToast({ title: `成功 ${batchResult.value.successCount} 条，失败 ${batchResult.value.failCount} 条`, icon: 'none' })
+    if (batchResult.value.successCount > 0) await loadReports()
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '批量生成失败'), icon: 'none' })
+  } finally {
+    batchSubmitting.value = false
   }
 }
 
@@ -377,6 +536,85 @@ onMounted(() => {
 .date-field { flex: 1; text-align: center; }
 .date-sep { font-size: 24rpx; color: #8C7E74; }
 .generate-btn { margin-top: 24rpx; }
+.batch-btn { margin-top: 16rpx; }
+
+.template-row { margin-top: 10rpx; }
+.template-label { display: block; margin-bottom: 8rpx; font-size: 22rpx; color: #A89C93; }
+.template-chips { display: flex; flex-wrap: wrap; gap: 12rpx; }
+.template-chip {
+  padding: 8rpx 22rpx;
+  border-radius: 999rpx;
+  background: #F5F0ED;
+  color: #8C7E74;
+  font-size: 24rpx;
+}
+.template-chip.active { background: #0E7490; color: #FFF; }
+
+/* 批量生成弹层 */
+.overlay {
+  position: fixed; inset: 0;
+  background: rgba(0, 0, 0, 0.4);
+  display: flex; align-items: flex-end; justify-content: center;
+  z-index: 999;
+}
+.batch-panel {
+  width: 100%; max-height: 85vh;
+  background: #FFF;
+  border-radius: 24rpx 24rpx 0 0;
+  display: flex; flex-direction: column;
+  overflow: hidden;
+}
+.batch-header {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 30rpx 32rpx 16rpx;
+  border-bottom: 1rpx solid #F0ECE8;
+}
+.batch-title { font-size: 32rpx; font-weight: 700; color: #2D2A26; }
+.batch-close { font-size: 40rpx; color: #C4B8AE; padding: 0 8rpx; line-height: 1; }
+.batch-body { padding: 20rpx 32rpx; max-height: 62vh; }
+.batch-period {
+  padding: 16rpx 20rpx;
+  background: #F7FBFC;
+  border-radius: 12rpx;
+  font-size: 24rpx;
+  color: #0E7490;
+}
+.batch-period-tip { display: block; margin-top: 4rpx; font-size: 21rpx; color: #A89C93; }
+.batch-select-head {
+  display: flex; justify-content: space-between; align-items: center;
+  margin-top: 16rpx;
+}
+.batch-select-head .form-label { margin-top: 0; }
+.select-actions { display: flex; gap: 20rpx; }
+.select-link { font-size: 24rpx; color: #0E7490; }
+.batch-student {
+  display: flex; align-items: center; gap: 16rpx;
+  padding: 16rpx 0;
+  border-bottom: 1rpx solid #F5F0ED;
+}
+.check-box {
+  width: 36rpx; height: 36rpx;
+  border: 2rpx solid #D6CCC4;
+  border-radius: 8rpx;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 24rpx; color: #FFF;
+}
+.check-box.checked { background: #0E7490; border-color: #0E7490; }
+.batch-student-name { font-size: 26rpx; color: #2D2A26; }
+.batch-result {
+  margin-top: 20rpx;
+  padding: 16rpx 20rpx;
+  background: #F7F5F2;
+  border-radius: 12rpx;
+}
+.batch-result-text { display: block; font-size: 24rpx; color: #0E7490; font-weight: 600; }
+.batch-fail { display: block; margin-top: 6rpx; font-size: 22rpx; color: #DC2626; }
+.batch-actions {
+  display: flex; gap: 16rpx;
+  padding: 20rpx 32rpx 48rpx;
+  border-top: 1rpx solid #F0ECE8;
+}
+.batch-actions button { flex: 1; }
 
 .report-head { display: flex; justify-content: space-between; align-items: center; }
 .report-title { font-size: 30rpx; font-weight: 700; color: #2D2A26; }

@@ -39,6 +39,27 @@
       </view>
     </view>
 
+    <!-- 教师：今日课程直达考勤（无今日课程时不展示，保留原快捷入口） -->
+    <template v-if="!isParent && todayLessons.length > 0">
+      <text class="section-header">今日课程</text>
+      <view class="cell-group">
+        <view
+          v-for="l in todayLessons"
+          :key="l.id"
+          class="cell today-cell"
+          @click="goLessonAttendance(l)"
+        >
+          <view class="cell-body">
+            <text class="cell-title">{{ l.courseName || '课程' }}{{ l.className ? ' · ' + l.className : '' }}</text>
+            <text class="cell-desc">{{ (l.startTime || '').slice(0, 5) }}-{{ (l.endTime || '').slice(0, 5) }} · {{ l.classroomName || '教室待定' }}</text>
+          </view>
+          <view class="cell-footer">
+            <text class="today-go">去考勤 ›</text>
+          </view>
+        </view>
+      </view>
+    </template>
+
     <!-- 分类宫格快捷入口 -->
     <template v-for="group in menuGroups" :key="group.title">
       <text class="section-header">{{ group.title }}</text>
@@ -80,6 +101,7 @@ import { ref, computed, onMounted } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import StudentSwitcher from '@/components/StudentSwitcher.vue'
 import { api, getMyStudents, refreshMyStudents } from '@/utils/request'
+import { todayLocalDate } from '@/utils/date'
 import { formatBadge, shouldShowBadge } from '@/utils/unread-count'
 
 const userInfo = ref(null)
@@ -90,6 +112,8 @@ const switcherKey = ref(0)
 const studentsCount = ref(getMyStudents().length)
 // 首页未读聚合卡片（与 tabBar 角标同源，复用 unread-count 的 formatBadge 规则）
 const unreadCount = ref(0)
+/** 教师今日待上课次：点击卡片带 lessonId 直达考勤 */
+const todayLessons = ref([])
 const unreadText = computed(() => unreadCount.value > 0 ? `${formatBadge(unreadCount.value)} 条未读` : '暂无未读')
 
 const parentMenus = [
@@ -104,6 +128,7 @@ const parentMenus = [
   { path: '/pages/parent/growth-report',       icon: 'ic-target', label: '成长报告', desc: '阶段统计与教师总评', bg: '#EDE7F6', group: '学习与成长' },
   { path: '/pages/parent/exam-certificates',   icon: 'ic-file', label: '考级与证书', desc: '考级成绩与电子证书', bg: '#EDE7F6', group: '学习与成长' },
   { path: '/pages/parent/leave-request',       icon: 'ic-hand', label: '请假申请', desc: '提交请假并查看记录', bg: '#F3E5F5', group: '学习与成长' },
+  { path: '/pages/parent/evaluations',         icon: 'ic-target', label: '课程评价', desc: '评价课次与课程/教师', bg: '#FFF7E6', group: '学习与成长' },
   { path: '/pages/parent/notices',             icon: 'ic-bell', label: '消息中心', desc: '调课与公告提醒', bg: '#FFF3E0', group: '学习与成长' },
   { path: '/pages/parent/bind-student',         icon: 'ic-hand', label: '绑定学员', desc: '姓名+电话验证后关联孩子', bg: '#E0F2FE', group: '账号与设置' },
 ]
@@ -111,6 +136,7 @@ const parentMenus = [
 const teacherMenus = [
   { path: '/pages/teacher/attendance',    icon: 'ic-check', label: '课堂考勤', desc: '当日学员出勤', bg: '#E8F5E9', group: '教学' },
   { path: '/pages/teacher/attendance-records', icon: 'ic-clipboard', label: '考勤记录', desc: '历史考勤查看', bg: '#F0FDF4', group: '教学' },
+  { path: '/pages/teacher/schedule',      icon: 'ic-calendar', label: '我的课表', desc: '周/月视图查看课次', bg: '#E0F2FE', group: '教学' },
   { path: '/pages/teacher/learning',      icon: 'ic-edit', label: '学情管理', desc: '作业与成长点评', bg: '#FFF3E0', group: '教学' },
   { path: '/pages/teacher/class-moment',  icon: 'ic-book', label: '课堂瞬间', desc: '发布课堂花絮给家长', bg: '#E8F5E9', group: '教学' },
   { path: '/pages/teacher/growth-report', icon: 'ic-target', label: '成长报告', desc: '生成统计、写总评并发布', bg: '#EDE7F6', group: '教学' },
@@ -118,6 +144,7 @@ const teacherMenus = [
   { path: '/pages/teacher/adjust-request',icon: 'ic-refresh', label: '调课申请', desc: '申请调课与查看进度', bg: '#E0F7FA', group: '排课与统计' },
   { path: '/pages/teacher/teacher-leave', icon: 'ic-hand', label: '教师请假', desc: '提交请假与代课安排进度', bg: '#FFF3E0', group: '排课与统计' },
   { path: '/pages/teacher/statistics',    icon: 'ic-chart', label: '课时统计', desc: '本月授课数据', bg: '#F3E5F5', group: '排课与统计' },
+  { path: '/pages/teacher/evaluations',   icon: 'ic-target', label: '我的评价', desc: '家长评分与反馈汇总', bg: '#FFF7E6', group: '排课与统计' },
   { path: '/pages/teacher/salary',        icon: 'ic-receipt', label: '我的课酬', desc: '按月查看课酬明细', bg: '#FFF8E1', group: '薪资与账号' },
 ]
 
@@ -169,6 +196,30 @@ function navTo(url) {
   uni.navigateTo({ url })
 }
 
+function goLessonAttendance(lesson) {
+  if (!lesson?.id) return
+  uni.navigateTo({ url: `/pages/teacher/attendance?lessonId=${lesson.id}` })
+}
+
+/** 教师今日待上课次；失败时静默隐藏，不影响首页其他入口 */
+async function loadTodayLessons() {
+  // /api/teacher/lessons 仅教师角色可调（按登录人 id 查课次），
+  // 管理员/家长调用只会 403 或空列表，这里直接跳过避免无谓请求。
+  if ((userInfo.value?.roleCode || '') !== 'TEACHER') {
+    todayLessons.value = []
+    return
+  }
+  try {
+    const res = await api({ url: '/api/teacher/lessons?pageNum=1&pageSize=100' })
+    const today = todayLocalDate()
+    todayLessons.value = (res.data?.records || [])
+      .filter(l => l.lessonDate === today && Number(l.status) === 1)
+  } catch (e) {
+    todayLessons.value = []
+    if (!e || !e._handled) console.warn('今日课程加载失败', e)
+  }
+}
+
 function handleLogout() {
   uni.showModal({
     title: '退出确认',
@@ -204,6 +255,8 @@ onShow(() => {
     storedUser = uni.getStorageSync('userInfo')
     if (typeof storedUser === 'string') storedUser = JSON.parse(storedUser)
   } catch (e) {}
+  isParent.value = (storedUser?.roleCode || '') !== 'TEACHER'
+  loadTodayLessons()
   if ((storedUser?.roleCode || '') !== 'PARENT') return
   studentsCount.value = getMyStudents().length
   if (getMyStudents().length > 0) return
@@ -268,6 +321,14 @@ async function refreshUnreadBadge() {
   color: #0E7490;
   background: #F0F9FF;
   border-radius: 14rpx;
+}
+
+/* 教师今日课程 */
+.today-cell { padding: 24rpx 32rpx; }
+.today-go {
+  font-size: 24rpx;
+  color: #0E7490;
+  font-weight: 600;
 }
 
 /* 分类宫格 */

@@ -40,7 +40,7 @@
     <!-- 我的请假记录 -->
     <text class="section-header">我的请假记录</text>
     <view v-if="loading" class="empty-state"><text>加载中...</text></view>
-    <view v-else-if="leaves.length === 0" class="empty-state"><text>暂无请假记录</text></view>
+    <view v-else-if="leaves.length === 0 && !hasMore" class="empty-state"><text>暂无请假记录</text></view>
 
     <view v-for="item in leaves" :key="item.id" class="leave-card">
       <view class="leave-card-header">
@@ -84,12 +84,21 @@
         <text v-if="item.status === 1" class="cancel-btn" @click="cancelLeave(item)">撤销申请</text>
       </view>
     </view>
+
+    <view v-if="hasMore" class="list-end" @click="loadMoreLeaves">
+      <text>{{ loading ? '加载中...' : '上拉加载更多' }}</text>
+    </view>
+    <view v-else-if="leaves.length > 0" class="list-end">
+      <text>没有更多了</text>
+    </view>
   </view>
 </template>
 
 <script setup>
 import { ref, onMounted } from 'vue'
+import { onReachBottom } from '@dcloudio/uni-app'
 import { api } from '@/utils/request'
+import { fetchAllPages, useInfiniteList } from '@/utils/pagination'
 
 // 教师请假独立状态映射（1/2/3/4/5），与学员请假 leave-status.js 的 1/2/3 语义无关
 const TEACHER_LEAVE_STATUS = {
@@ -100,12 +109,22 @@ const TEACHER_LEAVE_STATUS = {
   5: { text: '已关闭', cls: 'status-closed' },
 }
 
-const leaves = ref([])
-const loading = ref(false)
+const PAGE_SIZE = 20
 const submitting = ref(false)
 const expandedId = ref(null)
 const affectedLessons = ref([])
 const loadingLessons = ref(false)
+
+const {
+  list: leaves,
+  hasMore,
+  loading,
+  reset: resetLeaves,
+  loadMore: loadMoreLeavesPage,
+} = useInfiniteList(async ({ pageNum, pageSize }) => {
+  const res = await api({ url: `/api/teacher/leaves?pageNum=${pageNum}&pageSize=${pageSize}` })
+  return res.data || { records: [], total: 0 }
+}, { pageSize: PAGE_SIZE })
 
 const form = ref({ startDate: '', endDate: '', reason: '' })
 
@@ -135,14 +154,19 @@ function onEndChange(e) {
 }
 
 async function fetchLeaves() {
-  loading.value = true
   try {
-    const res = await api({ url: '/api/teacher/leaves?pageNum=1&pageSize=50' })
-    leaves.value = res.data?.records || []
+    await resetLeaves()
   } catch (e) {
     if (!e || !e._handled) uni.showToast({ title: '加载请假记录失败', icon: 'none' })
-  } finally {
-    loading.value = false
+  }
+}
+
+async function loadMoreLeaves() {
+  if (!hasMore.value || loading.value) return
+  try {
+    await loadMoreLeavesPage()
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: '加载请假记录失败', icon: 'none' })
   }
 }
 
@@ -198,10 +222,13 @@ async function toggleLessons(item) {
   loadingLessons.value = true
   try {
     // 复用教师课表接口：请假时段内仍为待上课（status=1）的课次即尚未安排的课次
-    const res = await api({
-      url: `/api/teacher/lessons?pageNum=1&pageSize=100&dateFrom=${item.startDate}&dateTo=${item.endDate}`,
+    const records = await fetchAllPages(async ({ pageNum, pageSize }) => {
+      const res = await api({
+        url: `/api/teacher/lessons?pageNum=${pageNum}&pageSize=${pageSize}&dateFrom=${item.startDate}&dateTo=${item.endDate}`,
+      })
+      return res.data || { records: [], total: 0 }
     })
-    affectedLessons.value = (res.data?.records || []).filter(l => Number(l.status) === 1)
+    affectedLessons.value = records.filter(l => Number(l.status) === 1)
   } catch (e) {
     if (!e || !e._handled) uni.showToast({ title: '加载课次失败', icon: 'none' })
   } finally {
@@ -210,6 +237,7 @@ async function toggleLessons(item) {
 }
 
 onMounted(fetchLeaves)
+onReachBottom(loadMoreLeaves)
 </script>
 
 <style scoped>
@@ -316,6 +344,13 @@ onMounted(fetchLeaves)
 }
 .leave-time { font-size: 22rpx; color: #C4B8AE; }
 .cancel-btn { font-size: 24rpx; color: #E11D48; }
+
+.list-end {
+  text-align: center;
+  padding: 24rpx 0 40rpx;
+  font-size: 22rpx;
+  color: #B8ADA4;
+}
 
 .status-tag {
   display: inline-block;

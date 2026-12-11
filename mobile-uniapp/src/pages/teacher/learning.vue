@@ -43,6 +43,7 @@
             <text class="hw-content">{{ h.content }}</text>
             <image v-if="h.attachmentDisplayUrl" :src="h.attachmentDisplayUrl" mode="aspectFit" class="hw-attachment" />
             <text class="hw-time">{{ h.createTime }}</text>
+            <text v-if="h.deadline" class="hw-time">截止：{{ fmtDeadline(h.deadline) }}</text>
             <view class="hw-review-entry" @click="goHomeworkReview(h)">
               <text class="hw-review-progress">批改进度 {{ h.submittedCount ?? '-' }}/{{ h.rosterCount ?? '-' }} 已交<template v-if="h.reviewedCount"> · 已批 {{ h.reviewedCount }}</template></text>
               <text class="hw-review-go">批改 ›</text>
@@ -50,6 +51,18 @@
           </view>
           <view class="input-section">
             <textarea v-model="hwContent" placeholder="输入作业内容..." class="wx-textarea" />
+            <view class="deadline-row">
+              <text class="deadline-label">截止时间 <text class="required">*</text></text>
+              <view class="deadline-fields">
+                <picker mode="date" :value="deadlineDate" @change="onDeadlineDateChange">
+                  <view class="deadline-field" :class="{ error: deadlineError }">{{ deadlineDate || '选择日期' }}</view>
+                </picker>
+                <picker mode="time" :value="deadlineTime" @change="onDeadlineTimeChange">
+                  <view class="deadline-field" :class="{ error: deadlineError }">{{ deadlineTime || '选择时间' }}</view>
+                </picker>
+              </view>
+              <text v-if="deadlineError" class="field-error">{{ deadlineError }}</text>
+            </view>
             <button class="btn-secondary attachment-btn" @click="chooseAttachment">{{ attachmentUrl ? '已选择附件' : '上传作业图片' }}</button>
           </view>
           <view class="panel-actions">
@@ -92,6 +105,9 @@ const tab = ref(0)
 const homeworks = ref([])
 const hwContent = ref('')
 const attachmentUrl = ref('')
+const deadlineDate = ref('')
+const deadlineTime = ref('23:59')
+const deadlineError = ref('')
 const students = ref([])
 const comments = ref({})
 const tags = ref({})
@@ -170,21 +186,53 @@ async function attachProtectedUrls(items) {
   })))
 }
 
+function fmtDeadline(t) {
+  if (!t) return ''
+  return String(t).replace('T', ' ').slice(0, 16)
+}
+
+function onDeadlineDateChange(e) {
+  deadlineDate.value = e.detail.value
+  deadlineError.value = ''
+}
+
+function onDeadlineTimeChange(e) {
+  deadlineTime.value = e.detail.value
+  deadlineError.value = ''
+}
+
 async function publishHomework() {
   if (!hwContent.value && !attachmentUrl.value) return uni.showToast({ title: '请输入作业内容或上传附件', icon: 'none' })
+  deadlineError.value = ''
+  if (!deadlineDate.value || !deadlineTime.value) {
+    deadlineError.value = '请选择作业截止时间'
+    return
+  }
+  const deadline = `${deadlineDate.value}T${deadlineTime.value}:00`
+  if (new Date(deadline).getTime() <= Date.now()) {
+    deadlineError.value = '截止时间不能早于当前时间'
+    return
+  }
   try {
     await api({
       url: `/api/teacher/lessons/${currentLesson.value.id}/homeworks`,
       method: 'POST',
-      data: { content: hwContent.value, attachmentUrl: attachmentUrl.value || null }
+      data: { content: hwContent.value, attachmentUrl: attachmentUrl.value || null, deadline }
     })
     uni.showToast({ title: '发布成功' })
     hwContent.value = ''
     attachmentUrl.value = ''
+    deadlineDate.value = ''
+    deadlineTime.value = '23:59'
+    deadlineError.value = ''
     const r = await api({ url: `/api/teacher/homeworks/${currentLesson.value.id}` })
     homeworks.value = await attachProtectedUrls(r.data || [])
   } catch (e) {
-    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '发布失败'), icon: 'none' })
+    if (!e || !e._handled) {
+      const msg = getErrorMessage(e, '发布失败')
+      if (msg.includes('截止时间')) deadlineError.value = msg
+      uni.showToast({ title: msg, icon: 'none' })
+    }
   }
 }
 
@@ -227,15 +275,14 @@ async function submitRecords() {
 
 onMounted(async () => {
   try {
-    const r = await api({ url: '/api/teacher/lessons?pageNum=1&pageSize=200' })
-    const all = r.data?.records || []
-    // 本地时区取日期，避免 UTC+8 下 00:00–08:00 取到前一天（见 utils/date.js 注释）
+    // 只取「今天及以前」的最近课次，避免未来课次挤占 pageSize 造成历史课次不可选
     const today = todayLocalDate()
+    const r = await api({ url: `/api/teacher/lessons?pageNum=1&pageSize=50&dateTo=${today}` })
+    const all = r.data?.records || []
     // 今日待上课 + 历史已完成
     lessons.value = all
       .filter(l => l.lessonDate <= today)
       .filter(l => Number(l.status) === 1 || Number(l.status) === 2)
-      .slice(0, 50)
   } catch (e) {
     if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '加载课表失败'), icon: 'none' })
   }
@@ -312,6 +359,22 @@ onMounted(async () => {
 .hw-attachment { width: 100%; height: 300rpx; margin-top: 16rpx; border-radius: 8rpx; }
 .attachment-btn { margin-top: 16rpx; }
 .input-section { margin-top: 24rpx; }
+.deadline-row { margin-top: 20rpx; }
+.deadline-label { display: block; font-size: 24rpx; color: #4D4139; margin-bottom: 10rpx; }
+.required { color: #E54848; }
+.deadline-fields { display: flex; gap: 16rpx; }
+.deadline-field {
+  min-width: 180rpx;
+  padding: 16rpx 20rpx;
+  background: #F5F0ED;
+  border: 2rpx solid transparent;
+  border-radius: 12rpx;
+  font-size: 25rpx;
+  color: #2D2A26;
+  text-align: center;
+}
+.deadline-field.error { border-color: #E54848; background: #FFF5F5; }
+.field-error { display: block; margin-top: 8rpx; font-size: 22rpx; color: #E54848; }
 .panel-actions { margin-top: 32rpx; padding-bottom: 48rpx; }
 
 .student-section { padding: 20rpx 0; border-bottom: 1rpx solid #F5F0ED; }

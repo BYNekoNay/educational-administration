@@ -160,7 +160,10 @@
     <!-- Flow records -->
     <text class="section-header">课时流水</text>
 
-    <view v-if="flows.length === 0" class="empty-state">
+    <view v-if="flows.length === 0 && !flowsLoaded" class="empty-state">
+      <text class="empty-text">加载中...</text>
+    </view>
+    <view v-else-if="flows.length === 0" class="empty-state">
       <view class="ic ic-empty-box ic-clipboard"></view>
       <text class="empty-text">暂无流水记录</text>
     </view>
@@ -178,18 +181,43 @@
         </view>
       </view>
     </view>
+
+    <view v-if="flowsHasMore" class="list-end" @click="loadMoreFlows_">
+      <text>{{ flowsLoading ? '加载中...' : '上拉加载更多' }}</text>
+    </view>
+    <view v-else-if="flows.length > 0" class="list-end">
+      <text>没有更多了</text>
+    </view>
   </view>
 </template>
 
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
+import { onReachBottom } from '@dcloudio/uni-app'
 import { api, getCurrentStudentId } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
+import { useInfiniteList, normalizePage } from '@/utils/pagination'
 import StudentSwitcher from '@/components/StudentSwitcher.vue'
 
+const PAGE_SIZE = 20
 const accounts = ref([])
-const flows = ref([])
 const studentId = ref(getCurrentStudentId())
+const flowsLoaded = ref(false)
+
+const {
+  list: flows,
+  hasMore: flowsHasMore,
+  loading: flowsLoading,
+  reset: resetFlows,
+  loadMore: loadMoreFlows,
+} = useInfiniteList(async ({ pageNum, pageSize }) => {
+  const sid = studentId.value
+  if (!sid) return { records: [], total: 0 }
+  const res = await api({
+    url: `/api/finance/parent/students/${sid}/lesson-flows?pageNum=${pageNum}&pageSize=${pageSize}`,
+  })
+  return normalizePage(res.data)
+}, { pageSize: PAGE_SIZE })
 
 const totalRemaining = computed(() => {
   return accounts.value.reduce((sum, a) => sum + (Number(a.remainingLessons) || 0), 0)
@@ -241,6 +269,7 @@ function remainingColorClass(a) {
 
 function onStudentChange(id) {
   studentId.value = id
+  flowsLoaded.value = false
   loadData()
 }
 
@@ -378,28 +407,48 @@ async function doRenew() {
 }
 
 async function loadData() {
-  if (!studentId.value) return
+  if (!studentId.value) {
+    flowsLoaded.value = true
+    return
+  }
   const sid = studentId.value
   try {
-    const [aR, fR] = await Promise.all([
+    const [aR] = await Promise.all([
       api({ url: `/api/finance/parent/students/${sid}/lesson-account` }),
-      api({ url: `/api/finance/parent/students/${sid}/lesson-flows` })
+      resetFlows(),
     ])
     // 竞态守卫：加载期间切换学员时丢弃旧学员响应，避免账户/流水串号
     if (sid !== studentId.value) return
     accounts.value = aR.data || []
-    flows.value = fR.data || []
+    flowsLoaded.value = true
   } catch (e) {
     // request.js 已对业务/HTTP 错误弹过提示（_handled），此处仅兜底未处理异常
     if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '加载失败'), icon: 'none' })
   }
 }
 
+async function loadMoreFlows_() {
+  if (!flowsHasMore.value || flowsLoading.value) return
+  try {
+    await loadMoreFlows()
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '加载失败'), icon: 'none' })
+  }
+}
+
 onMounted(loadData)
+onReachBottom(loadMoreFlows_)
 </script>
 
 <style scoped>
 @import '@/styles/content.css';
+
+.list-end {
+  text-align: center;
+  padding: 24rpx 0 40rpx;
+  font-size: 22rpx;
+  color: #B8ADA4;
+}
 
 /* ─── Summary Bar ─── */
 .summary-bar {

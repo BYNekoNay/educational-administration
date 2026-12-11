@@ -15,10 +15,31 @@
       </view>
     </view>
 
+    <!-- 课时账户摘要：剩余课时 / 到期日 / 历史欠费 -->
+    <view class="account-bar">
+      <view class="account-item">
+        <text class="account-value">{{ remainingLessons }}</text>
+        <text class="account-label">剩余课时</text>
+      </view>
+      <view class="account-divider"></view>
+      <view class="account-item">
+        <text class="account-value account-value-sm">{{ expireDateText }}</text>
+        <text class="account-label">到期日</text>
+      </view>
+      <view class="account-divider"></view>
+      <view class="account-item">
+        <text class="account-value" :class="{ 'account-warn': arrears.hasArrears }">{{ arrearText }}</text>
+        <text class="account-label">历史欠费</text>
+      </view>
+    </view>
+
     <!-- Payment cards -->
     <text class="section-header">缴费记录</text>
 
-    <view v-if="payments.length === 0" class="empty-state">
+    <view v-if="payments.length === 0 && !firstLoaded" class="empty-state">
+      <text class="empty-text">加载中...</text>
+    </view>
+    <view v-else-if="payments.length === 0" class="empty-state">
       <view class="ic ic-empty-box ic-inbox"></view>
       <text class="empty-text">暂无缴费记录</text>
     </view>
@@ -51,29 +72,79 @@
         </view>
       </view>
     </view>
+
+    <view v-if="hasMore" class="list-end" @click="loadMorePayments_">
+      <text>{{ loadingMore ? '加载中...' : '上拉加载更多' }}</text>
+    </view>
+    <view v-else-if="payments.length > 0" class="list-end">
+      <text>没有更多了</text>
+    </view>
   </view>
 </template>
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import { onReachBottom } from '@dcloudio/uni-app'
 import { api, getCurrentStudentId } from '@/utils/request'
+import { getErrorMessage } from '@/utils/error'
+import { useInfiniteList, fetchAllPages, normalizePage } from '@/utils/pagination'
 import StudentSwitcher from '@/components/StudentSwitcher.vue'
 
-const payments = ref([])
+const PAGE_SIZE = 20
 const studentId = ref(getCurrentStudentId())
+const accounts = ref([])
+const arrears = ref({ arrearLessons: 0, arrearAmount: 0, hasArrears: false })
+const firstLoaded = ref(false)
+// 分页列表只含已加载记录；顶部「累计缴费/购买课时」需全量口径，单独汇总
+const summary = ref(null)
+
+const {
+  list: payments,
+  hasMore,
+  loading: loadingMore,
+  reset: resetPayments,
+  loadMore: loadMorePayments,
+} = useInfiniteList(async ({ pageNum, pageSize }) => {
+  const sid = studentId.value
+  if (!sid) return { records: [], total: 0 }
+  const res = await api({
+    url: `/api/parent/payments?studentId=${sid}&pageNum=${pageNum}&pageSize=${pageSize}`,
+  })
+  return normalizePage(res.data)
+}, { pageSize: PAGE_SIZE })
+
+const remainingLessons = computed(() =>
+  accounts.value.reduce((sum, a) => sum + (Number(a.remainingLessons) || 0), 0)
+)
+
+const expireDateText = computed(() => {
+  const dates = accounts.value
+    .map(a => a.expireDate)
+    .filter(Boolean)
+    .sort()
+  return dates.length ? dates[0] : '—'
+})
+
+const arrearText = computed(() => {
+  if (!arrears.value.hasArrears) return '无'
+  return `${Number(arrears.value.arrearLessons || 0)} 课时`
+})
 
 function goReceipt(p) {
   uni.navigateTo({ url: `/pages/parent/receipt?paymentId=${p.id}` })
 }
 
+function sumOf(rows, field) {
+  return rows.reduce((sum, p) => sum + (Number(p[field]) || 0), 0)
+}
+
 const totalAmount = computed(() => {
-  return payments.value
-    .reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
-    .toFixed(2)
+  const amount = summary.value ? summary.value.amount : sumOf(payments.value, 'amount')
+  return amount.toFixed(2)
 })
 
 const totalLessons = computed(() => {
-  return payments.value.reduce((sum, p) => sum + (Number(p.lessonCount) || 0), 0)
+  return summary.value ? summary.value.lessons : sumOf(payments.value, 'lessonCount')
 })
 
 function payTypeLabel(type) {
@@ -100,22 +171,58 @@ function formatTime(t) {
 
 function onStudentChange(id) {
   studentId.value = id
+  summary.value = null
+  firstLoaded.value = false
   loadData()
 }
 
-async function loadData() {
-  if (!studentId.value) return
-  const sid = studentId.value
+/** 顶部摘要需要全量缴费记录，逐页拉取后汇总（后端无家长端汇总接口） */
+async function loadSummary(sid) {
   try {
-    const res = await api({ url: `/api/parent/payments?studentId=${sid}` })
+    const all = await fetchAllPages(async ({ pageNum, pageSize }) => {
+      const res = await api({
+        url: `/api/parent/payments?studentId=${sid}&pageNum=${pageNum}&pageSize=${pageSize}`,
+      })
+      return normalizePage(res.data)
+    }, { pageSize: 200 })
     if (sid !== studentId.value) return
-    payments.value = res.data || []
+    summary.value = { amount: sumOf(all, 'amount'), lessons: sumOf(all, 'lessonCount') }
   } catch (e) {
-    if (!e || !e._handled) uni.showToast({ title: '加载失败', icon: 'none' })
+    // 汇总失败时回退为「已加载记录合计」，不阻塞列表
+    if (sid === studentId.value) summary.value = null
+  }
+}
+
+async function loadData() {
+  if (!studentId.value) {
+    firstLoaded.value = true
+    return
+  }
+  const sid = studentId.value
+  const [, accountRes, arrearRes] = await Promise.all([
+    resetPayments().catch(() => null),
+    api({ url: `/api/finance/parent/students/${sid}/lesson-account` }).catch(() => null),
+    api({ url: `/api/finance/parent/students/${sid}/arrears` }).catch(() => null),
+    loadSummary(sid),
+  ])
+  // 多子女快速切换：过期响应不得覆盖当前学员
+  if (sid !== studentId.value) return
+  accounts.value = accountRes?.data || []
+  arrears.value = arrearRes?.data || { arrearLessons: 0, arrearAmount: 0, hasArrears: false }
+  firstLoaded.value = true
+}
+
+async function loadMorePayments_() {
+  if (!hasMore.value || loadingMore.value) return
+  try {
+    await loadMorePayments()
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '加载失败'), icon: 'none' })
   }
 }
 
 onMounted(loadData)
+onReachBottom(loadMorePayments_)
 </script>
 
 <style scoped>
@@ -158,6 +265,54 @@ onMounted(loadData)
   height: 56rpx;
   background: rgba(255, 255, 255, 0.25);
   border-radius: 2rpx;
+}
+
+/* ─── 课时账户摘要 ─── */
+.account-bar {
+  display: flex;
+  align-items: center;
+  margin: 16rpx 24rpx 0;
+  padding: 22rpx 12rpx;
+  background: #FFFFFF;
+  border: 1rpx solid #E8E0DA;
+  border-radius: 20rpx;
+  box-shadow: 0 4rpx 16rpx rgba(45, 42, 38, 0.04);
+}
+
+.account-item {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+}
+
+.account-value {
+  font-size: 32rpx;
+  font-weight: 700;
+  color: #0E7490;
+  line-height: 1.2;
+}
+
+.account-value-sm {
+  font-size: 26rpx;
+  font-weight: 600;
+}
+
+.account-warn {
+  color: #D97706;
+}
+
+.account-label {
+  font-size: 21rpx;
+  color: #8C7E74;
+  margin-top: 6rpx;
+}
+
+.account-divider {
+  width: 1rpx;
+  height: 44rpx;
+  background: #F0ECE8;
 }
 
 /* ─── Empty State ─── */
@@ -250,5 +405,12 @@ onMounted(loadData)
   font-size: 24rpx;
   color: #0E7490;
   font-weight: 600;
+}
+
+.list-end {
+  text-align: center;
+  padding: 24rpx 0 40rpx;
+  font-size: 22rpx;
+  color: #B8ADA4;
 }
 </style>

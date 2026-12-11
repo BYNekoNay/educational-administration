@@ -11,13 +11,32 @@
         :key="idx"
         class="tab-item"
         :class="{ active: activeTab === idx }"
-        @click="activeTab = idx"
+        @click="switchTab(idx)"
       >{{ tab }}</view>
     </view>
 
+    <!-- 课程 / 日期区间筛选：父接口仅支持 studentId，其余条件在已加载全量数据上本地过滤 -->
+    <view class="filter-row">
+      <picker mode="selector" :range="courseLabels" :value="courseIndex" @change="onCourseChange">
+        <view class="filter-item">{{ courseLabel }} ▾</view>
+      </picker>
+      <picker mode="date" :value="dateFrom" @change="onDateFromChange">
+        <view class="filter-item" :class="{ active: !!dateFrom }">{{ dateFrom || '开始日期' }}</view>
+      </picker>
+      <text class="filter-sep">至</text>
+      <picker mode="date" :value="dateTo" @change="onDateToChange">
+        <view class="filter-item" :class="{ active: !!dateTo }">{{ dateTo || '结束日期' }}</view>
+      </picker>
+      <text v-if="hasExtraFilter" class="filter-reset" @click="resetExtraFilters">重置</text>
+    </view>
+    <text v-if="extraFilterActive" class="filter-hint">筛选需完整比对，已加载全部 {{ list.length }} 条报名记录</text>
+
     <!-- Empty state -->
-    <view v-if="filteredList.length === 0" class="empty-state">
+    <view v-if="filteredList.length === 0 && !hasMore && !loadingMore" class="empty-state">
       <text>暂无报名记录</text>
+    </view>
+    <view v-else-if="filteredList.length === 0 && loadingMore" class="empty-state">
+      <text>加载中...</text>
     </view>
 
     <!-- Enrollment cards list -->
@@ -63,10 +82,47 @@
       <!-- 报名合同/协议 -->
       <view v-if="contractsOf(e.id).length" class="contract-block">
         <text class="remark-label">合同 / 协议</text>
-        <view v-for="c in contractsOf(e.id)" :key="c.id" class="contract-item" @click="openContract(c)">
-          <text class="contract-name">{{ c.fileName || '报名合同' }}</text>
-          <text class="contract-status">{{ contractStatusText(c.status) }}</text>
-          <text class="contract-link">查看</text>
+        <view v-for="c in contractsOf(e.id)" :key="c.id" class="contract-item">
+          <view class="contract-line" @click="openContract(c)">
+            <text class="contract-name">{{ c.fileName || '报名合同' }}</text>
+            <text class="contract-status">{{ contractStatusText(c.status) }}</text>
+            <text class="contract-link">查看</text>
+          </view>
+          <view class="contract-line contract-sign-line">
+            <text class="contract-sign-info" v-if="c.signerName || c.signedTime">
+              已由 {{ c.signerName || '家长' }} 于 {{ formatContractTime(c.signedTime) }} 签署（版本 {{ c.contractVersion || 'v1.0' }}）
+            </text>
+            <text v-else class="contract-sign-info">尚未签署</text>
+            <text v-if="c.status === 1" class="contract-sign-btn" @click.stop="openSign(c)">阅读并签署</text>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 上拉加载 / 没有更多 -->
+    <view v-if="hasMore" class="list-end" @click="loadMoreData">
+      <text>{{ loadingMore ? '加载中...' : '上拉加载更多' }}</text>
+    </view>
+    <view v-else-if="filteredList.length > 0" class="list-end">
+      <text>没有更多了</text>
+    </view>
+
+    <!-- 电子签署弹窗 -->
+    <view v-if="signVisible" class="dialog-mask" @click="signVisible = false">
+      <view class="dialog" @click.stop>
+        <text class="dialog-title">阅读并签署电子合同</text>
+        <text class="dialog-sub">{{ signTarget?.fileName || '报名合同' }}</text>
+        <scroll-view scroll-y class="sign-terms">
+          <view class="term-item">1. 家长确认已完整阅读并同意本机构课程服务协议、退费规则及课堂管理制度。</view>
+          <view class="term-item">2. 课程课时自缴费之日起生效，具体上课时间以机构排课通知为准。</view>
+          <view class="term-item">3. 学员请假、调课、补课及退费均按机构现行制度办理，家长可通过家长端自助查询。</view>
+          <view class="term-item">4. 本合同自家长在线签署之日起生效，与本机构留存的纸质文本具有同等法律效力。</view>
+          <view class="term-item">5. 双方对合同内容发生争议时，应友好协商解决；协商不成的，按机构所在地法律处理。</view>
+        </scroll-view>
+        <input v-model="signerName" class="sign-input" placeholder="请输入签署人姓名" maxlength="20" />
+        <view class="dialog-actions">
+          <button class="btn-cancel" @click="signVisible = false">取消</button>
+          <button class="btn-confirm" :loading="signing" @click="submitSign">确认签署</button>
         </view>
       </view>
     </view>
@@ -75,17 +131,84 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import { onReachBottom } from '@dcloudio/uni-app'
 import { api, downloadProtectedFile, getCurrentStudentId } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
+import { useInfiniteList } from '@/utils/pagination'
 import StudentSwitcher from '@/components/StudentSwitcher.vue'
 
-const list = ref([])
+const PAGE_SIZE = 20
 const activeTab = ref(0)
 const tabs = ['全部', '待审核', '待缴费', '已完成', '已拒绝']
 const statusMap = { 1: '待审核', 2: '待缴费', 3: '已完成', 4: '已拒绝', 5: '已失效', 6: '已退费' }
 const payingId = ref(null)
 const studentId = ref(getCurrentStudentId())
 const contracts = ref([])
+// ---- 课程 / 日期区间筛选（父端接口无对应查询参数，本地过滤）----
+const courseOptions = ref([{ id: '', name: '全部课程' }])
+const courseId = ref('')
+const dateFrom = ref('')
+const dateTo = ref('')
+const courseLabels = computed(() => courseOptions.value.map(c => c.name))
+const courseIndex = computed(() => {
+  const idx = courseOptions.value.findIndex(c => String(c.id) === String(courseId.value))
+  return idx < 0 ? 0 : idx
+})
+const courseLabel = computed(() => courseOptions.value[courseIndex.value]?.name || '全部课程')
+const extraFilterActive = computed(() => !!courseId.value || !!dateFrom.value || !!dateTo.value)
+const hasExtraFilter = computed(() => extraFilterActive.value || activeTab.value !== 0)
+const signVisible = ref(false)
+const signing = ref(false)
+const signTarget = ref(null)
+const signerName = ref('')
+
+const {
+  list,
+  hasMore,
+  loading: loadingMore,
+  reset: resetList,
+  loadMore: loadMoreList,
+} = useInfiniteList(async ({ pageNum, pageSize }) => {
+  const sid = studentId.value
+  const url = sid
+    ? `/api/parent/enrollments?pageNum=${pageNum}&pageSize=${pageSize}&studentId=${sid}`
+    : `/api/parent/enrollments?pageNum=${pageNum}&pageSize=${pageSize}`
+  const res = await api({ url })
+  return res.data || { records: [], total: 0 }
+}, { pageSize: PAGE_SIZE })
+
+function formatContractTime(t) {
+  if (!t) return '-'
+  return String(t).replace('T', ' ').substring(0, 16)
+}
+
+function openSign(c) {
+  signTarget.value = c
+  signerName.value = ''
+  signVisible.value = true
+}
+
+async function submitSign() {
+  if (!signerName.value.trim()) {
+    uni.showToast({ title: '请输入签署人姓名', icon: 'none' })
+    return
+  }
+  signing.value = true
+  try {
+    await api({
+      url: `/api/parent/contracts/${signTarget.value.id}/sign`,
+      method: 'POST',
+      data: { signerName: signerName.value.trim() }
+    })
+    uni.showToast({ title: '签署成功，已生成归档 PDF', icon: 'success' })
+    signVisible.value = false
+    await loadContracts()
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '签署失败'), icon: 'none' })
+  } finally {
+    signing.value = false
+  }
+}
 
 function contractsOf(enrollmentId) {
   return contracts.value.filter(c => Number(c.enrollmentId) === Number(enrollmentId))
@@ -95,9 +218,10 @@ function contractStatusText(s) {
 }
 async function openContract(c) {
   try {
-    const url = await downloadProtectedFile(c.fileUrl)
+    const targetUrl = c.signedPdfUrl || c.fileUrl
+    const url = await downloadProtectedFile(targetUrl)
     if (!url) return uni.showToast({ title: '合同文件不存在', icon: 'none' })
-    const isImage = /\.(png|jpe?g|gif|webp)$/i.test(c.fileUrl || '')
+    const isImage = /\.(png|jpe?g|gif|webp)$/i.test(targetUrl || '')
     if (isImage) {
       uni.previewImage({ urls: [url] })
     } else {
@@ -132,28 +256,109 @@ const filteredList = computed(() => {
   // 统一转 Number 防止 uni storage 字符串化导致 === 失败
   const sid = studentId.value != null ? Number(studentId.value) : null
   let result = sid ? list.value.filter(e => e.studentId != null && Number(e.studentId) === sid) : list.value
-  if (activeTab.value === 0) return result
-  return result.filter(e => e.status === activeTab.value)
+  if (activeTab.value !== 0) result = result.filter(e => e.status === activeTab.value)
+  if (courseId.value) result = result.filter(e => String(e.courseId) === String(courseId.value))
+  if (dateFrom.value || dateTo.value) {
+    result = result.filter(e => {
+      const day = String(e.createTime || '').slice(0, 10)
+      if (!day) return false
+      if (dateFrom.value && day < dateFrom.value) return false
+      if (dateTo.value && day > dateTo.value) return false
+      return true
+    })
+  }
+  return result
 })
 
 function onStudentChange(id) {
   studentId.value = id
+  list.value = []
+  activeTab.value = 0
+  courseId.value = ''
+  dateFrom.value = ''
+  dateTo.value = ''
   fetchData()
 }
 
-async function fetchData() {
-  const sid = studentId.value
+function switchTab(idx) {
+  if (activeTab.value === idx) return
+  activeTab.value = idx
+  refetch()
+}
+
+function onCourseChange(e) {
+  const opt = courseOptions.value[Number(e.detail.value)]
+  courseId.value = opt ? opt.id : ''
+  refetch()
+}
+
+function onDateFromChange(e) {
+  dateFrom.value = e.detail.value
+  if (dateTo.value && dateFrom.value > dateTo.value) dateTo.value = ''
+  refetch()
+}
+
+function onDateToChange(e) {
+  dateTo.value = e.detail.value
+  if (dateFrom.value && dateTo.value && dateTo.value < dateFrom.value) dateFrom.value = ''
+  refetch()
+}
+
+function resetExtraFilters() {
+  courseId.value = ''
+  dateFrom.value = ''
+  dateTo.value = ''
+  if (activeTab.value !== 0) {
+    activeTab.value = 0
+  }
+  refetch()
+}
+
+/** 筛选条件变化 / 切 Tab：回到第 1 页；本地筛选需全量比对时自动加载全部页 */
+function refetch() {
+  fetchData({ loadAll: extraFilterActive.value || activeTab.value !== 0 })
+}
+
+async function fetchData({ loadAll = false } = {}) {
   try {
-    const url = sid
-      ? `/api/parent/enrollments?pageNum=1&pageSize=100&studentId=${sid}`
-      : '/api/parent/enrollments?pageNum=1&pageSize=100'
-    const res = await api({ url })
-    if (sid !== studentId.value) return
-    list.value = res.data?.records || res.data || []
+    await resetList()
+    if (loadAll) await loadAllPages()
     await ensureAmounts()
     await loadContracts()
   } catch (e) {
     if (!e || !e._handled) uni.showToast({ title: '加载失败', icon: 'none' })
+  }
+}
+
+/** 连续翻页直到没有更多（上限 50 页兜底），保证本地筛选结果完整 */
+async function loadAllPages() {
+  let guard = 0
+  while (hasMore.value && !loadingMore.value && guard < 50) {
+    await loadMoreList()
+    guard++
+  }
+}
+
+async function loadMoreData() {
+  if (!hasMore.value || loadingMore.value) return
+  try {
+    await loadMoreList()
+    await ensureAmounts()
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: '加载失败', icon: 'none' })
+  }
+}
+
+async function loadCourseOptions() {
+  try {
+    const r = await api({ url: '/api/parent/courses' })
+    const arr = Array.isArray(r.data) ? r.data : []
+    courseOptions.value = [
+      { id: '', name: '全部课程' },
+      ...arr.map(c => ({ id: c.id, name: c.name || ('课程 #' + c.id) }))
+    ]
+  } catch (e) {
+    courseOptions.value = [{ id: '', name: '全部课程' }]
   }
 }
 
@@ -198,7 +403,11 @@ async function handlePay(enrollment) {
   }
 }
 
-onMounted(fetchData)
+onMounted(() => {
+  loadCourseOptions()
+  fetchData()
+})
+onReachBottom(loadMoreData)
 </script>
 
 <style scoped>
@@ -206,6 +415,39 @@ onMounted(fetchData)
 
 .enrollment-card {
   margin-bottom: 24rpx;
+}
+
+.list-end {
+  text-align: center;
+  padding: 24rpx 0 40rpx;
+  font-size: 22rpx;
+  color: #B8ADA4;
+}
+
+/* 课程 / 日期筛选 */
+.filter-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12rpx;
+  padding: 0 32rpx 8rpx;
+}
+.filter-item {
+  font-size: 23rpx;
+  color: #8C7E74;
+  background: #F5F0ED;
+  padding: 10rpx 20rpx;
+  border-radius: 12rpx;
+  line-height: 1.4;
+}
+.filter-item.active { background: #E0F5F9; color: #0E7490; }
+.filter-sep { font-size: 22rpx; color: #B8ADA4; }
+.filter-reset { font-size: 23rpx; color: #0E7490; margin-left: auto; }
+.filter-hint {
+  display: block;
+  padding: 4rpx 32rpx 12rpx;
+  font-size: 21rpx;
+  color: #B8ADA4;
 }
 
 .card-pending-payment {
@@ -307,12 +549,98 @@ onMounted(fetchData)
 }
 .contract-item {
   display: flex;
-  align-items: center;
-  gap: 12rpx;
+  flex-direction: column;
   padding: 12rpx 0;
   border-bottom: 1rpx solid #EFE7E1;
 }
 .contract-item:last-child { border-bottom: none; }
+.contract-line {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+.contract-sign-line {
+  margin-top: 4rpx;
+  justify-content: space-between;
+}
+.contract-sign-info {
+  font-size: 22rpx;
+  color: #8C7E74;
+  flex: 1;
+  min-width: 0;
+}
+.contract-sign-btn {
+  font-size: 24rpx;
+  color: #0E7490;
+  font-weight: 600;
+  padding: 4rpx 16rpx;
+  border: 1rpx solid #0E7490;
+  border-radius: 20rpx;
+  flex-shrink: 0;
+}
+.dialog-mask {
+  position: fixed;
+  left: 0; right: 0; top: 0; bottom: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 999;
+}
+.dialog {
+  width: 620rpx;
+  background: #FFF;
+  border-radius: 20rpx;
+  padding: 32rpx;
+  box-sizing: border-box;
+}
+.dialog-title {
+  display: block;
+  font-size: 32rpx;
+  font-weight: 700;
+  color: #2D2A26;
+}
+.dialog-sub {
+  display: block;
+  font-size: 24rpx;
+  color: #8C7E74;
+  margin: 8rpx 0 16rpx;
+}
+.sign-terms {
+  height: 360rpx;
+  background: #FAF8F5;
+  border-radius: 12rpx;
+  padding: 16rpx 20rpx;
+  box-sizing: border-box;
+}
+.term-item {
+  font-size: 24rpx;
+  color: #4D4139;
+  line-height: 1.7;
+  margin-bottom: 10rpx;
+}
+.sign-input {
+  margin-top: 16rpx;
+  height: 76rpx;
+  border: 1rpx solid #E5DDD6;
+  border-radius: 12rpx;
+  padding: 0 20rpx;
+  font-size: 26rpx;
+}
+.dialog-actions {
+  display: flex;
+  gap: 20rpx;
+  margin-top: 24rpx;
+}
+.btn-cancel, .btn-confirm {
+  flex: 1;
+  height: 76rpx;
+  line-height: 76rpx;
+  border-radius: 12rpx;
+  font-size: 28rpx;
+}
+.btn-cancel { background: #F3EEE9; color: #4D4139; }
+.btn-confirm { background: #0E7490; color: #FFF; }
 .contract-name {
   flex: 1;
   min-width: 0;

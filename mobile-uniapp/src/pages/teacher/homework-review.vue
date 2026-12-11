@@ -11,10 +11,19 @@
       <text class="summary-item">已批改 {{ reviewedCount }} 人</text>
     </view>
 
+    <!-- 只看未批改（按现有 status=1 过滤，整份名单本地筛选） -->
+    <view class="filter-bar">
+      <view class="pending-filter" :class="{ active: pendingOnly }" @click="pendingOnly = !pendingOnly">
+        <text>{{ pendingOnly ? '✓ ' : '' }}只看未批改</text>
+      </view>
+      <text class="filter-hint">{{ pendingOnly ? `仅显示待批改 ${pendingCount} 人` : '未提交学员不在未批改范围' }}</text>
+    </view>
+
     <!-- 名单 -->
     <view v-if="rows.length === 0" class="empty-state"><text>该作业对应班级暂无在班学员</text></view>
+    <view v-else-if="filteredRows.length === 0" class="empty-state"><text>当前没有待批改的作业</text></view>
     <view v-else class="cell-group">
-      <view v-for="row in rows" :key="row.studentId" class="cell">
+      <view v-for="row in filteredRows" :key="row.studentId" class="cell">
         <view class="cell-body">
           <view class="row-head">
             <text class="row-name">{{ row.studentName || ('学员' + row.studentId) }}</text>
@@ -90,10 +99,14 @@ import { getErrorMessage } from '@/utils/error'
 
 const homeworkId = ref(null)
 const rows = ref([])
+const pendingOnly = ref(false)
 
 const submittedCount = computed(() => rows.value.filter(r => Number(r.status) > 0).length)
 const reviewedCount = computed(() => rows.value.filter(r => Number(r.status) === 2).length)
 const pendingCount = computed(() => rows.value.filter(r => Number(r.status) === 1).length)
+const filteredRows = computed(() => pendingOnly.value
+  ? rows.value.filter(r => Number(r.status) === 1)
+  : rows.value)
 
 const quickScores = ['A', 'B', 'C', '优', '良']
 const reviewTarget = ref(null)
@@ -186,6 +199,20 @@ onLoad((query) => {
   font-size: 24rpx; color: #0E7490;
   background: #E0F7FA; border-radius: 999rpx; padding: 8rpx 24rpx;
 }
+
+.filter-bar {
+  display: flex; align-items: center; gap: 16rpx;
+  padding: 8rpx 0 16rpx;
+}
+.pending-filter {
+  font-size: 24rpx; color: #8C7E74;
+  background: #F5F0ED; border-radius: 999rpx;
+  padding: 10rpx 28rpx;
+}
+.pending-filter.active {
+  background: #0E7490; color: #FFF;
+}
+.filter-hint { font-size: 22rpx; color: #A89C93; }
 
 .row-head { display: flex; justify-content: space-between; align-items: center; }
 .row-name { font-size: 30rpx; font-weight: 600; color: #2D2A26; }

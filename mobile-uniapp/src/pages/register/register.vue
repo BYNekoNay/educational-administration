@@ -24,7 +24,7 @@
     <view class="body-zone">
       <view class="form-card">
         <view class="input-wrap">
-          <view class="input-box">
+          <view class="input-box" :class="{ 'input-error': errors.username }">
             <text class="input-label">账号</text>
             <input
               class="input-field"
@@ -33,11 +33,12 @@
               placeholder-class="ph"
             />
           </view>
+          <text v-if="errors.username" class="field-error">{{ errors.username }}</text>
         </view>
         <view class="divider" />
 
         <view class="input-wrap">
-          <view class="input-box">
+          <view class="input-box" :class="{ 'input-error': errors.password }">
             <text class="input-label">密码</text>
             <input
               class="input-field"
@@ -47,11 +48,12 @@
               placeholder-class="ph"
             />
           </view>
+          <text v-if="errors.password" class="field-error">{{ errors.password }}</text>
         </view>
         <view class="divider" />
 
         <view class="input-wrap">
-          <view class="input-box">
+          <view class="input-box" :class="{ 'input-error': errors.confirmPassword }">
             <text class="input-label">确认</text>
             <input
               class="input-field"
@@ -61,11 +63,12 @@
               placeholder-class="ph"
             />
           </view>
+          <text v-if="errors.confirmPassword" class="field-error">{{ errors.confirmPassword }}</text>
         </view>
         <view class="divider" />
 
         <view class="input-wrap">
-          <view class="input-box">
+          <view class="input-box" :class="{ 'input-error': errors.realName }">
             <text class="input-label">姓名</text>
             <input
               class="input-field"
@@ -74,11 +77,12 @@
               placeholder-class="ph"
             />
           </view>
+          <text v-if="errors.realName" class="field-error">{{ errors.realName }}</text>
         </view>
         <view class="divider" />
 
         <view class="input-wrap">
-          <view class="input-box">
+          <view class="input-box" :class="{ 'input-error': errors.phone }">
             <text class="input-label">手机</text>
             <input
               class="input-field"
@@ -88,6 +92,7 @@
               placeholder-class="ph"
             />
           </view>
+          <text v-if="errors.phone" class="field-error">{{ errors.phone }}</text>
         </view>
 
         <button
@@ -110,7 +115,7 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { reactive, ref } from 'vue'
 import { api } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
 
@@ -122,26 +127,34 @@ const confirmPassword = ref('')
 const realName = ref('')
 const phone = ref('')
 const loading = ref(false)
+const errors = reactive({
+  username: '',
+  password: '',
+  confirmPassword: '',
+  realName: '',
+  phone: '',
+})
 
 function goBack() {
   uni.navigateBack()
 }
 
 async function handleRegister() {
-  if (!username.value || !password.value || !confirmPassword.value || !realName.value) {
-    uni.showToast({ title: '请填写账号、密码与姓名', icon: 'none' })
-    return
-  }
-  if (password.value !== confirmPassword.value) {
-    uni.showToast({ title: '两次输入的密码不一致', icon: 'none' })
-    return
-  }
-  if (password.value.length < 6) {
-    uni.showToast({ title: '密码至少 6 位', icon: 'none' })
-    return
-  }
-  if (phone.value && !/^1[3-9]\d{9}$/.test(phone.value)) {
-    uni.showToast({ title: '手机号格式不正确', icon: 'none' })
+  errors.username = !username.value.trim()
+    ? '请输入账号'
+    : username.value.trim().length < 3 ? '账号至少 3 位' : ''
+  errors.password = !password.value
+    ? '请输入密码'
+    : password.value.length < 6 || password.value.length > 32 ? '密码需为 6-32 位' : ''
+  errors.confirmPassword = !confirmPassword.value
+    ? '请再次输入密码'
+    : confirmPassword.value !== password.value ? '两次输入的密码不一致' : ''
+  errors.realName = !realName.value.trim()
+    ? '请输入家长姓名'
+    : realName.value.trim().length > 50 ? '姓名不能超过 50 个字符' : ''
+  errors.phone = phone.value && !/^1[3-9]\d{9}$/.test(phone.value) ? '请输入正确的 11 位手机号' : ''
+  if (Object.values(errors).some(Boolean)) {
+    uni.showToast({ title: '请检查表单填写', icon: 'none' })
     return
   }
 
@@ -305,6 +318,16 @@ async function loadParentStudents() {
   display: flex;
   align-items: center;
   height: 116rpx;
+}
+.input-box.input-error .input-field {
+  background: #FFF5F5;
+  border-color: #E54848;
+}
+.field-error {
+  display: block;
+  padding: 0 0 8rpx 120rpx;
+  font-size: 22rpx;
+  color: #E54848;
 }
 .input-label {
   font-size: 30rpx;

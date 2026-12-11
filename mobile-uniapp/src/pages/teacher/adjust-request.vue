@@ -24,7 +24,7 @@
     <!-- 我的申请 Tab -->
     <view v-if="activeTab === 'list'">
       <view v-if="loading" class="empty-state"><text>加载中...</text></view>
-      <view v-else-if="requests.length === 0" class="empty-state"><text>暂无调课申请</text></view>
+      <view v-else-if="requests.length === 0 && !hasMore" class="empty-state"><text>暂无调课申请</text></view>
 
       <view
         class="request-card"
@@ -62,6 +62,13 @@
         <view class="request-card-footer">
           <text class="request-time">{{ formatTime(item.createTime) }}</text>
         </view>
+      </view>
+
+      <view v-if="hasMore" class="list-end" @click="loadMoreRequests">
+        <text>{{ loading ? '加载中...' : '上拉加载更多' }}</text>
+      </view>
+      <view v-else-if="requests.length > 0" class="list-end">
+        <text>没有更多了</text>
       </view>
     </view>
 
@@ -155,14 +162,27 @@
 
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
+import { onReachBottom } from '@dcloudio/uni-app'
 import { api } from '@/utils/request'
+import { fetchAllPages, useInfiniteList } from '@/utils/pagination'
 
+const PAGE_SIZE = 20
 const activeTab = ref('list')
-const requests = ref([])
 const lessons = ref([])
 const periods = ref([])
-const loading = ref(false)
 const submitting = ref(false)
+
+const {
+  list: requests,
+  hasMore,
+  loading,
+  reset: resetRequests,
+  loadMore: loadMoreRequestsPage,
+} = useInfiniteList(async ({ pageNum, pageSize }) => {
+  // 后端分页默认 pageSize=10，这里显式分页避免静默截断历史申请
+  const res = await api({ url: `/api/teacher/adjust-requests?pageNum=${pageNum}&pageSize=${pageSize}` })
+  return res.data || { records: [], total: 0 }
+}, { pageSize: PAGE_SIZE })
 
 const form = ref({
   lessonId: '',
@@ -242,23 +262,31 @@ function switchTab(tab) {
 }
 
 async function fetchRequests() {
-  loading.value = true
   try {
-    // 后端分页默认 pageSize=10，不传会静默截断历史申请
-    const res = await api({ url: '/api/teacher/adjust-requests?pageNum=1&pageSize=50' })
-    requests.value = res.data?.records || []
+    await resetRequests()
   } catch (e) {
     if (!e || !e._handled) uni.showToast({ title: '加载申请失败', icon: 'none' })
-  } finally {
-    loading.value = false
+  }
+}
+
+async function loadMoreRequests() {
+  if (activeTab.value !== 'list' || !hasMore.value || loading.value) return
+  try {
+    await loadMoreRequestsPage()
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: '加载申请失败', icon: 'none' })
   }
 }
 
 async function fetchLessons() {
   try {
-    const res = await api({ url: '/api/teacher/lessons?pageNum=1&pageSize=50' })
+    // 班级/课次选择器需要完整数据，逐页拉全避免 pageSize 上限截断
+    const rows = await fetchAllPages(async ({ pageNum, pageSize }) => {
+      const res = await api({ url: `/api/teacher/lessons?pageNum=${pageNum}&pageSize=${pageSize}` })
+      return res.data || { records: [], total: 0 }
+    })
     // 后端仅允许待上课(status=1)课次发起调课，已完成/已调课课次申请必被 409 拒绝，这里提前过滤
-    lessons.value = (res.data?.records || []).filter(l => Number(l.status) === 1)
+    lessons.value = rows.filter(l => Number(l.status) === 1)
   } catch (e) {
     if (!e || !e._handled) uni.showToast({ title: '加载课表失败', icon: 'none' })
   }
@@ -287,8 +315,10 @@ watch(() => form.value.adjustDate, async (date) => {
   form.value.periodIdx = -1
   if (!date) return
   try {
-    const res = await api({ url: `/api/teacher/lessons?pageNum=1&pageSize=100&dateFrom=${date}&dateTo=${date}` })
-    const records = res.data?.records || []
+    const records = await fetchAllPages(async ({ pageNum, pageSize }) => {
+      const r = await api({ url: `/api/teacher/lessons?pageNum=${pageNum}&pageSize=${pageSize}&dateFrom=${date}&dateTo=${date}` })
+      return r.data || { records: [], total: 0 }
+    })
     const set = new Set()
     const names = []
     for (const l of records) {
@@ -371,6 +401,7 @@ onMounted(() => {
   fetchLessons()
   fetchPeriods()
 })
+onReachBottom(loadMoreRequests)
 </script>
 
 <style scoped>
@@ -480,6 +511,13 @@ onMounted(() => {
 .request-time {
   font-size: 22rpx;
   color: #C4B8AE;
+}
+
+.list-end {
+  text-align: center;
+  padding: 24rpx 0 40rpx;
+  font-size: 22rpx;
+  color: #B8ADA4;
 }
 
 /* ─── Status tags ─── */

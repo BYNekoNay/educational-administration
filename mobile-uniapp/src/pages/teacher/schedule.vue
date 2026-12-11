@@ -1,11 +1,25 @@
 <template>
   <view class="page-wrap">
     <text class="page-title">我的课表</text>
-    <text class="page-sub">全部授课安排（按日期分组）</text>
+    <text class="page-sub">按日期分组查看授课安排</text>
+
+    <!-- 周/月视图切换 -->
+    <view class="view-bar">
+      <view class="view-tabs">
+        <text :class="['view-tab', { active: viewMode === 'week' }]" @click="setMode('week')">周视图</text>
+        <text :class="['view-tab', { active: viewMode === 'month' }]" @click="setMode('month')">月视图</text>
+      </view>
+      <view class="period-nav">
+        <text class="nav-btn" @click="shiftPeriod(-1)">‹</text>
+        <text class="period-label">{{ periodLabel }}</text>
+        <text class="nav-btn" @click="shiftPeriod(1)">›</text>
+        <text class="today-btn" @click="goToday">今天</text>
+      </view>
+    </view>
 
     <view v-if="loading" class="empty-state"><text>加载中...</text></view>
-    <view v-else-if="groups.length === 0" class="empty-state">
-      <text>暂无课次安排</text>
+    <view v-else-if="groups.length === 0 && !hasMore" class="empty-state">
+      <text>{{ emptyText }}</text>
       <text class="empty-tip">排课后会自动显示在这里</text>
     </view>
 
@@ -51,18 +65,102 @@
         </view>
       </view>
     </view>
+
+    <view v-if="hasMore" class="list-end" @click="loadMoreLessons">
+      <text>{{ loading ? '加载中...' : '上拉加载更多' }}</text>
+    </view>
+    <view v-else-if="lessons.length > 0" class="list-end">
+      <text>没有更多了</text>
+    </view>
   </view>
 </template>
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import { onReachBottom } from '@dcloudio/uni-app'
 import { api } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
+import { useInfiniteList } from '@/utils/pagination'
 import { groupLessonsByDate, isToday, todayPlusDays } from '@/utils/schedule-summary'
 
-const loading = ref(false)
-const lessons = ref([])
+const PAGE_SIZE = 20
 const todayStr = todayPlusDays(0)
+
+// 周/月视图：周视图沿用原有按日期分组列表，月视图展示整月课次
+const viewMode = ref('week')
+const anchor = ref(new Date())
+const dateFrom = ref('')
+const dateTo = ref('')
+
+function pad2(n) { return String(n).padStart(2, '0') }
+function fmtDate(d) { return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}` }
+function startOfWeek(d) {
+  const x = new Date(d)
+  const day = x.getDay() || 7
+  x.setDate(x.getDate() - (day - 1))
+  return x
+}
+function addDays(d, n) {
+  const x = new Date(d)
+  x.setDate(x.getDate() + n)
+  return x
+}
+
+function applyPeriod() {
+  const d = anchor.value
+  if (viewMode.value === 'week') {
+    const start = startOfWeek(d)
+    dateFrom.value = fmtDate(start)
+    dateTo.value = fmtDate(addDays(start, 6))
+  } else {
+    dateFrom.value = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-01`
+    dateTo.value = fmtDate(new Date(d.getFullYear(), d.getMonth() + 1, 0))
+  }
+}
+applyPeriod()
+
+const periodLabel = computed(() => {
+  if (viewMode.value === 'week') {
+    return `${dateFrom.value.slice(5)} ~ ${dateTo.value.slice(5)}`
+  }
+  return `${anchor.value.getFullYear()}年${anchor.value.getMonth() + 1}月`
+})
+const emptyText = computed(() => viewMode.value === 'week' ? '本周暂无课次安排' : '本月暂无课次安排')
+
+const {
+  list: lessons,
+  hasMore,
+  loading,
+  reset: resetLessons,
+  loadMore: loadMoreLessonsPage,
+} = useInfiniteList(async ({ pageNum, pageSize }) => {
+  const res = await api({ url: `/api/teacher/lessons?pageNum=${pageNum}&pageSize=${pageSize}&dateFrom=${dateFrom.value}&dateTo=${dateTo.value}` })
+  // 后端已按当前教师过滤，无需客户端再按 teacherId 过滤（类型不一致时会误清空列表）
+  return res.data || { records: [], total: 0 }
+}, { pageSize: PAGE_SIZE })
+
+function setMode(mode) {
+  if (viewMode.value === mode) return
+  viewMode.value = mode
+  applyPeriod()
+  fetchSchedule()
+}
+
+function shiftPeriod(delta) {
+  if (viewMode.value === 'week') {
+    anchor.value = addDays(anchor.value, delta * 7)
+  } else {
+    anchor.value = new Date(anchor.value.getFullYear(), anchor.value.getMonth() + delta, 1)
+  }
+  applyPeriod()
+  fetchSchedule()
+}
+
+function goToday() {
+  anchor.value = new Date()
+  applyPeriod()
+  fetchSchedule()
+}
 
 const groups = computed(() => {
   // 最新日期在前
@@ -79,15 +177,19 @@ function statusText(s) { return { 1: '待上课', 2: '已完成', 3: '已取消'
 function tagClass(s) { return { 1: 'tag-primary', 2: 'tag-success', 3: 'tag-muted', 4: 'tag-warning' }[s] || 'tag-muted' }
 
 async function fetchSchedule() {
-  loading.value = true
   try {
-    const res = await api({ url: '/api/teacher/lessons?pageNum=1&pageSize=200' })
-    // 后端已按当前教师过滤，无需客户端再按 teacherId 过滤（类型不一致时会误清空列表）
-    lessons.value = (res.data && res.data.records) || []
+    await resetLessons()
   } catch (e) {
     if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '加载失败'), icon: 'none' })
-  } finally {
-    loading.value = false
+  }
+}
+
+async function loadMoreLessons() {
+  if (!hasMore.value || loading.value) return
+  try {
+    await loadMoreLessonsPage()
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '加载失败'), icon: 'none' })
   }
 }
 
@@ -124,10 +226,66 @@ async function completeLesson(lesson) {
 }
 
 onMounted(fetchSchedule)
+onReachBottom(loadMoreLessons)
 </script>
 
 <style scoped>
 @import '@/styles/content.css';
+
+.view-bar {
+  margin: 0 24rpx 20rpx;
+  padding: 16rpx 20rpx;
+  background: #FFF;
+  border-radius: 20rpx;
+  box-shadow: 0 4rpx 16rpx rgba(14, 116, 144, 0.06);
+}
+.view-tabs {
+  display: flex;
+  background: #F5F0ED;
+  border-radius: 14rpx;
+  padding: 4rpx;
+}
+.view-tab {
+  flex: 1;
+  text-align: center;
+  padding: 12rpx 0;
+  font-size: 26rpx;
+  color: #8C7E74;
+  border-radius: 12rpx;
+}
+.view-tab.active {
+  background: #FFF;
+  color: #0E7490;
+  font-weight: 600;
+  box-shadow: 0 2rpx 8rpx rgba(14, 116, 144, 0.12);
+}
+.period-nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16rpx;
+  margin-top: 14rpx;
+}
+.nav-btn {
+  font-size: 36rpx;
+  color: #0E7490;
+  padding: 0 20rpx;
+  line-height: 1;
+}
+.period-label {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #2D2A26;
+  min-width: 220rpx;
+  text-align: center;
+}
+.today-btn {
+  font-size: 22rpx;
+  color: #0E7490;
+  background: #E6F7FA;
+  padding: 6rpx 18rpx;
+  border-radius: 999rpx;
+}
 
 .schedule-card {
   min-height: auto;
@@ -178,6 +336,12 @@ onMounted(fetchSchedule)
   border-radius: 24rpx;
   margin: 0 12rpx;
   padding-top: 8rpx;
+}
+.list-end {
+  text-align: center;
+  padding: 24rpx 0 40rpx;
+  font-size: 22rpx;
+  color: #B8ADA4;
 }
 .day-header {
   display: flex;

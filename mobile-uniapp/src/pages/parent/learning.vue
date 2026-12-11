@@ -13,9 +13,21 @@
 
     <!-- 考勤 -->
     <template v-if="tab === 0">
-      <view v-if="attendances.length === 0" class="empty-state"><text>暂无考勤记录</text></view>
+      <!-- 考勤状态筛选（本地作用于已加载记录） -->
+      <view class="hw-filter">
+        <text
+          v-for="opt in attFilterOptions"
+          :key="opt.value"
+          class="hw-filter-item"
+          :class="{ active: attFilter === opt.value }"
+          @click="setAttFilter(opt.value)"
+        >{{ opt.label }}</text>
+      </view>
+      <text v-if="attFilter !== -1" class="filter-hint">筛选作用于已加载的考勤记录，可继续上拉加载更多</text>
+      <view v-if="filteredAttendances.length === 0 && !attendanceLoaded" class="empty-state"><text>加载中...</text></view>
+      <view v-else-if="filteredAttendances.length === 0" class="empty-state"><text>暂无考勤记录</text></view>
       <view v-else class="cell-group">
-        <view v-for="a in attendances" :key="a.id" class="cell">
+        <view v-for="a in filteredAttendances" :key="a.id" class="cell">
           <view class="cell-body">
             <text class="cell-title">{{ a.lessonInfo || ('课次' + a.lessonId) }} · {{ attStatus(a.status) }}</text>
             <text class="cell-desc">扣课时: {{ a.deductLessons || 0 }} · {{ a.checkTime }}</text>
@@ -24,6 +36,12 @@
             <text class="tag" :class="attTagClass(a.status)">{{ attStatus(a.status) }}</text>
           </view>
         </view>
+      </view>
+      <view v-if="attendanceHasMore" class="list-end" @click="loadMoreAttendances">
+        <text>{{ attendanceLoading ? '加载中...' : '上拉加载更多' }}</text>
+      </view>
+      <view v-else-if="filteredAttendances.length > 0" class="list-end">
+        <text>没有更多了</text>
       </view>
     </template>
 
@@ -36,10 +54,24 @@
           :key="opt.value"
           class="hw-filter-item"
           :class="{ active: hwFilter === opt.value }"
-          @click="hwFilter = opt.value"
+          @click="setHwFilter(opt.value)"
         >{{ opt.label }}</text>
       </view>
-      <view v-if="filteredHomeworks.length === 0" class="empty-state"><text>暂无作业</text></view>
+      <!-- 课次筛选（走后端 lessonId 参数） -->
+      <view class="hw-filter">
+        <picker
+          v-if="lessonOptions.length > 1"
+          mode="selector"
+          :range="lessonOptions"
+          :value="lessonIndex"
+          @change="onLessonChange"
+        >
+          <view class="hw-filter-item lesson-picker">{{ lessonLabel }} ▾</view>
+        </picker>
+        <text v-if="hwFilter !== -1" class="filter-hint inline">状态筛选作用于已加载记录</text>
+      </view>
+      <view v-if="homeworks.length === 0 && !homeworkLoaded" class="empty-state"><text>加载中...</text></view>
+      <view v-else-if="filteredHomeworks.length === 0" class="empty-state"><text>暂无作业</text></view>
       <view v-else class="cell-group">
         <view v-for="h in filteredHomeworks" :key="h.id" class="cell">
           <view class="cell-body">
@@ -75,6 +107,13 @@
             >{{ h.submissionStatus === 1 ? '修改作业' : '提交作业' }}</button>
           </view>
         </view>
+      </view>
+
+      <view v-if="homeworkHasMore" class="list-end" @click="loadMoreHomeworks_">
+        <text>{{ homeworkLoading ? '加载中...' : '上拉加载更多' }}</text>
+      </view>
+      <view v-else-if="filteredHomeworks.length > 0" class="list-end">
+        <text>没有更多了</text>
       </view>
 
       <!-- 提交/修改作业弹窗 -->
@@ -150,16 +189,116 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import { onReachBottom } from '@dcloudio/uni-app'
 import { api, downloadProtectedFile, uploadFile, getCurrentStudentId } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
+import { useInfiniteList, normalizePage } from '@/utils/pagination'
 import StudentSwitcher from '@/components/StudentSwitcher.vue'
 
+const PAGE_SIZE = 20
+const attendanceLoaded = ref(false)
+const homeworkLoaded = ref(false)
 const tab = ref(0)
-const attendances = ref([])
-const homeworks = ref([])
 const records = ref([])
 const statusLogs = ref([])
 const studentId = ref(getCurrentStudentId())
+
+const {
+  list: attendances,
+  hasMore: attendanceHasMore,
+  loading: attendanceLoading,
+  reset: resetAttendances,
+  loadMore: loadMoreAttendancesPage,
+} = useInfiniteList(async ({ pageNum, pageSize }) => {
+  const sid = studentId.value
+  if (!sid) return { records: [], total: 0 }
+  const res = await api({ url: `/api/parent/students/${sid}/attendance?pageNum=${pageNum}&pageSize=${pageSize}` })
+  return normalizePage(res.data)
+}, { pageSize: PAGE_SIZE })
+
+// ---- 考勤状态筛选（1 到课 / 2 迟到 / 3 请假 / 4 缺勤）----
+const attFilter = ref(-1)
+const attFilterOptions = [
+  { value: -1, label: '全部' },
+  { value: 1, label: '到课' },
+  { value: 2, label: '迟到' },
+  { value: 3, label: '请假' },
+  { value: 4, label: '缺勤' },
+]
+const filteredAttendances = computed(() =>
+  attFilter.value === -1
+    ? attendances.value
+    : attendances.value.filter(a => Number(a.status) === attFilter.value)
+)
+function setAttFilter(value) {
+  if (attFilter.value === value) return
+  attFilter.value = value
+  // 筛选变化后回到第 1 页
+  resetAttendances().catch(e => {
+    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '加载失败'), icon: 'none' })
+  })
+}
+
+// ---- 作业分页（后端支持 lessonId 课次筛选）----
+const hwLessonId = ref('')
+const lessonOptions = ref([{ id: '', label: '全部课次' }])
+const lessonIndex = computed(() => {
+  const idx = lessonOptions.value.findIndex(o => String(o.id) === String(hwLessonId.value))
+  return idx < 0 ? 0 : idx
+})
+const lessonLabel = computed(() => lessonOptions.value[lessonIndex.value]?.label || '全部课次')
+
+const {
+  list: homeworks,
+  hasMore: homeworkHasMore,
+  loading: homeworkLoading,
+  reset: resetHomeworks,
+  loadMore: loadMoreHomeworks,
+} = useInfiniteList(async ({ pageNum, pageSize }) => {
+  const sid = studentId.value
+  if (!sid) return { records: [], total: 0 }
+  let url = `/api/parent/students/${sid}/homeworks?pageNum=${pageNum}&pageSize=${pageSize}`
+  if (hwLessonId.value) url += `&lessonId=${hwLessonId.value}`
+  const res = await api({ url })
+  const page = normalizePage(res.data)
+  const hws = await Promise.all(page.records.map(async item => ({
+    ...item,
+    attachmentDisplayUrl: item.attachmentUrl
+      ? await downloadProtectedFile(item.attachmentUrl).catch(() => '')
+      : '',
+    submissionDisplayUrls: await resolveSubmissionImages(item.submissionAttachmentUrls, item.submissionId)
+  })))
+  if (sid !== studentId.value) return { records: [], total: 0 }
+  return { records: hws, total: page.total }
+}, { pageSize: PAGE_SIZE })
+
+function onLessonChange(e) {
+  const opt = lessonOptions.value[Number(e.detail.value)]
+  const next = opt ? opt.id : ''
+  if (String(next) === String(hwLessonId.value)) return
+  hwLessonId.value = next
+  resetHomeworks().catch(err => {
+    if (!err || !err._handled) uni.showToast({ title: getErrorMessage(err, '作业加载失败'), icon: 'none' })
+  })
+}
+
+async function loadLessonOptions(sid) {
+  try {
+    const res = await api({ url: `/api/parent/students/${sid}/schedule` })
+    if (sid !== studentId.value) return
+    const rows = Array.isArray(res.data) ? res.data : []
+    lessonOptions.value = [
+      { id: '', label: '全部课次' },
+      ...rows.map(l => ({
+        id: l.id,
+        label: `${l.courseName || '课次'} ${l.lessonDate || ''}${l.startTime ? ' ' + String(l.startTime).slice(0, 5) : ''}`.trim()
+      }))
+    ]
+  } catch (e) {
+    // 课次列表失败时仅保留「全部课次」，不阻塞作业加载
+    lessonOptions.value = [{ id: '', label: '全部课次' }]
+  }
+}
 
 // ---- 学籍异动（V18） ----
 function logText(t) {
@@ -197,6 +336,14 @@ const hwFilterOptions = [
 const filteredHomeworks = computed(() =>
   hwFilter.value === -1 ? homeworks.value : homeworks.value.filter(h => (h.submissionStatus || 0) === hwFilter.value)
 )
+function setHwFilter(value) {
+  if (hwFilter.value === value) return
+  hwFilter.value = value
+  // 筛选变化后回到第 1 页
+  resetHomeworks().catch(e => {
+    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '作业加载失败'), icon: 'none' })
+  })
+}
 
 function hwStatusText(s) {
   return { 0: '未提交', 1: '待批改', 2: '已批改' }[s || 0] || '未提交'
@@ -283,6 +430,14 @@ async function doSubmitHomework() {
 
 function onStudentChange(id) {
   studentId.value = id
+  attendances.value = []
+  homeworks.value = []
+  attendanceLoaded.value = false
+  homeworkLoaded.value = false
+  attFilter.value = -1
+  hwFilter.value = -1
+  hwLessonId.value = ''
+  lessonOptions.value = [{ id: '', label: '全部课次' }]
   loadData()
   loadStatusLogs()
 }
@@ -291,37 +446,57 @@ function attStatus(s) { return { 1: '到课', 2: '迟到', 3: '请假', 4: '缺�
 function attTagClass(s) { return { 1: 'tag-success', 2: 'tag-warning', 3: 'tag-info', 4: 'tag-danger' }[s] || 'tag-muted' }
 
 async function loadData() {
-  if (!studentId.value) return
+  if (!studentId.value) {
+    attendanceLoaded.value = true
+    homeworkLoaded.value = true
+    return
+  }
   const sid = studentId.value
   try {
-    const [aR, lR] = await Promise.all([
-      api({ url: `/api/parent/students/${sid}/attendance?pageNum=1&pageSize=100` }),
+    const [, lR] = await Promise.all([
+      resetAttendances(),
       api({ url: `/api/parent/students/${sid}/learning-records` })
     ])
+    attendanceLoaded.value = true
     if (sid !== studentId.value) return
-    attendances.value = (aR.data && aR.data.records) || (aR.data || [])
     records.value = lR.data || []
     await loadHomeworks()
+    await loadLessonOptions(sid)
   } catch (e) {
     // request.js 已对业务/HTTP 错误弹过提示（_handled），此处仅兜底未处理异常
+    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '加载失败'), icon: 'none' })
+  } finally {
+    attendanceLoaded.value = true
+  }
+}
+
+async function loadMoreAttendances() {
+  if (tab.value !== 0 || !attendanceHasMore.value || attendanceLoading.value) return
+  try {
+    await loadMoreAttendancesPage()
+  } catch (e) {
     if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '加载失败'), icon: 'none' })
   }
 }
 
 async function loadHomeworks() {
-  const sid = studentId.value
-  if (!sid) return
+  if (!studentId.value) {
+    homeworkLoaded.value = true
+    return
+  }
   try {
-    const hR = await api({ url: `/api/parent/students/${sid}/homeworks` })
-    const hws = await Promise.all((hR.data || []).map(async item => ({
-      ...item,
-      attachmentDisplayUrl: item.attachmentUrl
-        ? await downloadProtectedFile(item.attachmentUrl).catch(() => '')
-        : '',
-      submissionDisplayUrls: await resolveSubmissionImages(item.submissionAttachmentUrls, item.submissionId)
-    })))
-    if (sid !== studentId.value) return
-    homeworks.value = hws
+    await resetHomeworks()
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '作业加载失败'), icon: 'none' })
+  } finally {
+    homeworkLoaded.value = true
+  }
+}
+
+async function loadMoreHomeworks_() {
+  if (tab.value !== 1 || !homeworkHasMore.value || homeworkLoading.value) return
+  try {
+    await loadMoreHomeworks()
   } catch (e) {
     if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '作业加载失败'), icon: 'none' })
   }
@@ -343,6 +518,10 @@ async function resolveSubmissionImages(json, submissionId) {
 }
 
 onMounted(() => { loadData(); loadStatusLogs() })
+onReachBottom(() => {
+  if (tab.value === 0) loadMoreAttendances()
+  else if (tab.value === 1) loadMoreHomeworks_()
+})
 </script>
 
 <style scoped>
@@ -354,6 +533,12 @@ onMounted(() => { loadData(); loadStatusLogs() })
   gap: 16rpx;
   margin-top: 8rpx;
 }
+.list-end {
+  text-align: center;
+  padding: 24rpx 0 40rpx;
+  font-size: 22rpx;
+  color: #B8ADA4;
+}
 .homework-image { width: 100%; height: 300rpx; margin: 16rpx 0; border-radius: 8rpx; }
 
 /* 作业状态筛选 */
@@ -363,6 +548,14 @@ onMounted(() => { loadData(); loadStatusLogs() })
   border-radius: 999rpx; background: #F5F0ED;
 }
 .hw-filter-item.active { background: #0E7490; color: #FFF; }
+.lesson-picker { min-width: 260rpx; text-align: center; }
+.filter-hint {
+  display: block;
+  padding: 0 8rpx 12rpx;
+  font-size: 21rpx;
+  color: #B8ADA4;
+}
+.filter-hint.inline { padding: 8rpx 0 16rpx; margin-left: auto; }
 
 /* 作业卡片 */
 .hw-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16rpx; }

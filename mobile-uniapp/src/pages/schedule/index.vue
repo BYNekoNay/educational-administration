@@ -37,7 +37,7 @@
             <view v-for="l in d.lessons" :key="l.id" class="week-card" @click="goSchedule">
               <text class="week-card-time">{{ (l.startTime || '').slice(0, 5) }}</text>
               <text class="week-card-name">{{ l.courseName || '课程' }}</text>
-              <text class="week-card-sub">{{ l.className || '' }}</text>
+              <text class="week-card-sub">{{ l.className || '' }}{{ teacherText(l) }}</text>
             </view>
             <text v-if="!d.lessons.length" class="week-empty">无课</text>
           </view>
@@ -66,7 +66,7 @@
               <text class="tag" :class="tagClass(lesson)">{{ statusText(lesson) }}</text>
             </view>
             <text class="lesson-meta">{{ lesson.startTime }} - {{ lesson.endTime }}</text>
-            <text class="lesson-sub">{{ lesson.className || '班级' }} · {{ lesson.classroomName || '教室' }}</text>
+            <text class="lesson-sub">{{ lesson.className || '班级' }} · {{ lesson.classroomName || '教室' }}{{ teacherText(lesson) }}</text>
           </view>
         </view>
       </view>
@@ -92,7 +92,7 @@
                 <text class="tag" :class="tagClass(lesson)">{{ statusText(lesson) }}</text>
               </view>
               <text class="lesson-meta">{{ lesson.startTime }} - {{ lesson.endTime }}</text>
-              <text class="lesson-sub">{{ lesson.className || '班级' }} · {{ lesson.classroomName || '教室' }}</text>
+              <text class="lesson-sub">{{ lesson.className || '班级' }} · {{ lesson.classroomName || '教室' }}{{ teacherText(lesson) }}</text>
             </view>
           </view>
         </view>
@@ -108,6 +108,7 @@ import { onShow } from '@dcloudio/uni-app'
 import StudentSwitcher from '@/components/StudentSwitcher.vue'
 import { api, getCurrentStudentId } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
+import { fetchAllPages } from '@/utils/pagination'
 import { filterUpcoming, groupLessonsByDate, isToday, todayPlusDays } from '@/utils/schedule-summary'
 
 const isParent = ref(true)
@@ -160,6 +161,9 @@ function statusText(lesson) {
   if (isToday(lesson.lessonDate)) return '今日'
   return '待上课'
 }
+function teacherText(lesson) {
+  return isParent.value && lesson.teacherName ? ` · 教师：${lesson.teacherName}` : ''
+}
 function tagClass(lesson) {
   if (lesson.leaveStatus === 2) return 'tag-leave'
   if (lesson.leaveStatus === 1) return 'tag-warning'
@@ -186,10 +190,13 @@ async function loadSchedule() {
       if (sid !== studentId.value) return
       list = res.data || []
     } else {
-      const res = await api({
-        url: `/api/teacher/lessons?pageNum=1&pageSize=100&dateFrom=${from}&dateTo=${to}`,
+      // 7 天窗口内需要完整课次，逐页拉全避免 pageSize 上限截断
+      list = await fetchAllPages(async ({ pageNum, pageSize }) => {
+        const res = await api({
+          url: `/api/teacher/lessons?pageNum=${pageNum}&pageSize=${pageSize}&dateFrom=${from}&dateTo=${to}`,
+        })
+        return res.data || { records: [], total: 0 }
       })
-      list = (res.data && res.data.records) || []
     }
     // 仅保留今日 ~ 未来 7 天窗口内的课次
     lessons.value = filterUpcoming(list, from, to)

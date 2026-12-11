@@ -3,15 +3,37 @@
     <text class="page-title">请假审批</text>
     <text class="page-sub">本班学员请假处理</text>
 
+    <!-- 筛选：状态 + 请假日期区间（后端未提供类型字段，故不做类型筛选） -->
+    <view class="filter-card">
+      <view class="filter-row">
+        <picker mode="selector" :range="statusOptions" :value="statusIndex" @change="onStatusChange">
+          <view class="filter-field">状态：{{ statusOptions[statusIndex] }}</view>
+        </picker>
+      </view>
+      <view class="filter-row">
+        <picker mode="date" :value="dateFrom" @change="e => { dateFrom = e.detail.value; resetPage() }">
+          <view class="filter-field">{{ dateFrom || '开始日期' }}</view>
+        </picker>
+        <text class="date-sep">至</text>
+        <picker mode="date" :value="dateTo" @change="e => { dateTo = e.detail.value; resetPage() }">
+          <view class="filter-field">{{ dateTo || '结束日期' }}</view>
+        </picker>
+      </view>
+      <view class="filter-footer">
+        <text class="filter-count">筛选结果 {{ filteredRequests.length }} 条</text>
+        <text class="filter-reset" @click="resetFilters">重置</text>
+      </view>
+    </view>
+
     <view v-if="loading" class="empty-state"><text>加载中...</text></view>
-    <view v-else-if="requests.length === 0" class="empty-state">
+    <view v-else-if="filteredRequests.length === 0" class="empty-state">
       <text>暂无请假申请</text>
       <text class="empty-tip">本班学员提交请假后会出现在这里</text>
     </view>
 
     <view v-else class="cell-group">
       <view
-        v-for="item in requests"
+        v-for="item in visibleRequests"
         :key="item.id"
         class="cell record-cell"
         :class="{ 'record-done': !canAudit(item.status) }"
@@ -37,6 +59,13 @@
       </view>
     </view>
 
+    <view v-if="hasMore" class="list-end" @click="loadMoreRequests">
+      <text>上拉加载更多</text>
+    </view>
+    <view v-else-if="filteredRequests.length > 0" class="list-end">
+      <text>没有更多了</text>
+    </view>
+
     <!-- 驳回备注弹窗 -->
     <view v-if="rejectTarget" class="dialog-mask" @click="closeReject">
       <view class="dialog" @click.stop>
@@ -58,15 +87,40 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
-import { onShow } from '@dcloudio/uni-app'
+import { computed, ref, onMounted } from 'vue'
+import { onShow, onReachBottom } from '@dcloudio/uni-app'
 import { api } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
+import { fetchAllPages } from '@/utils/pagination'
 import { canAudit, leaveStatusClass, leaveStatusText } from '@/utils/leave-status'
 
-const requests = ref([])
-const loading = ref(false)
+const PAGE_SIZE = 20
 const auditingId = ref(null)
+
+// 后端 /teacher/leave-requests 不支持状态/日期参数，先逐页拉全再本地筛选，
+// 展示层仍按 20 条一页增量渲染，避免筛选后结果被分页截断。
+const allRequests = ref([])
+const loading = ref(false)
+const loadedCount = ref(PAGE_SIZE)
+
+const statusOptions = ['全部状态', '待审核', '已通过', '已驳回']
+const statusValues = [null, 1, 2, 3]
+const statusIndex = ref(0)
+const dateFrom = ref('')
+const dateTo = ref('')
+
+const filteredRequests = computed(() => {
+  const status = statusValues[statusIndex.value]
+  return allRequests.value.filter(item => {
+    if (status != null && Number(item.status) !== status) return false
+    const date = item.lessonDate ? String(item.lessonDate).slice(0, 10) : ''
+    if (dateFrom.value && (!date || date < dateFrom.value)) return false
+    if (dateTo.value && (!date || date > dateTo.value)) return false
+    return true
+  })
+})
+const visibleRequests = computed(() => filteredRequests.value.slice(0, loadedCount.value))
+const hasMore = computed(() => loadedCount.value < filteredRequests.value.length)
 
 const rejectTarget = ref(null)
 const rejectRemark = ref('')
@@ -75,17 +129,41 @@ const rejectSubmitting = ref(false)
 function statusText(s) { return leaveStatusText(s) }
 function statusClass(s) { return leaveStatusClass(s) }
 
+function resetPage() {
+  loadedCount.value = PAGE_SIZE
+}
+
+function onStatusChange(e) {
+  statusIndex.value = Number(e.detail.value)
+  resetPage()
+}
+
+function resetFilters() {
+  statusIndex.value = 0
+  dateFrom.value = ''
+  dateTo.value = ''
+  resetPage()
+}
+
 async function fetchRequests() {
   loading.value = true
   try {
-    const res = await api({ url: '/api/teacher/leave-requests?pageNum=1&pageSize=20' })
-    requests.value = (res.data && res.data.records) || (res.data || [])
+    allRequests.value = await fetchAllPages(async ({ pageNum, pageSize }) => {
+      const res = await api({ url: `/api/teacher/leave-requests?pageNum=${pageNum}&pageSize=${pageSize}` })
+      return res.data || { records: [], total: 0 }
+    })
+    resetPage()
   } catch (e) {
     // 业务/HTTP 错误 api() 已弹 toast（_handled），此处仅兜底未处理异常
     if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }
+}
+
+async function loadMoreRequests() {
+  if (!hasMore.value) return
+  loadedCount.value += PAGE_SIZE
 }
 
 function openReject(item) {
@@ -152,16 +230,54 @@ async function handleAudit(item, status) {
 onMounted(fetchRequests)
 // tab 外来回导航时刷新最新待办
 onShow(() => { fetchRequests() })
+onReachBottom(loadMoreRequests)
 </script>
 
 <style scoped>
 @import '@/styles/content.css';
+
+.filter-card {
+  margin: 0 24rpx 20rpx;
+  padding: 20rpx 24rpx;
+  background: #FFF;
+  border-radius: 20rpx;
+  box-shadow: 0 4rpx 16rpx rgba(14, 116, 144, 0.06);
+}
+.filter-row {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  margin-bottom: 12rpx;
+}
+.filter-field {
+  padding: 14rpx 20rpx;
+  background: #F7F5F2;
+  border-radius: 10rpx;
+  font-size: 24rpx;
+  color: #2D2A26;
+  min-width: 200rpx;
+}
+.date-sep { font-size: 24rpx; color: #8C7E74; }
+.filter-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.filter-count { font-size: 24rpx; color: #0E7490; }
+.filter-reset { font-size: 24rpx; color: #8C7E74; padding: 4rpx 12rpx; }
 
 .record-cell {
   min-height: auto;
   padding: 24rpx 32rpx;
 }
 .record-done { opacity: 0.92; }
+
+.list-end {
+  text-align: center;
+  padding: 24rpx 0 40rpx;
+  font-size: 22rpx;
+  color: #B8ADA4;
+}
 
 .record-header {
   display: flex;

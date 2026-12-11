@@ -14,13 +14,15 @@
     <view class="form-card">
       <view class="form-row">
         <text class="form-label">学员姓名</text>
-        <input class="wx-input" v-model="studentName" placeholder="请输入学员真实姓名" :maxlength="50" />
+        <input class="wx-input" :class="{ 'wx-input-error': nameError }" v-model="studentName" placeholder="请输入学员真实姓名" :maxlength="50" />
       </view>
+      <text v-if="nameError" class="field-error">{{ nameError }}</text>
 
       <view class="form-row">
         <text class="form-label">联系电话</text>
-        <input class="wx-input" v-model="phone" type="number" placeholder="报名时登记的 11 位手机号" :maxlength="11" />
+        <input class="wx-input" :class="{ 'wx-input-error': phoneError }" v-model="phone" type="number" placeholder="报名时登记的 11 位手机号" :maxlength="11" />
       </view>
+      <text v-if="phoneError" class="field-error">{{ phoneError }}</text>
 
       <view class="form-row">
         <text class="form-label">与学员关系</text>
@@ -54,13 +56,15 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { api, getMyStudents, refreshMyStudents } from '@/utils/request'
-import { bindSuccessMessage, validateBindForm, RELATION_OPTIONS } from '@/utils/bind-student'
+import { bindSuccessMessage, validateBindForm, RELATION_OPTIONS, PHONE_PATTERN } from '@/utils/bind-student'
 
 const relations = RELATION_OPTIONS
 const studentName = ref('')
 const phone = ref('')
 const relationIndex = ref(0)
 const submitting = ref(false)
+const nameError = ref('')
+const phoneError = ref('')
 const myStudents = ref(getMyStudents())
 const fromRegister = ref(false)
 
@@ -70,7 +74,15 @@ function onRelationChange(e) {
 
 async function submit() {
   if (submitting.value) return
-  const err = validateBindForm({ studentName: studentName.value, phone: phone.value })
+  const name = studentName.value.trim()
+  const tel = phone.value.trim()
+  nameError.value = !name ? '请输入学员姓名' : name.length > 50 ? '学员姓名不能超过 50 个字符' : ''
+  phoneError.value = !tel ? '请输入联系电话' : !PHONE_PATTERN.test(tel) ? '请输入正确的 11 位手机号' : ''
+  if (nameError.value || phoneError.value) {
+    uni.showToast({ title: '请检查表单填写', icon: 'none' })
+    return
+  }
+  const err = validateBindForm({ studentName: name, phone: tel })
   if (err) {
     uni.showToast({ title: err, icon: 'none' })
     return
@@ -119,6 +131,16 @@ onMounted(() => {
   font-size: 40rpx;
   font-weight: 600;
   color: #2B2420;
+}
+.field-error {
+  display: block;
+  margin: -6rpx 0 8rpx 170rpx;
+  font-size: 22rpx;
+  color: #E54848;
+}
+.wx-input-error {
+  border-color: #E54848 !important;
+  background: #FFF5F5 !important;
 }
 .page-sub {
   display: block;

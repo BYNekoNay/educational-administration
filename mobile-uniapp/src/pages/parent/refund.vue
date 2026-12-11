@@ -33,7 +33,7 @@
     <!-- 退费记录 -->
     <text class="section-header" style="margin-top: 40rpx">退费记录</text>
 
-    <view v-if="records.length === 0" class="empty-state">
+    <view v-if="records.length === 0 && !recordsHasMore && !recordsLoading" class="empty-state">
       <view class="ic ic-empty-box ic-edit"></view>
       <text class="empty-text">暂无退费记录</text>
     </view>
@@ -57,6 +57,36 @@
           <text class="detail-value">{{ formatTime(r.createTime) }}</text>
         </view>
       </view>
+
+      <!-- 进度时间线：提交 → 审核 → 退款完成（缺失时间用中性占位） -->
+      <view class="timeline-toggle" @click="toggleTimeline(r.id)">
+        <text>{{ expandedId === r.id ? '收起进度' : '查看进度' }}</text>
+      </view>
+      <view v-if="expandedId === r.id" class="timeline">
+        <view
+          v-for="(step, idx) in timelineOf(r)"
+          :key="idx"
+          class="timeline-item"
+          :class="step.state"
+        >
+          <view class="timeline-axis">
+            <view class="timeline-dot"></view>
+            <view v-if="idx < timelineOf(r).length - 1" class="timeline-line"></view>
+          </view>
+          <view class="timeline-body">
+            <text class="timeline-title">{{ step.title }}</text>
+            <text class="timeline-time">{{ step.time || '时间待同步' }}</text>
+            <text v-if="step.desc" class="timeline-desc">{{ step.desc }}</text>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <view v-if="recordsHasMore" class="list-end" @click="loadMoreRecords">
+      <text>{{ recordsLoading ? '加载中...' : '上拉加载更多' }}</text>
+    </view>
+    <view v-else-if="records.length > 0" class="list-end">
+      <text>没有更多了</text>
     </view>
 
     <!-- 确认弹窗 -->
@@ -91,16 +121,32 @@
 
 <script setup>
 import { ref, onMounted } from 'vue'
+import { onReachBottom } from '@dcloudio/uni-app'
 import { api, getCurrentStudentId } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
+import { useInfiniteList } from '@/utils/pagination'
 import StudentSwitcher from '@/components/StudentSwitcher.vue'
 
+const PAGE_SIZE = 20
 const available = ref([])
-const records = ref([])
 const studentId = ref(getCurrentStudentId())
 const confirmVisible = ref(false)
 const confirmItem = ref({})
 const submitting = ref(false)
+const expandedId = ref(null)
+
+const {
+  list: records,
+  hasMore: recordsHasMore,
+  loading: recordsLoading,
+  reset: resetRecords,
+  loadMore: loadMoreRecordsPage,
+} = useInfiniteList(async ({ pageNum, pageSize }) => {
+  const sid = studentId.value
+  if (!sid) return { records: [], total: 0 }
+  const res = await api({ url: `/api/parent/refunds?studentId=${sid}&pageNum=${pageNum}&pageSize=${pageSize}` })
+  return res.data || { records: [], total: 0 }
+}, { pageSize: PAGE_SIZE })
 
 function statusText(s) {
   const map = { 1: '待审核', 2: '已通过', 3: '已驳回' }
@@ -124,8 +170,46 @@ function formatTime(t) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
+function toggleTimeline(id) {
+  expandedId.value = expandedId.value === id ? null : id
+}
+
+/**
+ * 退费进度时间线：提交 → 审核 → 退款完成。
+ * 后端仅返回 createTime/status，审核与退款时间缺失时用「时间待同步」中性占位，不臆造数据。
+ */
+function timelineOf(r) {
+  const status = Number(r.status)
+  const auditTime = r.auditTime || r.reviewTime || ''
+  const refundTime = r.refundTime || r.finishTime || ''
+  const auditState = status === 1 ? 'current' : status === 3 ? 'rejected' : 'done'
+  const refundState = status === 2 ? 'current' : 'pending'
+  return [
+    {
+      title: '提交退费申请',
+      time: formatTime(r.createTime),
+      desc: `退费金额 ¥${formatAmount(r.amount)}`,
+      state: 'done',
+    },
+    {
+      title: status === 3 ? '审核未通过' : status === 2 ? '审核已通过' : '等待审核',
+      time: auditTime ? formatTime(auditTime) : '时间待同步',
+      desc: status === 1 ? '财务审核中，请耐心等待' : status === 3 ? '如有疑问请联系机构教务' : '',
+      state: auditState,
+    },
+    {
+      title: '退款完成',
+      time: refundTime ? formatTime(refundTime) : '时间待同步',
+      desc: status === 2 ? '审核已通过，到账时间以财务实际处理为准' : status === 3 ? '审核未通过，不进入退款流程' : '审核通过后进入退款流程',
+      state: refundState,
+    },
+  ]
+}
+
 function onStudentChange(id) {
   studentId.value = id
+  records.value = []
+  expandedId.value = null
   loadData()
 }
 
@@ -156,19 +240,28 @@ async function loadData() {
   if (!studentId.value) return
   const sid = studentId.value
   try {
-    const [availRes, recRes] = await Promise.all([
+    const [availRes] = await Promise.all([
       api({ url: `/api/parent/refunds/available?studentId=${sid}` }),
-      api({ url: `/api/parent/refunds?studentId=${sid}&pageNum=1&pageSize=50` })
+      resetRecords(),
     ])
     if (sid !== studentId.value) return
     available.value = availRes.data || []
-    records.value = recRes.data?.records || []
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: '加载失败', icon: 'none' })
+  }
+}
+
+async function loadMoreRecords() {
+  if (!recordsHasMore.value || recordsLoading.value) return
+  try {
+    await loadMoreRecordsPage()
   } catch (e) {
     if (!e || !e._handled) uni.showToast({ title: '加载失败', icon: 'none' })
   }
 }
 
 onMounted(loadData)
+onReachBottom(loadMoreRecords)
 </script>
 
 <style scoped>
@@ -286,6 +379,56 @@ onMounted(loadData)
 .status-rejected  { background: #FFEBEE; color: #C62828; }
 
 .refund-amount { color: #C62828; font-weight: 700; font-size: 26rpx; }
+
+.list-end {
+  text-align: center;
+  padding: 24rpx 0 40rpx;
+  font-size: 22rpx;
+  color: #B8ADA4;
+}
+
+/* ─── 进度时间线 ─── */
+.timeline-toggle {
+  margin-top: 20rpx;
+  padding-top: 16rpx;
+  border-top: 1rpx dashed #E8E0DA;
+  text-align: right;
+}
+.timeline-toggle text { font-size: 24rpx; color: #0E7490; font-weight: 600; }
+
+.timeline { margin-top: 16rpx; }
+.timeline-item { display: flex; gap: 16rpx; }
+.timeline-axis {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 24rpx;
+  flex-shrink: 0;
+}
+.timeline-dot {
+  width: 16rpx;
+  height: 16rpx;
+  border-radius: 50%;
+  background: #D8D0C8;
+  margin-top: 8rpx;
+  flex-shrink: 0;
+}
+.timeline-line {
+  width: 2rpx;
+  flex: 1;
+  min-height: 48rpx;
+  background: #EDE6DF;
+}
+.timeline-body { flex: 1; min-width: 0; padding-bottom: 20rpx; }
+.timeline-title { display: block; font-size: 25rpx; font-weight: 600; color: #4D4139; }
+.timeline-time { display: block; margin-top: 4rpx; font-size: 21rpx; color: #A89C93; }
+.timeline-desc { display: block; margin-top: 4rpx; font-size: 21rpx; color: #8C7E74; }
+
+.timeline-item.done .timeline-dot { background: #10B981; }
+.timeline-item.current .timeline-dot { background: #0E7490; box-shadow: 0 0 0 6rpx rgba(14, 116, 144, 0.15); }
+.timeline-item.rejected .timeline-dot { background: #DC2626; }
+.timeline-item.current .timeline-title { color: #0E7490; }
+.timeline-item.rejected .timeline-title { color: #DC2626; }
 
 /* ─── Modal ─── */
 .modal-mask {

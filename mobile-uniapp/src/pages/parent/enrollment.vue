@@ -78,6 +78,25 @@
               <text class="class-meta"><view class="ic ic-sm ic-teacher"></view> {{ cls.teacherName }}</text>
               <text class="class-meta"><view class="ic ic-sm ic-clock"></view> {{ cls.scheduleSummary }}</text>
             </view>
+            <!-- 教师卡片：仅在职且开启对外展示的教师 -->
+            <view v-if="cls.teacherPublic" class="class-teacher" @click.stop="openTeacher(cls)">
+              <image
+                v-if="teacherAvatarMap[cls.teacherId]"
+                :src="teacherAvatarMap[cls.teacherId]"
+                class="class-teacher-avatar"
+                mode="aspectFill"
+              />
+              <view v-else class="class-teacher-avatar class-teacher-avatar-empty">
+                <text>{{ (cls.teacherName || '师').slice(0, 1) }}</text>
+              </view>
+              <view class="class-teacher-info">
+                <text class="class-teacher-name">
+                  {{ cls.teacherName }}<text v-if="cls.teacherYears != null" class="class-teacher-years"> · 教龄{{ cls.teacherYears }}年</text>
+                </text>
+                <text class="class-teacher-specialty">{{ cls.teacherSpecialties || '专业教师团队' }}</text>
+              </view>
+              <text class="class-teacher-link">介绍 ›</text>
+            </view>
             <view class="class-row3">
               <text v-if="cls.startDate" class="class-start"><view class="ic ic-sm ic-calendar"></view> {{ formatDate(cls.startDate) }} 开课</text>
               <text v-if="isClassFull(cls)" class="class-full-tip">已满</text>
@@ -110,6 +129,26 @@
         <view class="sheet-info" v-if="selectedClass">
           <text class="sheet-label">教师</text>
           <text class="sheet-value">{{ selectedClass.teacherName }}</text>
+        </view>
+        <!-- 教师公开档案卡片 -->
+        <view v-if="selectedClass && selectedClass.teacherPublic" class="sheet-teacher" @click="openTeacher(selectedClass)">
+          <image
+            v-if="teacherAvatarMap[selectedClass.teacherId]"
+            :src="teacherAvatarMap[selectedClass.teacherId]"
+            class="sheet-teacher-avatar"
+            mode="aspectFill"
+          />
+          <view v-else class="sheet-teacher-avatar sheet-teacher-avatar-empty">
+            <text>{{ (selectedClass.teacherName || '师').slice(0, 1) }}</text>
+          </view>
+          <view class="sheet-teacher-info">
+            <text class="sheet-teacher-name">
+              {{ selectedClass.teacherName }}<text v-if="selectedClass.teacherYears != null" class="sheet-teacher-years"> · 教龄{{ selectedClass.teacherYears }}年</text>
+            </text>
+            <text class="sheet-teacher-specialty">{{ selectedClass.teacherSpecialties || '专业教师团队' }}</text>
+            <text class="sheet-teacher-bio">{{ selectedClass.teacherBio || '暂无简介' }}</text>
+          </view>
+          <text class="sheet-teacher-link">完整介绍 ›</text>
         </view>
         <view class="sheet-info" v-if="selectedClass">
           <text class="sheet-label">课次</text>
@@ -170,11 +209,60 @@
         </view>
       </view>
     </view>
+    <!-- 教师完整介绍 -->
+    <view v-if="teacherDialogVisible" class="teacher-overlay" @click="closeTeacher">
+      <view class="teacher-panel" @click.stop>
+        <view class="teacher-panel-head">
+          <image
+            v-if="teacherPanelAvatar"
+            :src="teacherPanelAvatar"
+            class="teacher-panel-avatar"
+            mode="aspectFill"
+          />
+          <view v-else class="teacher-panel-avatar teacher-panel-avatar-empty">
+            <text>{{ (teacherPanel?.teacherName || '师').slice(0, 1) }}</text>
+          </view>
+          <view class="teacher-panel-title">
+            <text class="teacher-panel-name">{{ teacherPanel?.teacherName }}</text>
+            <text class="teacher-panel-sub">
+              {{ teacherPanelYearsText }}
+            </text>
+          </view>
+          <text class="teacher-panel-close" @click="closeTeacher">×</text>
+        </view>
+        <scroll-view scroll-y class="teacher-panel-body">
+          <view class="tp-block">
+            <text class="tp-label">擅长课程</text>
+            <text class="tp-value">{{ teacherPanel?.teacherSpecialties || '暂未填写' }}</text>
+          </view>
+          <view class="tp-block">
+            <text class="tp-label">学历</text>
+            <text class="tp-value">{{ teacherPanel?.teacherEducation || '暂未填写' }}</text>
+          </view>
+          <view class="tp-block">
+            <text class="tp-label">资质 / 证书</text>
+            <text class="tp-value">{{ teacherPanel?.teacherQualification || '暂未填写' }}</text>
+          </view>
+          <view class="tp-block" v-if="teacherPanel?.teacherStyle">
+            <text class="tp-label">教学风格</text>
+            <text class="tp-value">{{ teacherPanel.teacherStyle }}</text>
+          </view>
+          <view class="tp-block" v-if="teacherPanel?.teacherHonors">
+            <text class="tp-label">荣誉</text>
+            <text class="tp-value">{{ teacherPanel.teacherHonors }}</text>
+          </view>
+          <view class="tp-block">
+            <text class="tp-label">教师简介</text>
+            <text class="tp-value tp-bio">{{ teacherPanel?.teacherBio || '暂未填写' }}</text>
+          </view>
+        </scroll-view>
+      </view>
+    </view>
 </template>
 
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue'
-import { api, getCurrentStudentId, getMyStudents } from '@/utils/request'
+import { api, getCurrentStudentId, getMyStudents, downloadProtectedFile } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
 import StudentSwitcher from '@/components/StudentSwitcher.vue'
 import {
@@ -202,6 +290,20 @@ const snapshotLoadFailed = ref(false)
 const snapshotRequestGuard = createSnapshotRequestGuard()
 /** classId → { className, conflictClassName, description } 时间冲突信息 */
 const conflictMap = ref({})
+/** teacherId → 本地临时头像路径（受保护文件需带 Token 下载） */
+const teacherAvatarMap = reactive({})
+const teacherDialogVisible = ref(false)
+const teacherPanel = ref(null)
+const teacherPanelAvatar = ref('')
+
+const teacherPanelYearsText = computed(() => {
+  const t = teacherPanel.value
+  if (!t) return ''
+  const parts = []
+  if (t.teacherYears != null) parts.push(`教龄 ${t.teacherYears} 年`)
+  if (t.teacherEducation) parts.push(t.teacherEducation)
+  return parts.join(' · ') || '教师介绍'
+})
 
 const CATEGORY_DESC = {
   '美术': '培养绘画与审美能力，激发艺术创造力',
@@ -374,6 +476,44 @@ function toggleCourse(course) {
   expandedCourseId.value = course.id
   classList.value = classesByCourseId.value[course.id] || []
   conflictMap.value = conflictsByCourseId.value[course.id] || {}
+  loadTeacherAvatars(classList.value)
+}
+
+/** 预取教师头像（仅公开教师）；失败时保留文字占位，不阻塞页面 */
+function loadTeacherAvatars(list) {
+  ;(list || []).forEach(cls => {
+    if (!cls || !cls.teacherPublic || !cls.teacherAvatarUrl || cls.teacherId == null) return
+    if (teacherAvatarMap[cls.teacherId]) return
+    downloadProtectedFile(cls.teacherAvatarUrl)
+      .then(path => {
+        if (path) teacherAvatarMap[cls.teacherId] = path
+      })
+      .catch(() => {})
+  })
+}
+
+async function openTeacher(cls) {
+  if (!cls || !cls.teacherPublic) return
+  teacherPanel.value = cls
+  teacherPanelAvatar.value = teacherAvatarMap[cls.teacherId] || ''
+  teacherDialogVisible.value = true
+  if (!teacherPanelAvatar.value && cls.teacherAvatarUrl) {
+    try {
+      const path = await downloadProtectedFile(cls.teacherAvatarUrl)
+      if (path) {
+        teacherAvatarMap[cls.teacherId] = path
+        teacherPanelAvatar.value = path
+      }
+    } catch {
+      // 头像加载失败不影响文字介绍
+    }
+  }
+}
+
+function closeTeacher() {
+  teacherDialogVisible.value = false
+  teacherPanel.value = null
+  teacherPanelAvatar.value = ''
 }
 
 function selectClass(cls) {
@@ -780,4 +920,226 @@ onMounted(() => {
 }
 .trial-tip { font-size: 22rpx; color: #C4B8AE; display: block; margin-top: 12rpx; }
 .trial-actions { padding: 24rpx 32rpx 48rpx; }
+
+/* ====== 教师公开档案 ====== */
+.class-teacher {
+  display: flex;
+  align-items: center;
+  margin-top: 12rpx;
+  padding: 14rpx 16rpx;
+  background: #F7FAFB;
+  border: 1rpx solid #E3EEF1;
+  border-radius: 12rpx;
+}
+
+.class-teacher-avatar {
+  width: 64rpx;
+  height: 64rpx;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #DCEFF3;
+}
+
+.class-teacher-avatar-empty,
+.sheet-teacher-avatar-empty,
+.teacher-panel-avatar-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #0E7490;
+  font-size: 26rpx;
+  font-weight: 600;
+}
+
+.class-teacher-info {
+  flex: 1;
+  min-width: 0;
+  margin-left: 14rpx;
+  display: flex;
+  flex-direction: column;
+}
+
+.class-teacher-name {
+  font-size: 26rpx;
+  color: #2D2A26;
+  font-weight: 600;
+}
+
+.class-teacher-years {
+  font-size: 22rpx;
+  color: #8C7E74;
+  font-weight: 400;
+}
+
+.class-teacher-specialty {
+  font-size: 22rpx;
+  color: #8C7E74;
+  margin-top: 2rpx;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.class-teacher-link {
+  font-size: 22rpx;
+  color: #0E7490;
+  flex-shrink: 0;
+  margin-left: 8rpx;
+}
+
+.sheet-teacher {
+  display: flex;
+  align-items: flex-start;
+  margin: 4rpx 0 16rpx;
+  padding: 20rpx;
+  background: #F7FAFB;
+  border: 1rpx solid #E3EEF1;
+  border-radius: 12rpx;
+}
+
+.sheet-teacher-avatar {
+  width: 88rpx;
+  height: 88rpx;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #DCEFF3;
+}
+
+.sheet-teacher-info {
+  flex: 1;
+  min-width: 0;
+  margin-left: 16rpx;
+  display: flex;
+  flex-direction: column;
+}
+
+.sheet-teacher-name {
+  font-size: 28rpx;
+  color: #2D2A26;
+  font-weight: 600;
+}
+
+.sheet-teacher-years {
+  font-size: 22rpx;
+  color: #8C7E74;
+  font-weight: 400;
+}
+
+.sheet-teacher-specialty {
+  font-size: 22rpx;
+  color: #0E7490;
+  margin-top: 4rpx;
+}
+
+.sheet-teacher-bio {
+  font-size: 22rpx;
+  color: #8C7E74;
+  margin-top: 4rpx;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.sheet-teacher-link {
+  font-size: 22rpx;
+  color: #0E7490;
+  flex-shrink: 0;
+  margin-left: 8rpx;
+  align-self: center;
+}
+
+.teacher-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  z-index: 1000;
+}
+
+.teacher-panel {
+  width: 100%;
+  max-height: 82vh;
+  background: #FFF;
+  border-radius: 24rpx 24rpx 0 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.teacher-panel-head {
+  display: flex;
+  align-items: center;
+  padding: 32rpx 32rpx 20rpx;
+  border-bottom: 1rpx solid #F0ECE8;
+}
+
+.teacher-panel-avatar {
+  width: 104rpx;
+  height: 104rpx;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #DCEFF3;
+}
+
+.teacher-panel-title {
+  flex: 1;
+  min-width: 0;
+  margin-left: 20rpx;
+  display: flex;
+  flex-direction: column;
+}
+
+.teacher-panel-name {
+  font-size: 34rpx;
+  font-weight: 700;
+  color: #2D2A26;
+}
+
+.teacher-panel-sub {
+  font-size: 24rpx;
+  color: #8C7E74;
+  margin-top: 6rpx;
+}
+
+.teacher-panel-close {
+  font-size: 44rpx;
+  color: #C4B8AE;
+  padding: 0 8rpx;
+  line-height: 1;
+}
+
+.teacher-panel-body {
+  padding: 8rpx 32rpx 48rpx;
+  box-sizing: border-box;
+}
+
+.tp-block {
+  padding: 18rpx 0;
+  border-bottom: 1rpx solid #F5F1ED;
+}
+
+.tp-block:last-child {
+  border-bottom: none;
+}
+
+.tp-label {
+  display: block;
+  font-size: 22rpx;
+  color: #8C7E74;
+  margin-bottom: 6rpx;
+}
+
+.tp-value {
+  display: block;
+  font-size: 27rpx;
+  color: #2D2A26;
+  line-height: 1.7;
+}
+
+.tp-bio {
+  white-space: pre-wrap;
+}
 </style>
