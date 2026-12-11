@@ -133,6 +133,11 @@ public class ExamServiceImpl implements ExamService {
     }
 
     @Override
+    public ExamSignup getSignupById(Long id) {
+        return examSignupMapper.selectById(id);
+    }
+
+    @Override
     public ExamSignup createExamSignup(ExamSignup signup) {
         // 防止批量赋值绕过状态机：强制重置服务端控制字段
         signup.setId(null);

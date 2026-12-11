@@ -4,6 +4,9 @@ import com.pzhu.eduadmin.common.BusinessException;
 import com.pzhu.eduadmin.common.PageQuery;
 import com.pzhu.eduadmin.common.PageResult;
 import com.pzhu.eduadmin.common.Result;
+import com.pzhu.eduadmin.common.dto.BatchResult;
+import com.pzhu.eduadmin.modules.exam.dto.ExamBatchCertificateRequest;
+import com.pzhu.eduadmin.modules.exam.dto.ExamBatchScoreRequest;
 import com.pzhu.eduadmin.modules.exam.entity.ExamLevel;
 import com.pzhu.eduadmin.modules.exam.entity.ExamSignup;
 import com.pzhu.eduadmin.modules.exam.service.ExamService;
@@ -141,6 +144,85 @@ public class ExamController {
     public Result<Void> cancelExamSignup(@PathVariable Long id) {
         examService.cancelExamSignup(id);
         return Result.success();
+    }
+
+    /**
+     * 批量录入成绩：逐条独立处理，单条失败不影响其他。
+     * 复用单条编辑逻辑（仅允许 已报名(1)→已考试(2)，或已考试(2) 更新成绩）。
+     */
+    @PostMapping("/batch-score")
+    @RequirePermission({"menu:exam"})
+    public Result<BatchResult> batchScore(@RequestBody ExamBatchScoreRequest request) {
+        if (request == null || request.getItems() == null || request.getItems().isEmpty()) {
+            throw new BusinessException(400, "items不能为空");
+        }
+        BatchResult result = new BatchResult();
+        for (ExamBatchScoreRequest.Item item : request.getItems()) {
+            Long signupId = item != null ? item.getSignupId() : null;
+            if (signupId == null) {
+                result.fail(null, "报名ID不能为空");
+                continue;
+            }
+            if (item.getScore() == null) {
+                result.fail(signupId, "成绩不能为空");
+                continue;
+            }
+            try {
+                ExamSignup req = new ExamSignup();
+                req.setId(signupId);
+                req.setScore(item.getScore());
+                req.setStatus(2);
+                examService.updateExamSignup(req);
+                result.success();
+            } catch (Exception e) {
+                result.fail(signupId, e.getMessage() != null ? e.getMessage() : "录入成绩失败");
+            }
+        }
+        return Result.success(result);
+    }
+
+    /**
+     * 批量发证：仅已考试(status=2)的报名可发，逐条独立处理。
+     * 复用单条发证逻辑；未填写证书编号时按 CERTyyyyMMdd-报名ID 自动生成。
+     */
+    @PostMapping("/batch-certificate")
+    @RequirePermission({"menu:exam"})
+    public Result<BatchResult> batchCertificate(@RequestBody ExamBatchCertificateRequest request) {
+        if (request == null || request.getSignupIds() == null || request.getSignupIds().isEmpty()) {
+            throw new BusinessException(400, "signupIds不能为空");
+        }
+        String datePart = java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE);
+        BatchResult result = new BatchResult();
+        for (Long signupId : new java.util.LinkedHashSet<>(request.getSignupIds())) {
+            if (signupId == null) {
+                result.fail(null, "报名ID不能为空");
+                continue;
+            }
+            try {
+                ExamSignup existing = examService.getSignupById(signupId);
+                if (existing == null) {
+                    result.fail(signupId, "报名记录不存在");
+                    continue;
+                }
+                if (!Integer.valueOf(2).equals(existing.getStatus())) {
+                    result.fail(signupId, "仅已考试(2)的报名可批量发证，请先录入成绩");
+                    continue;
+                }
+                String certificateNo = existing.getCertificateNo() != null
+                        && !existing.getCertificateNo().isBlank()
+                        ? existing.getCertificateNo() : "CERT" + datePart + "-" + signupId;
+                ExamSignup issued = examService.issueCertificate(signupId, certificateNo, null);
+                try {
+                    parentNotifyService.notifyExamCertIssued(issued);
+                } catch (Exception ignored) {
+                    // 家长通知失败不影响发证结果
+                }
+                result.success();
+            } catch (Exception e) {
+                result.fail(signupId, e.getMessage() != null ? e.getMessage() : "发证失败");
+            }
+        }
+        return Result.success(result);
     }
 
     /**
