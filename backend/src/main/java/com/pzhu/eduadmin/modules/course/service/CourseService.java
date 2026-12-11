@@ -27,6 +27,17 @@ public interface CourseService {
      */
     Page<ClassGroup> pageClassGroups(int pageNum, int pageSize, String keyword, Long teacherId);
 
+    /**
+     * 班级分页（P2 完整筛选）。
+     *
+     * @param keyword   可选：班级名模糊匹配
+     * @param courseId  可选：按课程筛选
+     * @param teacherId 可选：按任课教师筛选
+     * @param status    可选：1-启用 0-停用
+     */
+    Page<ClassGroup> pageClassGroups(int pageNum, int pageSize, String keyword,
+                                     Long courseId, Long teacherId, Integer status);
+
     ClassGroup getClassGroupById(Long id);
 
     ClassGroup createClassGroup(ClassGroup classGroup);

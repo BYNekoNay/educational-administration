@@ -28,6 +28,18 @@ public class ClassStudent {
     @TableField(exist = false)
     private String studentName;
 
+    /** 教师考勤名单：该课次对应课程的剩余课时（不持久化） */
+    @TableField(exist = false)
+    private java.math.BigDecimal remainingLessons;
+
+    /** 教师考勤名单：课时账户到期日（不持久化） */
+    @TableField(exist = false)
+    private java.time.LocalDate expireDate;
+
+    /** 教师考勤名单：历史欠费课时合计（不持久化） */
+    @TableField(exist = false)
+    private java.math.BigDecimal arrears;
+
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createTime;
 

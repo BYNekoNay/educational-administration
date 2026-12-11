@@ -146,12 +146,24 @@ public class CourseServiceImpl implements CourseService {
 
     @Override
     public Page<ClassGroup> pageClassGroups(int pageNum, int pageSize, String keyword, Long teacherId) {
+        return pageClassGroups(pageNum, pageSize, keyword, null, teacherId, null);
+    }
+
+    @Override
+    public Page<ClassGroup> pageClassGroups(int pageNum, int pageSize, String keyword,
+                                            Long courseId, Long teacherId, Integer status) {
         LambdaQueryWrapper<ClassGroup> wrapper = new LambdaQueryWrapper<>();
         if (keyword != null && !keyword.isBlank()) {
             wrapper.like(ClassGroup::getClassName, keyword.trim());
         }
+        if (courseId != null) {
+            wrapper.eq(ClassGroup::getCourseId, courseId);
+        }
         if (teacherId != null) {
             wrapper.eq(ClassGroup::getTeacherId, teacherId);
+        }
+        if (status != null) {
+            wrapper.eq(ClassGroup::getStatus, status);
         }
         wrapper.orderByDesc(ClassGroup::getId);
 
@@ -288,7 +300,15 @@ public class CourseServiceImpl implements CourseService {
         if (classGroup.getCourseId() == null || courseMapper.selectById(classGroup.getCourseId()) == null) {
             throw new BusinessException(404, "所选课程不存在");
         }
-        if (classGroup.getMaxStudentCount() != null && classGroup.getMaxStudentCount() <= 0) {
+        int classType = classGroup.getClassType() != null ? classGroup.getClassType() : 2;
+        if (classType < 1 || classType > 3) {
+            throw new BusinessException(400, "班型仅支持 1-1对1、2-小班、3-大班");
+        }
+        classGroup.setClassType(classType);
+        if (classType == 1) {
+            // 1对1 班型有效容量恒为 1
+            classGroup.setMaxStudentCount(1);
+        } else if (classGroup.getMaxStudentCount() != null && classGroup.getMaxStudentCount() <= 0) {
             throw new BusinessException(400, "班级容量必须大于0");
         }
         classGroupMapper.insert(classGroup);
@@ -305,11 +325,26 @@ public class CourseServiceImpl implements CourseService {
         if (existing == null) {
             throw new BusinessException(404, "班级不存在");
         }
+        int classType = classGroup.getClassType() != null ? classGroup.getClassType() : existing.getClassType();
+        if (classType < 1 || classType > 3) {
+            throw new BusinessException(400, "班型仅支持 1-1对1、2-小班、3-大班");
+        }
+        if (classType == 1) {
+            Long activeCount = classStudentMapper.selectCount(new LambdaQueryWrapper<ClassStudent>()
+                    .eq(ClassStudent::getClassId, classGroup.getId())
+                    .eq(ClassStudent::getStatus, 1));
+            if (activeCount != null && activeCount > 1) {
+                throw new BusinessException(409, "1对1班型仅允许1名在班学员，当前已有 " + activeCount + " 名");
+            }
+            existing.setMaxStudentCount(1);
+        } else if (classGroup.getMaxStudentCount() != null) {
+            existing.setMaxStudentCount(classGroup.getMaxStudentCount());
+        }
+        existing.setClassType(classType);
         // 白名单字段拷贝，禁止 mass assignment。courseId 创建后不可变更（否则破坏与既有报名的引用完整性），
         // createTime/updateTime 等服务端字段一律不接收客户端值。
         if (classGroup.getClassName() != null) existing.setClassName(classGroup.getClassName());
         if (classGroup.getTeacherId() != null) existing.setTeacherId(classGroup.getTeacherId());
-        if (classGroup.getMaxStudentCount() != null) existing.setMaxStudentCount(classGroup.getMaxStudentCount());
         if (classGroup.getStartDate() != null) existing.setStartDate(classGroup.getStartDate());
         if (classGroup.getStatus() != null) existing.setStatus(classGroup.getStatus());
         classGroupMapper.updateById(existing);
@@ -374,6 +409,14 @@ public class CourseServiceImpl implements CourseService {
         records.forEach(s -> s.setStudentName(nameMap.getOrDefault(s.getStudentId(), "学员" + s.getStudentId())));
     }
 
+    /** 班型有效容量：1对1 恒为 1，小班/大班按 max_student_count。 */
+    private int effectiveCapacity(ClassGroup classGroup) {
+        if (Integer.valueOf(1).equals(classGroup.getClassType())) {
+            return 1;
+        }
+        return classGroup.getMaxStudentCount() != null ? classGroup.getMaxStudentCount() : 0;
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
@@ -403,9 +446,11 @@ public class CourseServiceImpl implements CourseService {
                 new LambdaQueryWrapper<ClassStudent>()
                         .eq(ClassStudent::getClassId, classStudent.getClassId())
                         .eq(ClassStudent::getStatus, 1));
-        int maxCount = classGroup.getMaxStudentCount() != null ? classGroup.getMaxStudentCount() : 0;
+        int maxCount = effectiveCapacity(classGroup);
         if (maxCount > 0 && currentCount >= maxCount) {
-            throw new BusinessException(409, "班级已满（容量" + maxCount + "），无法加入更多学员");
+            throw new BusinessException(409, Integer.valueOf(1).equals(classGroup.getClassType())
+                    ? "1对1班型仅允许1名在班学员，班级已满"
+                    : "班级已满（容量" + maxCount + "），无法加入更多学员");
         }
         // class_student 唯一键 uk_class_student(class_id, student_id) 不含 status，
         // 学员被移除（status=3）或转出（status=2）后旧行仍物理存在，直接 insert 会触发 DuplicateKeyException
@@ -438,7 +483,9 @@ public class CourseServiceImpl implements CourseService {
                             .eq(ClassStudent::getClassId, classStudent.getClassId())
                             .eq(ClassStudent::getStatus, 1));
             if (postCount > maxCount) {
-                throw new BusinessException(409, "班级已满（容量" + maxCount + "），无法加入更多学员");
+                throw new BusinessException(409, Integer.valueOf(1).equals(classGroup.getClassType())
+                        ? "1对1班型仅允许1名在班学员，班级已满"
+                        : "班级已满（容量" + maxCount + "），无法加入更多学员");
             }
         }
         return inserted;

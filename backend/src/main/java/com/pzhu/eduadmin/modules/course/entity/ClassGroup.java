@@ -20,6 +20,9 @@ public class ClassGroup {
 
     private Long teacherId;
 
+    /** 班型：1-1对1，2-小班，3-大班 */
+    private Integer classType;
+
     private Integer maxStudentCount;
 
     private LocalDate startDate;

@@ -68,9 +68,12 @@ public class CourseController {
     @GetMapping("/classes")
     public Result<PageResult<ClassGroup>> listClassGroups(
             PageQuery query,
-            @org.springframework.web.bind.annotation.RequestParam(required = false) Long teacherId) {
+            @org.springframework.web.bind.annotation.RequestParam(required = false) Long courseId,
+            @org.springframework.web.bind.annotation.RequestParam(required = false) Long teacherId,
+            @org.springframework.web.bind.annotation.RequestParam(required = false) Integer status) {
         return Result.success(PageResult.of(courseService.pageClassGroups(
-                (int) query.getPageNum(), (int) query.getPageSize(), query.getKeyword(), teacherId)));
+                (int) query.getPageNum(), (int) query.getPageSize(), query.getKeyword(),
+                courseId, teacherId, status)));
     }
 
     @GetMapping("/classes/{id}")
