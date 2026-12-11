@@ -19,13 +19,17 @@
 """
 import subprocess
 import sys
+import os
 import random
 import json
 from datetime import date, datetime, timedelta
 from collections import defaultdict
 
 CONTAINER = "educational-administration-mysql-1"
-AS_OF = date(2026, 11, 25)
+# 本机/服务器直连模式：SEED_MYSQL_MODE=local，走 sudo -n mysql（生产 systemd 部署即用此模式）
+MYSQL_MODE = os.environ.get("SEED_MYSQL_MODE", "docker")
+DB_NAME = os.environ.get("SEED_DB", "edu_admin")
+AS_OF = date.fromisoformat(os.environ.get("SEED_AS_OF", "2026-11-25"))
 TARGET = 8
 
 
@@ -54,11 +58,24 @@ SCHOOLS = ["示例小学", "阳光小学", "蓝天小学", "实验二小", "百�
 PWD_HASH = "$2b$10$ZWjPz0H2FscQDKbdG1CO0OtFX91epUXwabKSLffP3zUmnLhAPDJpu"
 
 
+def _mysql_cmd(normalize):
+    """返回可直接 subprocess 调用的 mysql 命令前缀。"""
+    if MYSQL_MODE == "local":
+        return ["sudo", "-n", "mysql", "--default-character-set=utf8mb4", DB_NAME] + (
+            ["-N", "-B"] if normalize else [])
+    return None
+
+
 def mysql(sql, timeout=180):
-    r = subprocess.run(
-        ["docker", "exec", CONTAINER, "sh", "-c",
-         f'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE" -N -B -e "{sql}"'],
-        capture_output=True, text=True, timeout=timeout)
+    if MYSQL_MODE == "local":
+        r = subprocess.run(
+            _mysql_cmd(True) + ["-e", sql],
+            capture_output=True, text=True, timeout=timeout)
+    else:
+        r = subprocess.run(
+            ["docker", "exec", CONTAINER, "sh", "-c",
+             f'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE" -N -B -e "{sql}"'],
+            capture_output=True, text=True, timeout=timeout)
     if r.returncode != 0:
         raise RuntimeError(r.stderr.strip()[:500])
     return [ln.split("\t") for ln in r.stdout.strip().split("\n") if ln]
@@ -71,10 +88,15 @@ def run_script(statements, wrap_tx=True):
     body += "\n".join(statements) + "\n"
     if wrap_tx:
         body += "COMMIT;\n"
-    r = subprocess.run(
-        ["docker", "exec", "-i", CONTAINER, "sh", "-c",
-         'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"'],
-        input=body, capture_output=True, text=True, timeout=600)
+    if MYSQL_MODE == "local":
+        r = subprocess.run(
+            _mysql_cmd(False),
+            input=body, capture_output=True, text=True, timeout=600)
+    else:
+        r = subprocess.run(
+            ["docker", "exec", "-i", CONTAINER, "sh", "-c",
+             'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"'],
+            input=body, capture_output=True, text=True, timeout=600)
     if r.returncode != 0:
         raise RuntimeError(r.stderr.strip()[:800])
     return r.stdout
@@ -260,10 +282,12 @@ def main():
 
     # ---------- 写入 ----------
     print("\n[执行] 修复存量流水口径 ...")
+    # 只修正历史种子把「退费」写成考勤消费(source_type=2/change_type=3)的口径问题。
+    # 不再批量改 source_type=4→5 或 3→2：那会把真实退费/回冲误标成人工调整，
+    # 且对当前库没有正向收益。
     run_script([
-        "UPDATE lesson_flow SET source_type=5 WHERE source_type=4 AND change_type=2 AND is_deleted=0;",
-        "UPDATE lesson_flow SET source_type=4, change_type=2 WHERE source_type=2 AND change_type=3 AND is_deleted=0;",
-        "UPDATE lesson_flow SET source_type=2 WHERE source_type=3 AND change_type=2 AND is_deleted=0;",
+        "UPDATE lesson_flow SET source_type=4, change_type=2 "
+        "WHERE source_type=2 AND change_type=3 AND is_deleted=0;",
     ])
 
     print("[执行] 主体 8 张表 ...")
