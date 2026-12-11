@@ -35,7 +35,15 @@ CREATE TABLE `user` (
   version INT NOT NULL DEFAULT 0 COMMENT 'Token 版本号，禁用/角色变更时递增',
   must_change_password TINYINT NOT NULL DEFAULT 0 COMMENT '1-需强制修改密码（密码非本人设置）',
   hire_date DATE NULL COMMENT '入职日期（展示字段）',
-  leave_date DATE NULL COMMENT '离职生效日，NULL=在职；<=今天 视为已离职'
+  leave_date DATE NULL COMMENT '离职生效日，NULL=在职；<=今天 视为已离职',
+  teacher_bio VARCHAR(1000) NULL COMMENT '教师简介（家长可见）',
+  teacher_avatar_url VARCHAR(255) NULL COMMENT '教师头像（/api/files 受保护文件地址）',
+  teacher_years INT NULL COMMENT '教龄（年）',
+  teacher_education VARCHAR(100) NULL COMMENT '学历',
+  teacher_qualification VARCHAR(200) NULL COMMENT '资质/证书',
+  teacher_style VARCHAR(500) NULL COMMENT '教学风格',
+  teacher_honors VARCHAR(500) NULL COMMENT '荣誉',
+  teacher_public TINYINT NOT NULL DEFAULT 0 COMMENT '1-对外展示，0-不展示'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户账号';
 
 DROP TABLE IF EXISTS `role`;
@@ -213,6 +221,7 @@ CREATE TABLE `class_group` (
   course_id BIGINT NOT NULL,
   class_name VARCHAR(100) NOT NULL,
   teacher_id BIGINT NOT NULL,
+  class_type TINYINT NOT NULL DEFAULT 2 COMMENT '1-1对1，2-小班，3-大班',
   max_student_count INT NOT NULL,
   start_date DATE,
   status TINYINT NOT NULL DEFAULT 1,
@@ -268,10 +277,17 @@ CREATE TABLE `enrollment_contract` (
   student_id BIGINT NOT NULL,
   file_url VARCHAR(255) NOT NULL COMMENT '受保护文件地址 /api/files/{storedName}',
   file_name VARCHAR(255),
-  status TINYINT NOT NULL DEFAULT 1 COMMENT '1-待签署，2-已签署，3-已归档',
+  status TINYINT NOT NULL DEFAULT 1 COMMENT '1-待签署，2-已签署，3-已归档，4-已终止',
   remark VARCHAR(255),
   uploader_id BIGINT,
   signed_time DATETIME,
+  refund_record_id BIGINT NULL COMMENT '退费终止关联的退费单ID',
+  contract_version VARCHAR(32) NULL COMMENT '合同版本',
+  signer_id BIGINT NULL COMMENT '签署人用户ID',
+  signer_name VARCHAR(50) NULL COMMENT '签署人姓名',
+  sign_ip VARCHAR(64) NULL COMMENT '签署IP',
+  sign_user_agent VARCHAR(255) NULL COMMENT '签署客户端UA',
+  signed_pdf_url VARCHAR(255) NULL COMMENT '签署归档PDF地址',
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   is_deleted TINYINT NOT NULL DEFAULT 0,
@@ -429,6 +445,7 @@ CREATE TABLE `homework` (
   teacher_id BIGINT NOT NULL,
   content VARCHAR(1000),
   attachment_url VARCHAR(255),
+  deadline DATETIME NULL COMMENT '作业截止时间',
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   is_deleted TINYINT NOT NULL DEFAULT 0,
@@ -956,5 +973,77 @@ CREATE TABLE `promotion_redemption` (
   UNIQUE KEY uk_redemption_payment (payment_record_id),
   INDEX idx_promo_student (promotion_id, student_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='优惠核销记录';
+
+DROP TABLE IF EXISTS `schedule_template`;
+CREATE TABLE `schedule_template` (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  template_name VARCHAR(100) NOT NULL COMMENT '模板名称',
+  class_id BIGINT NOT NULL COMMENT '班级ID',
+  status TINYINT NOT NULL DEFAULT 1 COMMENT '1-启用，0-停用',
+  remark VARCHAR(255),
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  INDEX idx_template_class (class_id, is_deleted),
+  INDEX idx_template_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='排课模板';
+
+DROP TABLE IF EXISTS `schedule_template_item`;
+CREATE TABLE `schedule_template_item` (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  template_id BIGINT NOT NULL COMMENT '模板ID',
+  weekday TINYINT NOT NULL COMMENT '星期：1-周一...7-周日',
+  period_id BIGINT NULL COMMENT '节次时段ID，可空',
+  period_count INT NOT NULL DEFAULT 1 COMMENT '连堂数',
+  start_time TIME NOT NULL COMMENT '开始时间',
+  end_time TIME NOT NULL COMMENT '结束时间',
+  teacher_id BIGINT NOT NULL COMMENT '教师ID',
+  classroom_id BIGINT NULL COMMENT '教室ID',
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  INDEX idx_template_item (template_id, is_deleted)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='排课模板固定节次';
+
+DROP TABLE IF EXISTS `lesson_evaluation`;
+CREATE TABLE `lesson_evaluation` (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  evaluation_type TINYINT NOT NULL COMMENT '1-课次评价，2-课程/教师评价',
+  parent_user_id BIGINT NOT NULL COMMENT '评价家长',
+  student_id BIGINT NOT NULL COMMENT '学员ID',
+  lesson_id BIGINT NULL COMMENT '课次ID（type=1）',
+  course_id BIGINT NULL COMMENT '课程ID',
+  teacher_id BIGINT NULL COMMENT '教师ID',
+  rating TINYINT NOT NULL COMMENT '评分 1-5',
+  content VARCHAR(500) COMMENT '文字评价',
+  reply VARCHAR(500) COMMENT '管理端回复',
+  reply_by BIGINT COMMENT '回复人',
+  reply_time DATETIME,
+  status TINYINT NOT NULL DEFAULT 1 COMMENT '1-显示，0-隐藏',
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  UNIQUE KEY uk_eval_lesson_parent (parent_user_id, student_id, lesson_id),
+  INDEX idx_eval_teacher (teacher_id),
+  INDEX idx_eval_course (course_id),
+  INDEX idx_eval_created (create_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='家长评价';
+
+DROP TABLE IF EXISTS `schedule_share`;
+CREATE TABLE `schedule_share` (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  token VARCHAR(64) NOT NULL COMMENT '公开访问令牌',
+  parent_user_id BIGINT NOT NULL COMMENT '发起分享的家长',
+  student_id BIGINT NOT NULL COMMENT '学员ID',
+  expire_time DATETIME NOT NULL COMMENT '过期时间',
+  status TINYINT NOT NULL DEFAULT 1 COMMENT '1-有效，0-已失效',
+  view_count INT NOT NULL DEFAULT 0 COMMENT '访问次数',
+  last_view_time DATETIME COMMENT '最近访问时间',
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  UNIQUE KEY uk_share_token (token),
+  INDEX idx_share_parent (parent_user_id, student_id, is_deleted)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='课表分享链接';
 
 SET FOREIGN_KEY_CHECKS = 1;

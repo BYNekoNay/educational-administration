@@ -21,7 +21,15 @@ CREATE TABLE user (
   version INT NOT NULL DEFAULT 0,
   must_change_password TINYINT NOT NULL DEFAULT 0,
   hire_date DATE,
-  leave_date DATE
+  leave_date DATE,
+  teacher_bio VARCHAR(1000),
+  teacher_avatar_url VARCHAR(255),
+  teacher_years INT,
+  teacher_education VARCHAR(100),
+  teacher_qualification VARCHAR(200),
+  teacher_style VARCHAR(500),
+  teacher_honors VARCHAR(500),
+  teacher_public TINYINT NOT NULL DEFAULT 0
 );
 
 DROP TABLE IF EXISTS student;
@@ -70,6 +78,7 @@ CREATE TABLE class_group (
   course_id BIGINT NOT NULL,
   class_name VARCHAR(100) NOT NULL,
   teacher_id BIGINT NOT NULL,
+  class_type TINYINT NOT NULL DEFAULT 2,
   max_student_count INT NOT NULL,
   start_date DATE,
   status TINYINT NOT NULL DEFAULT 1,
@@ -272,6 +281,12 @@ CREATE TABLE enrollment_contract (
   uploader_id BIGINT,
   signed_time DATETIME,
   refund_record_id BIGINT,
+  contract_version VARCHAR(32),
+  signer_id BIGINT,
+  signer_name VARCHAR(50),
+  sign_ip VARCHAR(64),
+  sign_user_agent VARCHAR(255),
+  signed_pdf_url VARCHAR(255),
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   is_deleted TINYINT NOT NULL DEFAULT 0
@@ -317,6 +332,33 @@ CREATE TABLE salary_adjustment (
   reason VARCHAR(255) NOT NULL,
   operator_id BIGINT NOT NULL,
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0
+);
+
+DROP TABLE IF EXISTS exam_level;
+CREATE TABLE exam_level (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(100) NOT NULL,
+  level_name VARCHAR(50) NOT NULL,
+  exam_date DATE,
+  fee DECIMAL(10,2) NOT NULL DEFAULT 0,
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0
+);
+
+DROP TABLE IF EXISTS exam_signup;
+CREATE TABLE exam_signup (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  exam_id BIGINT NOT NULL,
+  student_id BIGINT NOT NULL,
+  score DECIMAL(6,2),
+  certificate_no VARCHAR(60),
+  certificate_file_url VARCHAR(255),
+  certificate_issued_at DATETIME,
+  status TINYINT NOT NULL DEFAULT 1,
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   is_deleted TINYINT NOT NULL DEFAULT 0
 );
 
@@ -622,6 +664,44 @@ CREATE TABLE IF NOT EXISTS student_growth_report (
   CONSTRAINT uk_growth_student_period UNIQUE (student_id, period_type, period_start)
 );
 
+-- ===== V37: 作业截止时间 =====
+DROP TABLE IF EXISTS homework;
+CREATE TABLE homework (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  lesson_id BIGINT NOT NULL,
+  teacher_id BIGINT NOT NULL,
+  content VARCHAR(1000),
+  attachment_url VARCHAR(255),
+  deadline DATETIME,
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_homework_lesson ON homework (lesson_id);
+
+-- 作业提交与批改（家长端分页/提交状态填充依赖；镜像 sql/schema.sql）
+CREATE TABLE IF NOT EXISTS homework_submission (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  homework_id BIGINT NOT NULL,
+  student_id BIGINT NOT NULL,
+  parent_user_id BIGINT NOT NULL,
+  content VARCHAR(1000),
+  attachment_urls VARCHAR(2000),
+  status TINYINT NOT NULL DEFAULT 1,
+  score VARCHAR(20),
+  teacher_comment VARCHAR(500),
+  reviewer_teacher_id BIGINT,
+  submitted_at DATETIME,
+  reviewed_at DATETIME,
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT uk_homework_student UNIQUE (homework_id, student_id)
+);
+CREATE INDEX IF NOT EXISTS idx_submission_student_status ON homework_submission (student_id, status);
+CREATE INDEX IF NOT EXISTS idx_submission_homework_status ON homework_submission (homework_id, status);
+
 -- learning_record 进入 H2 基线（V21 起成长报告按学员+时间扫描学情；此前集成测试未用到该表）
 CREATE TABLE IF NOT EXISTS learning_record (
   id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -772,3 +852,87 @@ MERGE INTO permission (permission_code, path, type) KEY(permission_code) VALUES
 MERGE INTO role_permission (role_code, permission_code) KEY(role_code, permission_code) VALUES
   ('SUPER_ADMIN', 'menu:teaching-hub'),
   ('EDU_ADMIN', 'menu:teaching-hub');
+
+-- ===== V34: 排课模板 =====
+DROP TABLE IF EXISTS schedule_template_item;
+DROP TABLE IF EXISTS schedule_template;
+CREATE TABLE schedule_template (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  template_name VARCHAR(100) NOT NULL,
+  class_id BIGINT NOT NULL,
+  status TINYINT NOT NULL DEFAULT 1,
+  remark VARCHAR(255),
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0
+);
+
+CREATE TABLE schedule_template_item (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  template_id BIGINT NOT NULL,
+  weekday TINYINT NOT NULL,
+  period_id BIGINT,
+  period_count INT NOT NULL DEFAULT 1,
+  start_time TIME NOT NULL,
+  end_time TIME NOT NULL,
+  teacher_id BIGINT NOT NULL,
+  classroom_id BIGINT,
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0
+);
+
+MERGE INTO permission (permission_code, path, type) KEY(permission_code) VALUES
+  ('menu:schedule-template', '/edu/schedule-templates', 1);
+
+-- ===== V35: 家长评价与课表分享 =====
+DROP TABLE IF EXISTS lesson_evaluation;
+DROP TABLE IF EXISTS schedule_share;
+CREATE TABLE lesson_evaluation (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  evaluation_type TINYINT NOT NULL,
+  parent_user_id BIGINT NOT NULL,
+  student_id BIGINT NOT NULL,
+  lesson_id BIGINT,
+  course_id BIGINT,
+  teacher_id BIGINT,
+  rating TINYINT NOT NULL,
+  content VARCHAR(500),
+  reply VARCHAR(500),
+  reply_by BIGINT,
+  reply_time DATETIME,
+  status TINYINT NOT NULL DEFAULT 1,
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  UNIQUE (parent_user_id, student_id, lesson_id)
+);
+
+CREATE TABLE schedule_share (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  token VARCHAR(64) NOT NULL UNIQUE,
+  parent_user_id BIGINT NOT NULL,
+  student_id BIGINT NOT NULL,
+  expire_time DATETIME NOT NULL,
+  status TINYINT NOT NULL DEFAULT 1,
+  view_count INT NOT NULL DEFAULT 0,
+  last_view_time DATETIME,
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0
+);
+
+MERGE INTO permission (permission_code, path, type) KEY(permission_code) VALUES
+  ('menu:evaluation', '/edu/evaluations', 1);
+
+-- ===== 机构信息（合同 PDF） =====
+DROP TABLE IF EXISTS organization;
+CREATE TABLE organization (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  org_name VARCHAR(100) NOT NULL,
+  campus VARCHAR(100),
+  contact_phone VARCHAR(20),
+  address VARCHAR(255),
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
