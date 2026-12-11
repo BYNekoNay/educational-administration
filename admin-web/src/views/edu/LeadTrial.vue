@@ -321,7 +321,7 @@ const activeTab = ref('leads')
 
 // ---- 批量选择（无批量写接口，仅提供选中导出） ----
 const canBatch = computed(() => {
-  try { return useAuthStore().hasPermission('menu:lead-trial') } catch { return false }
+  try { return useAuthStore().canWrite('menu:lead-trial') } catch { return false }
 })
 const {
   selectedRows: selectedLeads,

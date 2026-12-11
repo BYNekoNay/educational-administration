@@ -22,6 +22,26 @@ import java.util.Arrays;
 @Component
 public class JwtInterceptor implements HandlerInterceptor {
 
+    /** 全站只读角色：可查看所有后台数据，禁止一切业务写操作 */
+    public static final String READ_ONLY_ROLE = "ADMIN";
+
+    /**
+     * 只读角色允许的非 GET 请求（自身账号动作，不写业务数据）：
+     * 登出、改密、SSE 票据、导出下载票据、消息已读。
+     * 键为 "METHOD uri"，动态路径另行正则匹配（见 isReadOnlyWriteAllowed）。
+     */
+    private static final java.util.Set<String> READ_ONLY_WRITE_WHITELIST = java.util.Set.of(
+            "POST /api/auth/logout",
+            "PUT /api/auth/password",
+            "POST /api/auth/stream-ticket",
+            "POST /api/auth/download-ticket",
+            "PUT /api/notifications/read-all");
+
+    /** 后台控制台接口前缀：只读角色在这些前缀上的 GET 请求放行（不再受 @RequireRole 限制） */
+    private static final java.util.List<String> ADMIN_CONSOLE_PREFIXES = java.util.List.of(
+            "/api/edu", "/api/finance", "/api/admin", "/api/export", "/api/auth",
+            "/api/notifications", "/api/notices");
+
     @Autowired
     private JwtUtil jwtUtil;
 
@@ -134,11 +154,29 @@ public class JwtInterceptor implements HandlerInterceptor {
         // 使用数据库中的 roleCode 而非 Token 中的，确保角色变更后立即生效
         String dbRoleCode = currentUser.getRoleCode();
 
+        // ── 全站只读角色（ADMIN）统一拦截 ──
+        // 放在角色/权限校验之前：只读角色的判定不依赖任何注解，避免逐个接口漏配。
+        // GET/HEAD/OPTIONS 视为只读；其余方法只放行白名单里的自身账号动作。
+        String httpMethod = request.getMethod();
+        String reqUri = request.getRequestURI();
+        boolean readOnlyRole = READ_ONLY_ROLE.equals(dbRoleCode);
+        boolean safeMethod = "GET".equalsIgnoreCase(httpMethod)
+                || "HEAD".equalsIgnoreCase(httpMethod)
+                || "OPTIONS".equalsIgnoreCase(httpMethod);
+        if (readOnlyRole && !safeMethod && !isReadOnlyWriteAllowed(httpMethod, reqUri)) {
+            writeForbidden(response, "普通管理员为只读账号，仅可查看，不能执行该操作");
+            return false;
+        }
+        // 只读角色查看后台控制台数据时跳过 @RequireRole / @RequirePermission：
+        // “全站只读”本身就是授权范围，避免新增接口漏配角色导致页面打不开。
+        // 家长/教师专属接口不在控制台前缀内，仍按原注解校验（避免越权读取他人数据）。
+        boolean readOnlyView = readOnlyRole && safeMethod && isAdminConsoleUri(reqUri);
+
         RequireRole requireRole = ((HandlerMethod) handlerMethod).getMethodAnnotation(RequireRole.class);
         if (requireRole == null) {
             requireRole = ((HandlerMethod) handlerMethod).getBeanType().getAnnotation(RequireRole.class);
         }
-        if (requireRole != null && (dbRoleCode == null || Arrays.stream(requireRole.value()).noneMatch(dbRoleCode::equals))) {
+        if (!readOnlyView && requireRole != null && (dbRoleCode == null || Arrays.stream(requireRole.value()).noneMatch(dbRoleCode::equals))) {
             writeForbidden(response, "无权访问该接口");
             return false;
         }
@@ -150,7 +188,7 @@ public class JwtInterceptor implements HandlerInterceptor {
         if (requirePermission == null) {
             requirePermission = ((HandlerMethod) handlerMethod).getBeanType().getAnnotation(RequirePermission.class);
         }
-        if (requirePermission != null && !"SUPER_ADMIN".equals(dbRoleCode)) {
+        if (!readOnlyView && requirePermission != null && !"SUPER_ADMIN".equals(dbRoleCode)) {
             java.util.Set<String> granted = new java.util.HashSet<>(roleService.getRolePermissions(dbRoleCode));
             boolean allowed = Arrays.stream(requirePermission.value()).anyMatch(granted::contains);
             if (!allowed) {
@@ -169,7 +207,6 @@ public class JwtInterceptor implements HandlerInterceptor {
         //   否则 /api/auth/password 里 CurrentUserHolder.get() 直接 NPE，
         //   而且只会在"未改密用户点改密"这一条路径复现。
         if (Integer.valueOf(1).equals(currentUser.getMustChangePassword())) {
-            String reqUri = request.getRequestURI();
             boolean whitelisted = "/api/auth/password".equals(reqUri)
                     || "/api/auth/logout".equals(reqUri)
                     || "/api/auth/profile".equals(reqUri)
@@ -185,6 +222,29 @@ public class JwtInterceptor implements HandlerInterceptor {
         CurrentUserHolder.set(new LoginUser(currentUser.getId(), currentUser.getUsername(), dbRoleCode));
 
         return true;
+    }
+
+    /**
+     * 只读角色的写操作白名单：认证/自身账号/消息已读，均不修改业务数据。
+     * 注意不包含 /api/auth/login、/api/auth/register —— 它们在 WebMvcConfig 已被排除。
+     */
+    private boolean isReadOnlyWriteAllowed(String method, String uri) {
+        if (uri == null) {
+            return false;
+        }
+        if ("PUT".equalsIgnoreCase(method) && uri.matches("^/api/notifications/\\d+/read$")) {
+            return true;
+        }
+        return READ_ONLY_WRITE_WHITELIST.contains(method.toUpperCase() + " " + uri);
+    }
+
+    /** uri 是否属于后台控制台接口（只读角色在这些前缀上放开 GET 的角色/权限校验） */
+    private boolean isAdminConsoleUri(String uri) {
+        if (uri == null) {
+            return false;
+        }
+        return ADMIN_CONSOLE_PREFIXES.stream()
+                .anyMatch(prefix -> uri.equals(prefix) || uri.startsWith(prefix + "/"));
     }
 
     @Override

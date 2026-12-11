@@ -232,7 +232,7 @@ const activeTab = ref('homeworks')
 
 // ---- 批量选择 ----
 const canBatch = computed(() => {
-  try { return useAuthStore().hasPermission('menu:teaching-hub') } catch { return false }
+  try { return useAuthStore().canWrite('menu:teaching-hub') } catch { return false }
 })
 const {
   selectedRows: selectedHomeworks,

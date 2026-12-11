@@ -86,7 +86,7 @@ const rules = {
   password: [{ required: true, message: '请输入密码', trigger: 'blur' }]
 }
 
-const ADMIN_ROLES = new Set(['SUPER_ADMIN', 'EDU_ADMIN', 'FINANCE'])
+const ADMIN_ROLES = new Set(['SUPER_ADMIN', 'EDU_ADMIN', 'FINANCE', 'ADMIN'])
 
 async function handleLogin() {
   const valid = await formRef.value.validate().catch(() => false)

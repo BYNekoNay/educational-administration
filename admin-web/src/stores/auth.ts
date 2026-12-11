@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { MenuItem } from '@/types'
 
@@ -44,6 +44,18 @@ export const useAuthStore = defineStore('auth', () => {
     return permissions.value.has(code)
   }
 
+  /** 全站只读角色（普通管理员）：后端对所有非 GET 请求一律 403，前端同步隐藏/禁用写操作 */
+  const isReadOnly = computed(() => roleCode.value === 'ADMIN')
+
+  /**
+   * 写操作权限判断：只读角色恒为 false，其余角色沿用菜单权限码。
+   * 页面里把「新增/编辑/删除」等按钮的 hasPermission 换成 canWrite 即可统一支持只读模式。
+   */
+  function canWrite(code?: string): boolean {
+    if (isReadOnly.value) return false
+    return code ? hasPermission(code) : true
+  }
+
   /** 当前用户可见菜单树（数据驱动侧栏） */
   const menuTree = ref<MenuItem[]>([])
 
@@ -81,5 +93,5 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.removeItem('permissions')
   }
 
-  return { token, userInfo, roleCode, permissions, menuTree, setLogin, logout, hasPermission, fetchMyMenus }
+  return { token, userInfo, roleCode, permissions, menuTree, setLogin, logout, hasPermission, isReadOnly, canWrite, fetchMyMenus }
 })

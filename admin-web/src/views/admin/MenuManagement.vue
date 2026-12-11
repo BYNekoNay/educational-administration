@@ -123,7 +123,7 @@ import { useAuthStore } from '@/stores/auth'
 import type { MenuItem } from '@/types'
 
 // 按钮级权限：仅持有菜单管理权限的角色可见行内编辑/删除按钮（防御性隐藏，避免点击后 403）
-const canManageMenu = computed(() => useAuthStore().hasPermission('menu:menu'))
+const canManageMenu = computed(() => useAuthStore().canWrite('menu:menu'))
 
 const menuTree = ref<MenuItem[]>([])
 const loading = ref(false)

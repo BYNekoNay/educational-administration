@@ -149,14 +149,14 @@ class ExportPermissionTest {
         field.setAccessible(true);
         Map<String, Set<String>> endpoints = (Map<String, Set<String>>) field.get(null);
 
-        assertThat(endpoints).containsEntry("/api/export/students", Set.of("SUPER_ADMIN", "EDU_ADMIN"));
-        assertThat(endpoints).containsEntry("/api/export/schedules", Set.of("SUPER_ADMIN", "EDU_ADMIN"));
-        assertThat(endpoints).containsEntry("/api/export/enrollments", Set.of("SUPER_ADMIN", "EDU_ADMIN"));
-        assertThat(endpoints).containsEntry("/api/export/refunds", Set.of("SUPER_ADMIN", "FINANCE"));
-        assertThat(endpoints).containsEntry("/api/export/exams", Set.of("SUPER_ADMIN", "EDU_ADMIN"));
-        assertThat(endpoints).containsEntry("/api/export/classes", Set.of("SUPER_ADMIN", "EDU_ADMIN"));
+        assertThat(endpoints).containsEntry("/api/export/students", Set.of("SUPER_ADMIN", "EDU_ADMIN", "ADMIN"));
+        assertThat(endpoints).containsEntry("/api/export/schedules", Set.of("SUPER_ADMIN", "EDU_ADMIN", "ADMIN"));
+        assertThat(endpoints).containsEntry("/api/export/enrollments", Set.of("SUPER_ADMIN", "EDU_ADMIN", "ADMIN"));
+        assertThat(endpoints).containsEntry("/api/export/refunds", Set.of("SUPER_ADMIN", "FINANCE", "ADMIN"));
+        assertThat(endpoints).containsEntry("/api/export/exams", Set.of("SUPER_ADMIN", "EDU_ADMIN", "ADMIN"));
+        assertThat(endpoints).containsEntry("/api/export/classes", Set.of("SUPER_ADMIN", "EDU_ADMIN", "ADMIN"));
         // 风险名单仅超管/教务可下载：下载票据白名单必须与 @RequireRole 一致，不能给财务留后门
-        assertThat(endpoints).containsEntry("/api/export/risk-students", Set.of("SUPER_ADMIN", "EDU_ADMIN"));
+        assertThat(endpoints).containsEntry("/api/export/risk-students", Set.of("SUPER_ADMIN", "EDU_ADMIN", "ADMIN"));
     }
 
     private String bearer(Long userId, String role) {

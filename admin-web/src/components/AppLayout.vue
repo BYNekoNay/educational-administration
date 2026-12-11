@@ -60,6 +60,14 @@
         </div>
       </el-header>
       <el-main class="app-main">
+        <el-alert
+          v-if="authStore.isReadOnly"
+          class="readonly-banner"
+          type="info"
+          :closable="false"
+          show-icon
+          title="只读模式：当前账号为普通管理员，可查看全部页面与数据（导出除外），不能执行任何新增、编辑、删除、审核、作废等写操作。"
+        />
         <router-view />
       </el-main>
     </el-container>
@@ -75,6 +83,7 @@ import { authApi } from '@/api/auth'
 import { Monitor, Setting, Document, Money, DataAnalysis, Reading, Fold, Expand, ArrowDown, User, UserFilled, SwitchButton } from '@element-plus/icons-vue'
 import NotificationBell from '@/components/NotificationBell.vue'
 import MenuItem from '@/components/MenuItem.vue'
+import { installReadonlyGuard, uninstallReadonlyGuard } from '@/utils/readonly-guard'
 import type { Component } from 'vue'
 
 const router = useRouter()
@@ -96,6 +105,8 @@ function toggleCollapsed() {
 }
 
 onMounted(async () => {
+  // 只读角色（ADMIN）：统一置灰写操作按钮并拦截点击
+  installReadonlyGuard(() => authStore.isReadOnly)
   notificationStore.requestPermission()
   notificationStore.connect()
   notificationStore.fetchUnreadCount()
@@ -104,6 +115,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  uninstallReadonlyGuard()
   notificationStore.disconnect()
 })
 
@@ -114,6 +126,7 @@ const roleNameMap: Record<string, string> = {
   SUPER_ADMIN: '超级管理员',
   EDU_ADMIN: '教务管理员',
   FINANCE: '财务管理员',
+  ADMIN: '普通管理员（只读）',
   TEACHER: '授课教师',
   PARENT: '学员家长'
 }
@@ -135,6 +148,10 @@ async function handleLogout() {
 </script>
 
 <style scoped>
+.readonly-banner {
+  margin-bottom: 12px;
+}
+
 /* ─── 侧边栏：logo 固定 + 菜单独立滚动 ─── */
 .app-aside {
   display: flex;

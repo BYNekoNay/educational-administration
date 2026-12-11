@@ -254,8 +254,8 @@ router.beforeEach((to, _from, next) => {
     return
   }
 
-  // 防御：非管理角色（教师/家长）不允许进入后台
-  const ADMIN_ROLES = ['SUPER_ADMIN', 'EDU_ADMIN', 'FINANCE']
+  // 防御：非管理角色（教师/家长）不允许进入后台；ADMIN 为全站只读管理员，可进入但不允许任何写操作
+  const ADMIN_ROLES = ['SUPER_ADMIN', 'EDU_ADMIN', 'FINANCE', 'ADMIN']
   if (authStore.roleCode && !ADMIN_ROLES.includes(authStore.roleCode)) {
     authStore.logout()
     redirectCount = 0

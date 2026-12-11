@@ -9,10 +9,31 @@ const instance = axios.create({
   timeout: 10000
 })
 
+/** 只读角色允许的写方法白名单：自身账号动作，不修改业务数据 */
+const READONLY_WRITE_WHITELIST = [
+  /^\/auth\/logout$/,
+  /^\/auth\/password$/,
+  /^\/auth\/stream-ticket$/,
+  /^\/auth\/download-ticket$/,
+  /^\/notifications\/read-all$/,
+  /^\/notifications\/\d+\/read$/
+]
+
 instance.interceptors.request.use((config) => {
   const authStore = useAuthStore()
   if (authStore.token) {
     config.headers.Authorization = `Bearer ${authStore.token}`
+  }
+  // 只读角色：前端先行拦截写请求（后端同样会 403），避免任何漏配按钮产生'看起来成功'的错觉
+  const method = (config.method || 'get').toLowerCase()
+  if (authStore.isReadOnly && method !== 'get') {
+    const url = (config.url || '').split('?')[0]
+    if (!READONLY_WRITE_WHITELIST.some((pattern) => pattern.test(url))) {
+      ElMessage.warning('当前为只读模式，仅可查看，不能执行写操作')
+      return Promise.reject(
+        Object.assign(new Error('只读模式：不允许执行写操作'), { handled: true })
+      )
+    }
   }
   return config
 })

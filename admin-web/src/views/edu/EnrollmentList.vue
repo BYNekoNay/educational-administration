@@ -206,7 +206,7 @@ import type { BatchOperationResult, Enrollment } from '@/types'
 // 按钮级权限：仅持有报名审核菜单权限的角色可见行内审核按钮（防御性隐藏，避免点击后 403）
 // 单测环境未安装 pinia 时 useAuthStore 不可用，降级为隐藏按钮（后端仍强校验）
 const canAuditEnrollment = computed(() => {
-  try { return useAuthStore().hasPermission('menu:enrollment') } catch { return false }
+  try { return useAuthStore().canWrite('menu:enrollment') } catch { return false }
 })
 
 const loading = ref(false), auditing = ref(false)

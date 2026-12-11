@@ -234,7 +234,7 @@ import { useTableSelection } from '@/composables/useTableSelection'
 import type { Course, RoleInfo, UserInfo } from '@/types'
 
 // 按钮级权限：仅持有用户管理菜单权限的角色可见行内改密/禁用/启用按钮（防御性隐藏，避免点击后 403）
-const canManageUser = computed(() => useAuthStore().hasPermission('menu:user'))
+const canManageUser = computed(() => useAuthStore().canWrite('menu:user'))
 
 // ====== 批量选择 ======
 const {

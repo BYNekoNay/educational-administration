@@ -110,7 +110,7 @@ const form = reactive<Partial<Notice>>({ title: '', content: '', noticeType: 1, 
 
 // ---- 批量选择 ----
 const canBatch = computed(() => {
-  try { return useAuthStore().hasPermission('menu:notice') } catch { return false }
+  try { return useAuthStore().canWrite('menu:notice') } catch { return false }
 })
 const {
   selectedRows,

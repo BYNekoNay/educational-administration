@@ -127,7 +127,7 @@ const auditingId = ref<number | null>(null)
 
 // ---- 批量选择：仅待审核单据可勾选 ----
 const canBatch = computed(() => {
-  try { return useAuthStore().hasPermission('menu:adjust') } catch { return false }
+  try { return useAuthStore().canWrite('menu:adjust') } catch { return false }
 })
 const {
   selectedRows,

@@ -36,18 +36,18 @@ public class AuthController {
 
     /** 导出直链可用端点白名单 → 该端点下载时 @RequireRole 允许的角色（签发前先行校验，签发即鉴权） */
     private static final java.util.Map<String, java.util.Set<String>> DOWNLOAD_ENDPOINTS = java.util.Map.ofEntries(
-            java.util.Map.entry("/api/export/payments", java.util.Set.of("SUPER_ADMIN", "FINANCE")),
-            java.util.Map.entry("/api/export/lesson-flows", java.util.Set.of("SUPER_ADMIN", "FINANCE")),
-            java.util.Map.entry("/api/export/salaries", java.util.Set.of("SUPER_ADMIN", "FINANCE")),
-            java.util.Map.entry("/api/export/reconciliation", java.util.Set.of("SUPER_ADMIN", "FINANCE")),
-            java.util.Map.entry("/api/export/risk-students", java.util.Set.of("SUPER_ADMIN", "EDU_ADMIN")),
+            java.util.Map.entry("/api/export/payments", java.util.Set.of("SUPER_ADMIN", "FINANCE", "ADMIN")),
+            java.util.Map.entry("/api/export/lesson-flows", java.util.Set.of("SUPER_ADMIN", "FINANCE", "ADMIN")),
+            java.util.Map.entry("/api/export/salaries", java.util.Set.of("SUPER_ADMIN", "FINANCE", "ADMIN")),
+            java.util.Map.entry("/api/export/reconciliation", java.util.Set.of("SUPER_ADMIN", "FINANCE", "ADMIN")),
+            java.util.Map.entry("/api/export/risk-students", java.util.Set.of("SUPER_ADMIN", "EDU_ADMIN", "ADMIN")),
             // P1 列表导出：角色集合与对应列表控制器一致
-            java.util.Map.entry("/api/export/students", java.util.Set.of("SUPER_ADMIN", "EDU_ADMIN")),
-            java.util.Map.entry("/api/export/schedules", java.util.Set.of("SUPER_ADMIN", "EDU_ADMIN")),
-            java.util.Map.entry("/api/export/enrollments", java.util.Set.of("SUPER_ADMIN", "EDU_ADMIN")),
-            java.util.Map.entry("/api/export/refunds", java.util.Set.of("SUPER_ADMIN", "FINANCE")),
-            java.util.Map.entry("/api/export/exams", java.util.Set.of("SUPER_ADMIN", "EDU_ADMIN")),
-            java.util.Map.entry("/api/export/classes", java.util.Set.of("SUPER_ADMIN", "EDU_ADMIN")));
+            java.util.Map.entry("/api/export/students", java.util.Set.of("SUPER_ADMIN", "EDU_ADMIN", "ADMIN")),
+            java.util.Map.entry("/api/export/schedules", java.util.Set.of("SUPER_ADMIN", "EDU_ADMIN", "ADMIN")),
+            java.util.Map.entry("/api/export/enrollments", java.util.Set.of("SUPER_ADMIN", "EDU_ADMIN", "ADMIN")),
+            java.util.Map.entry("/api/export/refunds", java.util.Set.of("SUPER_ADMIN", "FINANCE", "ADMIN")),
+            java.util.Map.entry("/api/export/exams", java.util.Set.of("SUPER_ADMIN", "EDU_ADMIN", "ADMIN")),
+            java.util.Map.entry("/api/export/classes", java.util.Set.of("SUPER_ADMIN", "EDU_ADMIN", "ADMIN")));
 
     @PostMapping("/login")
     public Result<LoginResponse> login(@Valid @RequestBody LoginRequest request) {

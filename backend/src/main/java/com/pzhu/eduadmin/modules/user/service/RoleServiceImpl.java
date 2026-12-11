@@ -126,7 +126,8 @@ public class RoleServiceImpl implements RoleService {
                 || "EDU_ADMIN".equals(roleCode)
                 || "FINANCE".equals(roleCode)
                 || "TEACHER".equals(roleCode)
-                || "PARENT".equals(roleCode);
+                || "PARENT".equals(roleCode)
+                || "ADMIN".equals(roleCode);
     }
 
     @Override

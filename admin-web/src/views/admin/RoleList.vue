@@ -247,7 +247,7 @@ const permGroups = computed<PermGroup[]>(() => {
 })
 
 function isSystemRole(roleCode: string): boolean {
-  return ['SUPER_ADMIN', 'EDU_ADMIN', 'FINANCE', 'TEACHER', 'PARENT'].includes(roleCode)
+  return ['SUPER_ADMIN', 'EDU_ADMIN', 'FINANCE', 'TEACHER', 'PARENT', 'ADMIN'].includes(roleCode)
 }
 
 function groupCheckState(group: PermGroup) {

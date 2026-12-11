@@ -367,7 +367,7 @@ import type { BatchOperationResult, Course, SalaryBatchResult, SalaryRule, Teach
 // 按钮级权限：仅持有薪资菜单权限的角色可见行内确认/作废/调整/发放按钮（防御性隐藏，避免点击后 403）
 // 单测环境未安装 pinia 时 useAuthStore 不可用，降级为隐藏按钮（后端仍强校验）
 const canSalary = computed(() => {
-  try { return useAuthStore().hasPermission('menu:salary') } catch { return false }
+  try { return useAuthStore().canWrite('menu:salary') } catch { return false }
 })
 const router = useRouter()
 const canAttendance = computed(() => useAuthStore().hasPermission('menu:attendance'))
