@@ -154,7 +154,7 @@ pass_step 'all five roles obtained a token'
 
 # Positive checks: one representative read per role. Routes and required roles
 # mirror the controller annotations.
-expect_allowed 'SUPER_ADMIN' "$admin_token"   '/api/admin/statistics'
+expect_allowed 'SUPER_ADMIN' "$admin_token"   '/api/admin/dashboard'
 expect_allowed 'EDU_ADMIN'   "$edu_token"     '/api/edu/enrollments'
 expect_allowed 'FINANCE'     "$finance_token" '/api/finance/payments'
 expect_allowed 'TEACHER'     "$teacher_token" '/api/teacher/lessons'
@@ -164,7 +164,7 @@ expect_allowed 'PARENT'      "$parent_token"  '/api/parent/enrollments'
 # be refused by the interceptor (HTTP 403), not merely receive an empty payload.
 expect_forbidden 'PARENT'  "$parent_token"  '/api/finance/payments'
 expect_forbidden 'PARENT'  "$parent_token"  '/api/edu/enrollments'
-expect_forbidden 'TEACHER' "$teacher_token" '/api/admin/statistics'
+expect_forbidden 'TEACHER' "$teacher_token" '/api/admin/dashboard'
 expect_forbidden 'TEACHER' "$teacher_token" '/api/finance/payments'
 
 printf 'Acceptance matrix complete: %d checks passed\n' "$pass_count"
