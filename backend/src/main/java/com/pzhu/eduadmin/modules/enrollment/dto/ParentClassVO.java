@@ -16,6 +16,18 @@ public class ParentClassVO {
     private String className;
     private Long teacherId;
     private String teacherName;
+
+    /** 教师是否开启对外展示（未开启时以下档案字段均为 null，前端不展示教师卡片） */
+    private Boolean teacherPublic;
+    private String teacherAvatarUrl;
+    private Integer teacherYears;
+    private String teacherEducation;
+    private String teacherQualification;
+    private String teacherStyle;
+    private String teacherHonors;
+    private String teacherBio;
+    /** 擅长课程，顿号分隔 */
+    private String teacherSpecialties;
     private LocalDate startDate;
     private Integer maxStudentCount;
     private Integer currentStudentCount;

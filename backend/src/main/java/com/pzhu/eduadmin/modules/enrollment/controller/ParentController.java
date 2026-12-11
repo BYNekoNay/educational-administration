@@ -6,6 +6,7 @@ import com.pzhu.eduadmin.common.PageResult;
 import com.pzhu.eduadmin.common.Result;
 import com.pzhu.eduadmin.modules.course.entity.Course;
 import com.pzhu.eduadmin.modules.course.mapper.CourseMapper;
+import com.pzhu.eduadmin.modules.enrollment.dto.ContractSignRequest;
 import com.pzhu.eduadmin.modules.enrollment.dto.ParentClassVO;
 import com.pzhu.eduadmin.modules.enrollment.dto.ParentEnrollmentSnapshotVO;
 import com.pzhu.eduadmin.modules.enrollment.entity.Enrollment;
@@ -28,6 +29,8 @@ import com.pzhu.eduadmin.security.CurrentUserHolder;
 import com.pzhu.eduadmin.security.LoginUser;
 import com.pzhu.eduadmin.security.RateLimitService;
 import com.pzhu.eduadmin.security.RequireRole;
+import com.pzhu.eduadmin.common.IpUtil;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -218,19 +221,23 @@ public class ParentController {
     }
 
     @GetMapping("/notices")
-    public Result<List<Notice>> listNotices() {
+    public Result<PageResult<Notice>> listNotices(PageQuery query) {
         Long parentUserId = CurrentUserHolder.get().getUserId();
-        return Result.success(noticeMapper.selectList(
-                new LambdaQueryWrapper<Notice>()
-                        .in(Notice::getReceiverType, "ALL", "PARENT")
-                        .and(w -> w.isNull(Notice::getReceiverId).or().eq(Notice::getReceiverId, parentUserId))
-                        .and(w -> w.isNull(Notice::getPublishTime).or().le(Notice::getPublishTime, LocalDateTime.now()))
-                        .orderByDesc(Notice::getCreateTime)
-                        .last("LIMIT 20")));
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<Notice> page =
+                noticeMapper.selectPage(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(
+                                (int) query.getPageNum(), (int) query.getPageSize()),
+                        new LambdaQueryWrapper<Notice>()
+                                .in(Notice::getReceiverType, "ALL", "PARENT")
+                                .and(w -> w.isNull(Notice::getReceiverId).or().eq(Notice::getReceiverId, parentUserId))
+                                .and(w -> w.isNull(Notice::getPublishTime).or().le(Notice::getPublishTime, LocalDateTime.now()))
+                                .orderByDesc(Notice::getCreateTime)
+                                .orderByDesc(Notice::getId));
+        return Result.success(PageResult.of(page));
     }
 
     @GetMapping("/payments")
-    public Result<List<PaymentRecord>> listPayments(@RequestParam(required = false) Long studentId) {
+    public Result<PageResult<PaymentRecord>> listPayments(PageQuery query,
+                                                          @RequestParam(required = false) Long studentId) {
         Long parentUserId = CurrentUserHolder.get().getUserId();
         List<Long> studentIds;
         if (studentId != null) {
@@ -239,20 +246,16 @@ public class ParentController {
                     new LambdaQueryWrapper<ParentStudent>()
                             .eq(ParentStudent::getParentUserId, parentUserId)
                             .eq(ParentStudent::getStudentId, studentId));
-            if (count == 0) return Result.success(Collections.emptyList());
+            if (count == 0) return Result.success(PageResult.empty());
             studentIds = List.of(studentId);
         } else {
             studentIds = parentStudentMapper.selectList(
                     new LambdaQueryWrapper<ParentStudent>().eq(ParentStudent::getParentUserId, parentUserId))
                     .stream().map(ParentStudent::getStudentId).toList();
         }
-        if (studentIds.isEmpty()) return Result.success(Collections.emptyList());
-        List<PaymentRecord> payments = financeService.getPaymentsByStudentIds(studentIds);
-        // 分页保护：最多返回 200 条
-        if (payments.size() > 200) {
-            payments = payments.subList(0, 200);
-        }
-        return Result.success(payments);
+        if (studentIds.isEmpty()) return Result.success(PageResult.empty());
+        return Result.success(PageResult.of(financeService.pagePaymentsByStudentIds(
+                studentIds, (int) query.getPageNum(), (int) query.getPageSize())));
     }
 
     /** 家长查看自己子女的报名合同/协议（只读，下载走 /api/files 鉴权）。 */
@@ -260,5 +263,16 @@ public class ParentController {
     public Result<List<EnrollmentContract>> listContracts(@RequestParam(required = false) Long studentId) {
         Long parentUserId = CurrentUserHolder.get().getUserId();
         return Result.success(enrollmentContractService.listByParent(parentUserId, studentId));
+    }
+
+    /** 家长阅读并签署电子合同：记录签署人/时间/IP/版本并生成归档 PDF。 */
+    @PostMapping("/contracts/{contractId}/sign")
+    public Result<EnrollmentContract> signContract(@PathVariable Long contractId,
+                                                   @RequestBody(required = false) ContractSignRequest request,
+                                                   HttpServletRequest httpRequest) {
+        Long parentUserId = CurrentUserHolder.get().getUserId();
+        return Result.success(enrollmentContractService.sign(
+                contractId, request, parentUserId,
+                IpUtil.getClientIp(httpRequest), httpRequest.getHeader("User-Agent")));
     }
 }

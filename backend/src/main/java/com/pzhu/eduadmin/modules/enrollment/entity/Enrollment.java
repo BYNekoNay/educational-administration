@@ -58,4 +58,8 @@ public class Enrollment {
 
     @TableField(exist = false)
     private String auditorName;
+
+    /** 合同状态（不存库）：SIGNED/PENDING/TERMINATED/NONE，由列表查询批量回填 */
+    @TableField(exist = false)
+    private String contractStatus;
 }

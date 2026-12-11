@@ -12,6 +12,13 @@ public interface EnrollmentService {
 
     Page<Enrollment> page(int pageNum, int pageSize, Integer status, String sortField, String sortOrder);
 
+    /**
+     * 报名分页（P2）：在 status 基础上增加关键字（学员/课程名）、课程、班级、报名时间区间筛选。
+     * dateFrom/dateTo 为 yyyy-MM-dd，按 createTime 过滤且边界含首尾。
+     */
+    Page<Enrollment> page(int pageNum, int pageSize, Integer status, String sortField, String sortOrder,
+                          String keyword, Long courseId, Long classId, String dateFrom, String dateTo);
+
     Enrollment getById(Long id);
 
     Enrollment create(Enrollment enrollment);

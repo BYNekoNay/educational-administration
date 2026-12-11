@@ -4,7 +4,10 @@ import com.pzhu.eduadmin.common.BusinessException;
 import com.pzhu.eduadmin.common.PageQuery;
 import com.pzhu.eduadmin.common.PageResult;
 import com.pzhu.eduadmin.common.Result;
+import com.pzhu.eduadmin.common.dto.BatchIdsRequest;
+import com.pzhu.eduadmin.common.dto.BatchResult;
 import com.pzhu.eduadmin.modules.enrollment.dto.ApproveAndPayRequest;
+import com.pzhu.eduadmin.modules.enrollment.dto.ContractTerminateRequest;
 import com.pzhu.eduadmin.modules.enrollment.dto.EnrollmentContractRequest;
 import com.pzhu.eduadmin.modules.enrollment.entity.Enrollment;
 import com.pzhu.eduadmin.modules.enrollment.entity.EnrollmentContract;
@@ -34,9 +37,14 @@ public class EnrollmentController {
     @GetMapping
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
     public Result<PageResult<Enrollment>> list(PageQuery query,
-                                               @RequestParam(required = false) Integer status) {
+                                               @RequestParam(required = false) Integer status,
+                                               @RequestParam(required = false) Long courseId,
+                                               @RequestParam(required = false) Long classId,
+                                               @RequestParam(required = false) String dateFrom,
+                                               @RequestParam(required = false) String dateTo) {
         return Result.success(PageResult.of(enrollmentService.page((int) query.getPageNum(), (int) query.getPageSize(),
-                status, query.getSortField(), query.getSortOrder())));
+                status, query.getSortField(), query.getSortOrder(),
+                query.getKeyword(), courseId, classId, dateFrom, dateTo)));
     }
 
     @GetMapping("/{id}")
@@ -136,6 +144,38 @@ public class EnrollmentController {
         return Result.success(audited);
     }
 
+    /**
+     * 批量审核通过：仅待审核(status=1)可批量通过，逐条独立处理，单条失败不影响其他。
+     * 复用单条审核（状态置 2）与家长通知逻辑，操作日志由 audit 逐条记录。
+     */
+    @PostMapping("/batch-approve")
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    public Result<BatchResult> batchApprove(@RequestBody BatchIdsRequest request) {
+        if (request == null || request.getIds() == null || request.getIds().isEmpty()) {
+            throw new BusinessException(400, "ids不能为空");
+        }
+        LoginUser loginUser = CurrentUserHolder.get();
+        BatchResult result = new BatchResult();
+        for (Long id : new java.util.LinkedHashSet<>(request.getIds())) {
+            if (id == null) {
+                result.fail(null, "报名ID不能为空");
+                continue;
+            }
+            try {
+                Enrollment audited = enrollmentService.audit(id, 2, loginUser.getUserId(), "批量审核通过");
+                try {
+                    parentNotifyService.notifyEnrollmentAudit(audited);
+                } catch (Exception ignored) {
+                    // 家长通知失败不影响审核结果
+                }
+                result.success();
+            } catch (Exception e) {
+                result.fail(id, e.getMessage() != null ? e.getMessage() : "审核失败");
+            }
+        }
+        return Result.success(result);
+    }
+
     // ==================== 报名合同/协议归档 ====================
 
     @GetMapping("/{id}/contracts")
@@ -165,5 +205,21 @@ public class EnrollmentController {
     public Result<Void> deleteContract(@PathVariable Long id, @PathVariable Long contractId) {
         enrollmentContractService.delete(id, contractId);
         return Result.success();
+    }
+
+    /** 归档已签署合同。 */
+    @PostMapping("/{id}/contracts/{contractId}/archive")
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    public Result<EnrollmentContract> archiveContract(@PathVariable Long id, @PathVariable Long contractId) {
+        return Result.success(enrollmentContractService.archive(id, contractId));
+    }
+
+    /** 终止合同（退费/协商解除），写审计日志。 */
+    @PostMapping("/{id}/contracts/{contractId}/terminate")
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    public Result<EnrollmentContract> terminateContract(@PathVariable Long id, @PathVariable Long contractId,
+                                                        @RequestBody(required = false) ContractTerminateRequest request) {
+        return Result.success(enrollmentContractService.terminate(id, contractId,
+                request != null ? request.getReason() : null));
     }
 }

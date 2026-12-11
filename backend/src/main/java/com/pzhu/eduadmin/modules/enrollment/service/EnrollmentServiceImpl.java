@@ -17,6 +17,8 @@ import com.pzhu.eduadmin.modules.enrollment.dto.ClassConflictVO;
 import com.pzhu.eduadmin.modules.enrollment.dto.ParentClassVO;
 import com.pzhu.eduadmin.modules.enrollment.dto.ParentEnrollmentSnapshotVO;
 import com.pzhu.eduadmin.modules.enrollment.entity.Enrollment;
+import com.pzhu.eduadmin.modules.enrollment.entity.EnrollmentContract;
+import com.pzhu.eduadmin.modules.enrollment.mapper.EnrollmentContractMapper;
 import com.pzhu.eduadmin.modules.enrollment.mapper.EnrollmentMapper;
 import com.pzhu.eduadmin.modules.finance.entity.PaymentRecord;
 import com.pzhu.eduadmin.modules.finance.entity.RefundRecord;
@@ -33,6 +35,8 @@ import com.pzhu.eduadmin.modules.student.mapper.StudentMapper;
 import com.pzhu.eduadmin.modules.system.service.SysConfigService;
 import com.pzhu.eduadmin.modules.user.entity.User;
 import com.pzhu.eduadmin.modules.user.mapper.UserMapper;
+import com.pzhu.eduadmin.modules.user.service.TeacherPublicProfileService;
+import com.pzhu.eduadmin.modules.user.service.UserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.CacheEvict;
@@ -60,6 +64,7 @@ import java.util.stream.Collectors;
 public class EnrollmentServiceImpl implements EnrollmentService {
 
     private final EnrollmentMapper enrollmentMapper;
+    private final EnrollmentContractMapper contractMapper;
     private final OperationLogService operationLogService;
     private final EntityNameResolver nameResolver;
     private final StudentMapper studentMapper;
@@ -72,6 +77,8 @@ public class EnrollmentServiceImpl implements EnrollmentService {
     private final ScheduleLessonMapper scheduleLessonMapper;
     private final ParentStudentMapper parentStudentMapper;
     private final SysConfigService sysConfigService;
+    private final UserService userService;
+    private final TeacherPublicProfileService teacherPublicProfileService;
 
     private static final Map<String, SFunction<Enrollment, ?>> ENROLLMENT_SORT_MAP = Map.of(
             "id", Enrollment::getId,
@@ -84,15 +91,161 @@ public class EnrollmentServiceImpl implements EnrollmentService {
 
     @Override
     public Page<Enrollment> page(int pageNum, int pageSize, Integer status, String sortField, String sortOrder) {
+        return page(pageNum, pageSize, status, sortField, sortOrder, null, null, null, null, null);
+    }
+
+    @Override
+    public Page<Enrollment> page(int pageNum, int pageSize, Integer status, String sortField, String sortOrder,
+                                 String keyword, Long courseId, Long classId, String dateFrom, String dateTo) {
+        LocalDate from = parseDate(dateFrom, "dateFrom");
+        LocalDate to = parseDate(dateTo, "dateTo");
         LambdaQueryWrapper<Enrollment> wrapper = new LambdaQueryWrapper<>();
         // 状态筛选：原实现完全忽略该参数，导致「待审核 / 待缴费」筛选无效
         if (status != null) {
             wrapper.eq(Enrollment::getStatus, status);
         }
+        wrapper.eq(courseId != null, Enrollment::getCourseId, courseId);
+        wrapper.eq(classId != null, Enrollment::getClassId, classId);
+        if (from != null) {
+            wrapper.ge(Enrollment::getCreateTime, from.atStartOfDay());
+        }
+        if (to != null) {
+            wrapper.lt(Enrollment::getCreateTime, to.plusDays(1).atStartOfDay());
+        }
+        applyKeyword(wrapper, keyword);
         QueryHelper.applySort(wrapper, sortField, sortOrder, ENROLLMENT_SORT_MAP, () -> wrapper.orderByDesc(Enrollment::getCreateTime));
         Page<Enrollment> page = enrollmentMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
         populateNames(page.getRecords());
+        populateContractStatus(page.getRecords());
         return page;
+    }
+
+    /**
+     * 批量回填合同状态（避免 N+1）：
+     * 优先按报名 id 关联，其次按「学员 + 课程」回退（兼容历史合同未写/写错 enrollment_id 的数据）。
+     * 同一报名/学员课程取最新一条合同（id 最大）；无合同为 NONE。
+     */
+    private void populateContractStatus(List<Enrollment> list) {
+        if (list == null || list.isEmpty()) return;
+        for (Enrollment e : list) {
+            e.setContractStatus("NONE");
+        }
+        Set<Long> enrollmentIds = list.stream().map(Enrollment::getId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        if (enrollmentIds.isEmpty()) return;
+
+        Map<Long, EnrollmentContract> latestByEnrollment = new HashMap<>();
+        List<EnrollmentContract> contracts = contractMapper.selectList(
+                new LambdaQueryWrapper<EnrollmentContract>()
+                        .in(EnrollmentContract::getEnrollmentId, enrollmentIds)
+                        .orderByDesc(EnrollmentContract::getId));
+        for (EnrollmentContract contract : contracts) {
+            // 已按 id 倒序，首条即最新合同
+            latestByEnrollment.putIfAbsent(contract.getEnrollmentId(), contract);
+        }
+
+        List<Enrollment> missing = list.stream()
+                .filter(e -> !latestByEnrollment.containsKey(e.getId()))
+                .toList();
+        if (!missing.isEmpty()) {
+            latestByEnrollment.putAll(findLatestByStudentAndCourse(missing));
+        }
+
+        for (Enrollment e : list) {
+            EnrollmentContract contract = latestByEnrollment.get(e.getId());
+            if (contract != null) {
+                e.setContractStatus(toContractStatus(contract.getStatus()));
+            }
+        }
+    }
+
+    /** 回退关联：按学员查合同，再用合同所属报名的课程与当前报名课程匹配，取各「学员+课程」最新合同 */
+    private Map<Long, EnrollmentContract> findLatestByStudentAndCourse(List<Enrollment> missing) {
+        Set<Long> studentIds = missing.stream().map(Enrollment::getStudentId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        if (studentIds.isEmpty()) return Collections.emptyMap();
+
+        List<EnrollmentContract> contracts = contractMapper.selectList(
+                new LambdaQueryWrapper<EnrollmentContract>()
+                        .in(EnrollmentContract::getStudentId, studentIds)
+                        .orderByDesc(EnrollmentContract::getId));
+        if (contracts.isEmpty()) return Collections.emptyMap();
+
+        Set<Long> contractEnrollmentIds = contracts.stream().map(EnrollmentContract::getEnrollmentId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, Long> courseIdByEnrollment = contractEnrollmentIds.isEmpty()
+                ? Collections.emptyMap()
+                : enrollmentMapper.selectBatchIds(contractEnrollmentIds).stream()
+                        .filter(en -> en.getCourseId() != null)
+                        .collect(Collectors.toMap(Enrollment::getId, Enrollment::getCourseId, (a, b) -> a));
+
+        Map<String, EnrollmentContract> latestByStudentCourse = new HashMap<>();
+        for (EnrollmentContract contract : contracts) {
+            Long courseId = courseIdByEnrollment.get(contract.getEnrollmentId());
+            if (courseId == null || contract.getStudentId() == null) continue;
+            latestByStudentCourse.putIfAbsent(contract.getStudentId() + ":" + courseId, contract);
+        }
+
+        Map<Long, EnrollmentContract> result = new HashMap<>();
+        for (Enrollment enrollment : missing) {
+            EnrollmentContract contract = latestByStudentCourse.get(
+                    enrollment.getStudentId() + ":" + enrollment.getCourseId());
+            if (contract != null) {
+                result.put(enrollment.getId(), contract);
+            }
+        }
+        return result;
+    }
+
+    /** 合同状态映射：1-待签署 => PENDING；2-已签署/3-已归档 => SIGNED；4-已终止 => TERMINATED */
+    private String toContractStatus(Integer status) {
+        if (status == null) return "NONE";
+        return switch (status) {
+            case 1 -> "PENDING";
+            case 2, 3 -> "SIGNED";
+            case 4 -> "TERMINATED";
+            default -> "NONE";
+        };
+    }
+
+    /** 关键字：学员姓名或课程名模糊匹配；无命中时显式返回空集（避免退化为全量） */
+    private void applyKeyword(LambdaQueryWrapper<Enrollment> wrapper, String keyword) {
+        if (keyword == null || keyword.isBlank()) {
+            return;
+        }
+        String kw = keyword.trim();
+        List<Long> studentIds = studentMapper.selectIdsByNameLikeIncludeDeleted(kw).stream()
+                .map(row -> ((Number) row.get("id")).longValue())
+                .collect(Collectors.toList());
+        List<Long> courseIds = courseMapper.selectIdsByNameLikeIncludeDeleted(kw).stream()
+                .map(row -> ((Number) row.get("id")).longValue())
+                .collect(Collectors.toList());
+        if (studentIds.isEmpty() && courseIds.isEmpty()) {
+            wrapper.apply("1 = 0");
+            return;
+        }
+        wrapper.and(w -> {
+            boolean hasPrevious = false;
+            if (!studentIds.isEmpty()) {
+                w.in(Enrollment::getStudentId, studentIds);
+                hasPrevious = true;
+            }
+            if (!courseIds.isEmpty()) {
+                if (hasPrevious) w.or();
+                w.in(Enrollment::getCourseId, courseIds);
+            }
+        });
+    }
+
+    private LocalDate parseDate(String value, String paramName) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(value.trim());
+        } catch (java.time.format.DateTimeParseException e) {
+            throw new BusinessException(400, paramName + " 日期格式不正确，应为 yyyy-MM-dd");
+        }
     }
 
     /** 填充报名记录中的关联名称字段 */
@@ -511,14 +664,28 @@ public class EnrollmentServiceImpl implements EnrollmentService {
                 .map(ClassGroup::getTeacherId)
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
-        Map<Long, String> teacherNameMap = teacherIds.isEmpty()
+        Map<Long, User> teacherMap = teacherIds.isEmpty()
                 ? Collections.emptyMap()
                 : userMapper.selectBatchIds(teacherIds).stream()
+                        .collect(Collectors.toMap(User::getId, Function.identity(), (left, right) -> left));
+        Map<Long, String> teacherNameMap = teacherMap.isEmpty()
+                ? Collections.emptyMap()
+                : teacherMap.values().stream()
                         .collect(Collectors.toMap(User::getId,
                                 user -> user.getRealName() != null && !user.getRealName().isBlank()
                                         ? user.getRealName()
                                         : (user.getUsername() != null ? user.getUsername() : ""),
                                 (left, right) -> left));
+
+        // 仅在职且开启对外展示的教师向家长展示公开档案
+        List<User> publicTeachers = teacherMap.values().stream()
+                .filter(teacherPublicProfileService::isPublic)
+                .toList();
+        if (!publicTeachers.isEmpty()) {
+            userService.fillTeachersSpecialties(publicTeachers);
+        }
+        Map<Long, User> publicTeacherMap = publicTeachers.stream()
+                .collect(Collectors.toMap(User::getId, Function.identity(), (left, right) -> left));
 
         List<Long> classIds = classes.stream().map(ClassGroup::getId).toList();
         Map<Long, Long> studentCountMap = classStudentMapper.selectList(
@@ -535,6 +702,23 @@ public class EnrollmentServiceImpl implements EnrollmentService {
             result.setClassName(classGroup.getClassName());
             result.setTeacherId(classGroup.getTeacherId());
             result.setTeacherName(teacherNameMap.getOrDefault(classGroup.getTeacherId(), "未指定"));
+            User publicTeacher = classGroup.getTeacherId() == null ? null : publicTeacherMap.get(classGroup.getTeacherId());
+            result.setTeacherPublic(publicTeacher != null);
+            if (publicTeacher != null) {
+                result.setTeacherAvatarUrl(publicTeacher.getTeacherAvatarUrl());
+                result.setTeacherYears(publicTeacher.getTeacherYears());
+                result.setTeacherEducation(publicTeacher.getTeacherEducation());
+                result.setTeacherQualification(publicTeacher.getTeacherQualification());
+                result.setTeacherStyle(publicTeacher.getTeacherStyle());
+                result.setTeacherHonors(publicTeacher.getTeacherHonors());
+                result.setTeacherBio(publicTeacher.getTeacherBio());
+                if (publicTeacher.getSpecialties() != null) {
+                    result.setTeacherSpecialties(publicTeacher.getSpecialties().stream()
+                            .map(Course::getName)
+                            .filter(Objects::nonNull)
+                            .collect(Collectors.joining("、")));
+                }
+            }
             result.setStartDate(classGroup.getStartDate());
             result.setMaxStudentCount(classGroup.getMaxStudentCount() == null ? 0 : classGroup.getMaxStudentCount());
             result.setCurrentStudentCount(studentCountMap.getOrDefault(classGroup.getId(), 0L).intValue());
