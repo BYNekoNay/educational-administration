@@ -103,7 +103,7 @@
       </template>
     </el-table>
 
-    <div class="risk-pager">
+    <div v-if="canOperate" class="risk-pager">
       <el-pagination
         layout="total, prev, pager, next"
         :total="total"
@@ -113,6 +113,9 @@
       />
       <ExportButton url="/export/risk-students" filename="流失预警名单.xlsx" label="导出名单"
                     type="warning" :params="exportParams" />
+    </div>
+    <div v-else class="risk-readonly-hint">
+      财务仅可查看风险统计口径；风险名单明细与导出需超级管理员 / 教务管理员操作。
     </div>
 
     <el-dialog title="风险跟进" v-model="followUpDialogVisible" width="480px">
@@ -406,6 +409,7 @@ onMounted(() => {
 .score-medium { color: #e6a23c; font-weight: 700; }
 .score-low { color: #909399; }
 .risk-pager { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; }
+.risk-readonly-hint { margin-top: 12px; padding: 8px 12px; font-size: 12px; color: #909399; background: #FAF8F5; border-radius: 6px; }
 .history-list { max-height: 420px; overflow-y: auto; }
 .history-item { padding: 10px 4px; border-bottom: 1px solid #ebeef5; }
 .history-head { display: flex; align-items: center; gap: 8px; }

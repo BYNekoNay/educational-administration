@@ -40,13 +40,20 @@ describe('Dashboard.vue', () => {
     expect(t).not.toContain('导出薪资')
   })
   it('renders multidimensional statistics', () => {
-    const t = m().text()
+    const t = m('SUPER_ADMIN').text()
     expect(t).toContain('多维运营分析')
     expect(t).toContain('教师工作量')
     expect(t).toContain('学员流失率')
     expect(t).toContain('班级活跃度')
     expect(t).toContain('课程盈利')
     expect(t).toContain('收费率')
+  })
+  it('hides finance-only tabs when role is unresolved', () => {
+    // 角色码未解析（空）时不能闪现财务页签
+    const t = m().text()
+    expect(t).toContain('学员流失率')
+    expect(t).not.toContain('课程盈利')
+    expect(t).not.toContain('收费率')
   })
   it('renders 流失预警 tab content and loads risk warning APIs', () => {
     const t = m('EDU_ADMIN').text()

@@ -241,9 +241,9 @@ const authStore = useAuthStore()
 const router = useRouter()
 // 与后端 ExportController 的 @RequireRole({"SUPER_ADMIN","FINANCE"}) 对齐
 const canExport = computed(() => ['SUPER_ADMIN', 'FINANCE'].includes(authStore.roleCode))
-// 经营数据域：只有明确的教务角色才隐藏（而不是「非超管财务就隐藏」），
-// 避免 roleCode 尚未解析时把整块内容误藏（与 loadAnalytics 的 isEduOnly 同口径）
-const canSeeFinanceTabs = computed(() => authStore.roleCode !== 'EDU_ADMIN')
+// 经营数据域：显式白名单，只有超管与财务可见；
+// 角色码尚未解析（空/未知）时一律隐藏，避免先闪现财务页签再消失。
+const canSeeFinanceTabs = computed(() => ['SUPER_ADMIN', 'FINANCE'].includes(authStore.roleCode))
 
 // 指标卡显示值：后端返回数值，初始占位为 '--'
 const cards = reactive<Record<keyof DashboardCards, number | string>>({ activeStudents: '--', monthlyLessons: '--', monthlyRevenue: '--', attendanceRate: '--' })

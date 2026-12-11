@@ -94,8 +94,10 @@ public class StatisticsController {
                 current != null ? current.getRoleCode() : null));
     }
 
+    // 招生/到课/课时消耗属于教务运营指标，财务看板不依赖这三个接口（财务只加载
+    // teacherWorkload/studentLoss/classActivity/courseProfit/paymentRate），按最小必要收紧。
     @GetMapping("/statistics/enrollments")
-    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN", "FINANCE"})
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
     @SuppressWarnings("unchecked")
     public Result<Map<String, Object>> enrollmentStats() {
         Map<String, Object> dashboard = statisticsService.getDashboard();
@@ -105,7 +107,7 @@ public class StatisticsController {
     }
 
     @GetMapping("/statistics/attendance-rate")
-    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN", "FINANCE"})
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
     @SuppressWarnings("unchecked")
     public Result<Map<String, Object>> attendanceRateStats() {
         Map<String, Object> dashboard = statisticsService.getDashboard();
@@ -115,7 +117,7 @@ public class StatisticsController {
     }
 
     @GetMapping("/statistics/lesson-consumption")
-    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN", "FINANCE"})
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
     @SuppressWarnings("unchecked")
     public Result<Map<String, Object>> lessonConsumptionStats() {
         Map<String, Object> dashboard = statisticsService.getDashboard();
@@ -140,12 +142,14 @@ public class StatisticsController {
         return Result.success(statisticsService.getTeacherWorkload(month));
     }
 
+    // 财务看板「学员流失率」页签直接依赖该接口，保留 FINANCE。
     @GetMapping("/statistics/student-loss")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN", "FINANCE"})
     public Result<Object> studentLoss() {
         return Result.success(statisticsService.getStudentLossTrend());
     }
 
+    // 财务看板「班级活跃度」页签直接依赖该接口，保留 FINANCE。
     @GetMapping("/statistics/class-activity")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN", "FINANCE"})
     public Result<java.util.List<java.util.Map<String, Object>>> classActivity() {
