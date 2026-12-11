@@ -38,4 +38,33 @@ public interface StudentMapper extends BaseMapper<Student> {
      */
     @Select("SELECT id, name FROM student WHERE name LIKE CONCAT('%', #{name}, '%')")
     List<Map<String, Object>> selectIdsByNameLikeIncludeDeleted(@Param("name") String name);
+
+    /** 学员剩余课时合计（lesson_account.remaining_lessons 按学员聚合，批量查询避免 N+1） */
+    @Select("<script>SELECT student_id, SUM(remaining_lessons) AS amount FROM lesson_account "
+            + "WHERE is_deleted = 0 AND student_id IN "
+            + "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach> "
+            + "GROUP BY student_id</script>")
+    List<Map<String, Object>> selectRemainingLessonsByStudentIds(@Param("ids") Collection<Long> ids);
+
+    /** 学员欠费课时合计（attendance.arrear_lessons>0 按学员聚合） */
+    @Select("<script>SELECT student_id, SUM(arrear_lessons) AS amount FROM attendance "
+            + "WHERE is_deleted = 0 AND arrear_lessons &gt; 0 AND student_id IN "
+            + "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach> "
+            + "GROUP BY student_id</script>")
+    List<Map<String, Object>> selectArrearsByStudentIds(@Param("ids") Collection<Long> ids);
+
+    /** 学员最近一次考勤课次日期（attendance -> schedule_lesson.lesson_date 取 MAX） */
+    @Select("<script>SELECT a.student_id AS student_id, MAX(l.lesson_date) AS lesson_date "
+            + "FROM attendance a JOIN schedule_lesson l ON a.lesson_id = l.id "
+            + "WHERE a.is_deleted = 0 AND l.is_deleted = 0 AND a.student_id IN "
+            + "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach> "
+            + "GROUP BY a.student_id</script>")
+    List<Map<String, Object>> selectLastLessonDatesByStudentIds(@Param("ids") Collection<Long> ids);
+
+    /** 学员报名合同记录（按 id 倒序，调用方取每个学员最新一条） */
+    @Select("<script>SELECT student_id, status FROM enrollment_contract "
+            + "WHERE is_deleted = 0 AND student_id IN "
+            + "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach> "
+            + "ORDER BY id DESC</script>")
+    List<Map<String, Object>> selectContractsByStudentIds(@Param("ids") Collection<Long> ids);
 }

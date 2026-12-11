@@ -43,4 +43,20 @@ public class Student {
     /** 绑定的家长姓名（不持久化，回填用，多个家长用顿号分隔） */
     @TableField(exist = false)
     private String parentName;
+
+    /** 剩余课时合计（lesson_account.remaining_lessons 汇总，不持久化） */
+    @TableField(exist = false)
+    private java.math.BigDecimal remainingLessons;
+
+    /** 欠费课时合计（attendance.arrear_lessons>0 汇总，不持久化） */
+    @TableField(exist = false)
+    private java.math.BigDecimal arrears;
+
+    /** 最近一次考勤/课次日期 yyyy-MM-dd（不持久化） */
+    @TableField(exist = false)
+    private String lastLessonDate;
+
+    /** 最新报名合同状态：SIGNED/PENDING/TERMINATED/NONE（不持久化） */
+    @TableField(exist = false)
+    private String contractStatus;
 }

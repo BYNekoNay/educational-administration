@@ -42,11 +42,15 @@ public class StudentController {
     private final StudentPortraitService studentPortraitService;
     private final StudentImportService studentImportService;
     private final ParentNotifyService parentNotifyService;
+    private final com.pzhu.eduadmin.modules.attendance.service.AttendanceService attendanceService;
 
     @GetMapping
-    public Result<PageResult<Student>> list(PageQuery query) {
+    public Result<PageResult<Student>> list(PageQuery query,
+                                            @RequestParam(required = false) Integer status,
+                                            @RequestParam(required = false) Long classId,
+                                            @RequestParam(required = false) Long teacherId) {
         return Result.success(PageResult.of(studentService.pageStudents((int) query.getPageNum(), (int) query.getPageSize(),
-                query.getKeyword(), query.getSortField(), query.getSortOrder())));
+                query.getKeyword(), status, classId, teacherId, query.getSortField(), query.getSortOrder())));
     }
 
     @GetMapping("/{id}")
@@ -103,6 +107,17 @@ public class StudentController {
     @GetMapping("/{id}/portrait")
     public Result<java.util.Map<String, Object>> portrait(@PathVariable Long id) {
         return Result.success(studentPortraitService.loadPortrait(id));
+    }
+
+    /** 学员出勤趋势（按月聚合 attendance + schedule_lesson），权限同本控制器 menu:student */
+    @GetMapping("/{id}/attendance-trend")
+    public Result<List<java.util.Map<String, Object>>> attendanceTrend(
+            @PathVariable Long id,
+            @RequestParam(defaultValue = "6") int months) {
+        if (studentService.getStudentById(id) == null) {
+            throw new BusinessException(404, "学员不存在");
+        }
+        return Result.success(attendanceService.listStudentAttendanceTrend(id, months));
     }
 
     @GetMapping("/{id}/parents")

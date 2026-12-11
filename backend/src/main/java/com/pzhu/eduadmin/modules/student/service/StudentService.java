@@ -16,7 +16,9 @@ import java.util.Map;
 
 public interface StudentService {
 
-    Page<Student> pageStudents(int pageNum, int pageSize, String keyword, String sortField, String sortOrder);
+    Page<Student> pageStudents(int pageNum, int pageSize, String keyword,
+                               Integer status, Long classId, Long teacherId,
+                               String sortField, String sortOrder);
 
     /**
      * 查询可用于绑定学员的家长用户列表（角色为 PARENT 且状态正常）。

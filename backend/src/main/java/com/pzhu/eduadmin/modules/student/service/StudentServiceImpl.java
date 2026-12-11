@@ -73,7 +73,9 @@ public class StudentServiceImpl implements StudentService {
     );
 
     @Override
-    public Page<Student> pageStudents(int pageNum, int pageSize, String keyword, String sortField, String sortOrder) {
+    public Page<Student> pageStudents(int pageNum, int pageSize, String keyword,
+                                      Integer status, Long classId, Long teacherId,
+                                      String sortField, String sortOrder) {
         LambdaQueryWrapper<Student> wrapper = new LambdaQueryWrapper<>();
         Set<Long> studentIdsByParent = findStudentIdsByParentName(keyword);
         if (StringUtils.hasText(keyword)) {
@@ -86,10 +88,147 @@ public class StudentServiceImpl implements StudentService {
                 }
             });
         }
+        if (status != null) {
+            wrapper.eq(Student::getStatus, status);
+        }
+        applyClassAndTeacherFilter(wrapper, classId, teacherId);
         QueryHelper.applySort(wrapper, sortField, sortOrder, STUDENT_SORT_MAP, () -> wrapper.orderByDesc(Student::getId));
         Page<Student> page = studentMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
         enrichParentNames(page.getRecords());
+        enrichStudentStats(page.getRecords());
         return page;
+    }
+
+    /**
+     * 班级/教师筛选：教师通过 class_group.teacher_id → class_student 关联到学员。
+     * 两个条件同时存在时取交集；结果为空时用 -1 哨兵保证 SQL 合法。
+     */
+    private void applyClassAndTeacherFilter(LambdaQueryWrapper<Student> wrapper, Long classId, Long teacherId) {
+        Set<Long> matchedStudentIds = null;
+        if (classId != null) {
+            matchedStudentIds = classStudentMapper.selectList(new LambdaQueryWrapper<ClassStudent>()
+                            .eq(ClassStudent::getClassId, classId)
+                            .eq(ClassStudent::getStatus, 1))
+                    .stream().map(ClassStudent::getStudentId)
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toSet());
+        }
+        if (teacherId != null) {
+            Set<Long> classIds = classGroupMapper.selectList(new LambdaQueryWrapper<ClassGroup>()
+                            .eq(ClassGroup::getTeacherId, teacherId))
+                    .stream().map(ClassGroup::getId)
+                    .collect(Collectors.toSet());
+            Set<Long> idsByTeacher = classIds.isEmpty() ? Collections.emptySet()
+                    : classStudentMapper.selectList(new LambdaQueryWrapper<ClassStudent>()
+                                    .in(ClassStudent::getClassId, classIds)
+                                    .eq(ClassStudent::getStatus, 1))
+                            .stream().map(ClassStudent::getStudentId)
+                            .filter(Objects::nonNull)
+                            .collect(Collectors.toSet());
+            if (matchedStudentIds == null) {
+                matchedStudentIds = idsByTeacher;
+            } else {
+                matchedStudentIds.retainAll(idsByTeacher);
+            }
+        }
+        if (matchedStudentIds != null) {
+            if (matchedStudentIds.isEmpty()) {
+                wrapper.eq(Student::getId, -1L);
+            } else {
+                wrapper.in(Student::getId, matchedStudentIds);
+            }
+        }
+    }
+
+    /**
+     * 列表增强字段批量回填：剩余课时、欠费课时、最近上课日期、最新合同状态。
+     * 全部按当前页学员 ID 一次聚合查询，避免逐行 N+1。
+     */
+    private void enrichStudentStats(List<Student> records) {
+        if (records == null || records.isEmpty()) {
+            return;
+        }
+        Set<Long> studentIds = records.stream().map(Student::getId).filter(Objects::nonNull).collect(Collectors.toSet());
+        if (studentIds.isEmpty()) {
+            return;
+        }
+        Map<Long, BigDecimal> remainingMap = toDecimalMap(studentMapper.selectRemainingLessonsByStudentIds(studentIds));
+        Map<Long, BigDecimal> arrearsMap = toDecimalMap(studentMapper.selectArrearsByStudentIds(studentIds));
+        Map<Long, String> lastLessonMap = new HashMap<>();
+        for (Map<String, Object> row : studentMapper.selectLastLessonDatesByStudentIds(studentIds)) {
+            Long studentId = toLong(row.get("student_id"));
+            if (studentId != null) {
+                lastLessonMap.put(studentId, toDateString(row.get("lesson_date")));
+            }
+        }
+        Map<Long, String> contractStatusMap = new HashMap<>();
+        for (Map<String, Object> row : studentMapper.selectContractsByStudentIds(studentIds)) {
+            Long studentId = toLong(row.get("student_id"));
+            // 已按 id 倒序，首次出现的即该学员最新合同
+            if (studentId != null && !contractStatusMap.containsKey(studentId)) {
+                contractStatusMap.put(studentId, mapContractStatus(row.get("status")));
+            }
+        }
+        for (Student student : records) {
+            student.setRemainingLessons(remainingMap.getOrDefault(student.getId(), BigDecimal.ZERO));
+            student.setArrears(arrearsMap.getOrDefault(student.getId(), BigDecimal.ZERO));
+            student.setLastLessonDate(lastLessonMap.get(student.getId()));
+            student.setContractStatus(contractStatusMap.getOrDefault(student.getId(), "NONE"));
+        }
+    }
+
+    private Map<Long, BigDecimal> toDecimalMap(List<Map<String, Object>> rows) {
+        Map<Long, BigDecimal> result = new HashMap<>();
+        for (Map<String, Object> row : rows) {
+            Long studentId = toLong(row.get("student_id"));
+            if (studentId != null) {
+                result.put(studentId, toDecimal(row.get("amount")));
+            }
+        }
+        return result;
+    }
+
+    private Long toLong(Object value) {
+        if (value == null) {
+            return null;
+        }
+        return value instanceof Number n ? n.longValue() : Long.valueOf(value.toString());
+    }
+
+    private BigDecimal toDecimal(Object value) {
+        if (value == null) {
+            return BigDecimal.ZERO;
+        }
+        return value instanceof BigDecimal b ? b : new BigDecimal(value.toString());
+    }
+
+    private String toDateString(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof java.sql.Date d) {
+            return d.toLocalDate().toString();
+        }
+        if (value instanceof java.time.LocalDate d) {
+            return d.toString();
+        }
+        String text = value.toString();
+        return text.length() >= 10 ? text.substring(0, 10) : text;
+    }
+
+    /** enrollment_contract.status：1-待签署 2-已签署 3-已归档 4-已终止 */
+    private String mapContractStatus(Object status) {
+        Integer value = status == null ? null
+                : (status instanceof Number n ? n.intValue() : Integer.valueOf(status.toString()));
+        if (value == null) {
+            return "NONE";
+        }
+        return switch (value) {
+            case 1 -> "PENDING";
+            case 2, 3 -> "SIGNED";
+            case 4 -> "TERMINATED";
+            default -> "NONE";
+        };
     }
 
     private Set<Long> findStudentIdsByParentName(String keyword) {
@@ -396,9 +535,13 @@ public class StudentServiceImpl implements StudentService {
                 new LambdaQueryWrapper<ClassStudent>()
                         .eq(ClassStudent::getClassId, targetClassId)
                         .eq(ClassStudent::getStatus, 1));
-        int maxCount = targetClass.getMaxStudentCount() != null ? targetClass.getMaxStudentCount() : 0;
+        int maxCount = Integer.valueOf(1).equals(targetClass.getClassType())
+                ? 1
+                : (targetClass.getMaxStudentCount() != null ? targetClass.getMaxStudentCount() : 0);
         if (maxCount > 0 && targetStudentCount >= maxCount) {
-            throw new BusinessException(409, "目标班级已满，无法转入");
+            throw new BusinessException(409, Integer.valueOf(1).equals(targetClass.getClassType())
+                    ? "目标班级为1对1班型，仅允许1名在班学员，无法转入"
+                    : "目标班级已满，无法转入");
         }
 
         // 5. 精确指定源班级 or 自动选择
@@ -468,7 +611,9 @@ public class StudentServiceImpl implements StudentService {
                             .eq(ClassStudent::getClassId, targetClassId)
                             .eq(ClassStudent::getStatus, 1));
             if (newCount > maxCount) {
-                throw new BusinessException(409, "目标班级已满，无法转入");
+                throw new BusinessException(409, Integer.valueOf(1).equals(targetClass.getClassType())
+                        ? "目标班级为1对1班型，仅允许1名在班学员，无法转入"
+                        : "目标班级已满，无法转入");
             }
         }
 
