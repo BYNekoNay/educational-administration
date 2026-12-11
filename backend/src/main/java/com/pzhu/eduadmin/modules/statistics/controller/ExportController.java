@@ -53,13 +53,80 @@ public class ExportController {
         exportService.exportSalaries(response, month);
     }
 
+    /** 风险名单含学员姓名、剩余课时、风险等级等教务敏感数据：仅超管/教务可导出，财务不可 */
     @GetMapping("/risk-students")
-    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN", "FINANCE"})
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
     @RequirePermission({"menu:dashboard"})
     public void exportRiskStudents(HttpServletResponse response,
                                    @RequestParam(required = false) String level,
                                    @RequestParam(required = false) Long classId,
                                    @RequestParam(required = false) Long courseId) throws IOException {
         exportService.exportRiskStudents(response, level, classId, courseId);
+    }
+
+    // ==================== P1 列表导出（与对应列表控制器同角色/权限） ====================
+
+    /** 学员列表导出；与 StudentController 列表一致：SUPER_ADMIN/EDU_ADMIN + menu:student */
+    @GetMapping("/students")
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    @RequirePermission({"menu:student"})
+    public void exportStudents(HttpServletResponse response,
+                               @RequestParam(required = false) String keyword,
+                               @RequestParam(required = false) Integer status,
+                               @RequestParam(required = false) Long classId,
+                               @RequestParam(required = false) Long teacherId) throws IOException {
+        exportService.exportStudents(response, keyword, status, classId, teacherId);
+    }
+
+    /** 排课列表导出；与 ScheduleController 列表一致：SUPER_ADMIN/EDU_ADMIN（无菜单权限码） */
+    @GetMapping("/schedules")
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    public void exportSchedules(HttpServletResponse response,
+                                @RequestParam(required = false) String dateFrom,
+                                @RequestParam(required = false) String dateTo,
+                                @RequestParam(required = false) Long teacherId,
+                                @RequestParam(required = false) Long classId,
+                                @RequestParam(required = false) Integer status,
+                                @RequestParam(required = false) String keyword) throws IOException {
+        exportService.exportSchedules(response, dateFrom, dateTo, teacherId, classId, status, keyword);
+    }
+
+    /** 报名列表导出；与 EnrollmentController 列表一致：SUPER_ADMIN/EDU_ADMIN + menu:enrollment */
+    @GetMapping("/enrollments")
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    @RequirePermission({"menu:enrollment"})
+    public void exportEnrollments(HttpServletResponse response,
+                                  @RequestParam(required = false) Integer status,
+                                  @RequestParam(required = false) String keyword) throws IOException {
+        exportService.exportEnrollments(response, status, keyword);
+    }
+
+    /** 退费列表导出；与 FinanceController 退费列表一致：SUPER_ADMIN/FINANCE */
+    @GetMapping("/refunds")
+    @RequireRole({"SUPER_ADMIN", "FINANCE"})
+    public void exportRefunds(HttpServletResponse response,
+                              @RequestParam(required = false) Integer status,
+                              @RequestParam(required = false) String keyword) throws IOException {
+        exportService.exportRefunds(response, status, keyword);
+    }
+
+    /** 班级列表导出；与 CourseController 班级列表一致：SUPER_ADMIN/EDU_ADMIN（无菜单权限码） */
+    @GetMapping("/classes")
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    public void exportClasses(HttpServletResponse response,
+                              @RequestParam(required = false) String keyword,
+                              @RequestParam(required = false) Long courseId,
+                              @RequestParam(required = false) Long teacherId,
+                              @RequestParam(required = false) Integer status) throws IOException {
+        exportService.exportClasses(response, keyword, courseId, teacherId, status);
+    }
+
+    /** 考级列表导出；与 ExamController 考级报名列表一致：SUPER_ADMIN/EDU_ADMIN */
+    @GetMapping("/exams")
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    public void exportExams(HttpServletResponse response,
+                            @RequestParam(required = false) String keyword,
+                            @RequestParam(required = false) Integer status) throws IOException {
+        exportService.exportExams(response, keyword, status);
     }
 }

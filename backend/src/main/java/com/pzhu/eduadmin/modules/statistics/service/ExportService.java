@@ -1,14 +1,32 @@
 package com.pzhu.eduadmin.modules.statistics.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.pzhu.eduadmin.modules.course.entity.ClassGroup;
+import com.pzhu.eduadmin.modules.course.entity.Course;
+import com.pzhu.eduadmin.modules.course.mapper.ClassGroupMapper;
+import com.pzhu.eduadmin.modules.course.mapper.CourseMapper;
+import com.pzhu.eduadmin.modules.course.service.CourseService;
+import com.pzhu.eduadmin.modules.enrollment.entity.Enrollment;
+import com.pzhu.eduadmin.modules.enrollment.mapper.EnrollmentMapper;
+import com.pzhu.eduadmin.modules.exam.entity.ExamLevel;
+import com.pzhu.eduadmin.modules.exam.entity.ExamSignup;
+import com.pzhu.eduadmin.modules.exam.mapper.ExamLevelMapper;
+import com.pzhu.eduadmin.modules.exam.mapper.ExamSignupMapper;
 import com.pzhu.eduadmin.modules.finance.entity.LessonFlow;
 import com.pzhu.eduadmin.modules.finance.entity.PaymentRecord;
+import com.pzhu.eduadmin.modules.finance.entity.RefundRecord;
 import com.pzhu.eduadmin.modules.finance.mapper.LessonFlowMapper;
 import com.pzhu.eduadmin.modules.finance.mapper.PaymentRecordMapper;
+import com.pzhu.eduadmin.modules.finance.service.FinanceService;
 import com.pzhu.eduadmin.modules.risk.dto.RiskStudentVO;
 import com.pzhu.eduadmin.modules.risk.service.RiskWarningService;
 import com.pzhu.eduadmin.modules.salary.entity.TeacherSalary;
 import com.pzhu.eduadmin.modules.salary.mapper.TeacherSalaryMapper;
+import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
+import com.pzhu.eduadmin.modules.schedule.service.ScheduleService;
+import com.pzhu.eduadmin.modules.student.entity.Student;
+import com.pzhu.eduadmin.modules.student.mapper.StudentMapper;
+import com.pzhu.eduadmin.modules.student.service.StudentService;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.apache.poi.ss.usermodel.*;
@@ -18,9 +36,22 @@ import org.springframework.stereotype.Service;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -30,6 +61,22 @@ public class ExportService {
     private final LessonFlowMapper lessonFlowMapper;
     private final TeacherSalaryMapper teacherSalaryMapper;
     private final RiskWarningService riskWarningService;
+
+    // 新增导出复用已有列表 Service 的只读查询，避免重复实现筛选/名称回填逻辑
+    private final StudentService studentService;
+    private final ScheduleService scheduleService;
+    private final FinanceService financeService;
+    private final CourseService courseService;
+
+    private final StudentMapper studentMapper;
+    private final EnrollmentMapper enrollmentMapper;
+    private final CourseMapper courseMapper;
+    private final ClassGroupMapper classGroupMapper;
+    private final ExamSignupMapper examSignupMapper;
+    private final ExamLevelMapper examLevelMapper;
+
+    /** 单次导出上限：避免全表导出耗尽内存/连接（导出不是分页列表，但仍然有界） */
+    private static final int EXPORT_MAX_ROWS = 100_000;
 
     public void exportPayments(HttpServletResponse response, String startDate, String endDate) throws IOException {
         validateDateFormat(startDate, "startDate");
@@ -245,6 +292,538 @@ public class ExportService {
             wb.dispose();
         }
         flushWorkbook(response, buf.toByteArray(), "流失预警名单.xlsx");
+    }
+
+    // ==================== P1 导出：学员 / 排课 / 报名 / 退费 / 考级 ====================
+
+    /** 学员列表导出：支持关键字/状态/班级/教师筛选，列含剩余课时、欠费、最近上课、合同状态 */
+    public void exportStudents(HttpServletResponse response, String keyword, Integer status,
+                               Long classId, Long teacherId) throws IOException {
+        // 复用列表 Service 的筛选与统计回填（剩余课时/欠费/最近上课/合同状态），避免两套口径
+        List<Student> records = studentService.pageStudents(1, EXPORT_MAX_ROWS, keyword,
+                status, classId, teacherId, null, null).getRecords();
+        List<Column<Student>> columns = List.of(
+                col("学号", null, Student::getId),
+                col("姓名", null, Student::getName),
+                col("性别", null, s -> genderLabel(s.getGender())),
+                col("学校", null, Student::getSchool),
+                col("联系电话", null, Student::getContactPhone),
+                col("状态", null, s -> studentStatusLabel(s.getStatus())),
+                col("剩余课时", "0.##", Student::getRemainingLessons),
+                col("欠费", "0.##", Student::getArrears),
+                col("最近上课", null, Student::getLastLessonDate),
+                col("合同状态", null, s -> contractStatusLabel(s.getContractStatus()))
+        );
+        writeSheet(response, "学员列表", "学员列表.xlsx", columns, records);
+    }
+
+    /** 排课列表导出：支持日期区间/教师/班级/状态/关键字筛选 */
+    public void exportSchedules(HttpServletResponse response, String dateFrom, String dateTo,
+                                Long teacherId, Long classId, Integer status, String keyword) throws IOException {
+        LocalDate from = parseDate(dateFrom, "dateFrom");
+        LocalDate to = parseDate(dateTo, "dateTo");
+        // 复用列表查询（含教师/班级/教室/课程名回填与关键字 OR 匹配）
+        List<ScheduleLesson> records = scheduleService.pageScheduleLessons(1, EXPORT_MAX_ROWS,
+                keyword, null, null, null, classId, teacherId, null, status, from, to).getRecords();
+        List<Column<ScheduleLesson>> columns = List.of(
+                col("日期", null, l -> l.getLessonDate() != null ? l.getLessonDate().toString() : ""),
+                col("时间", null, ExportService::timeRange),
+                col("课程", null, ScheduleLesson::getCourseName),
+                col("班级", null, ScheduleLesson::getClassName),
+                col("教师", null, ScheduleLesson::getTeacherName),
+                col("教室", null, ScheduleLesson::getClassroomName),
+                col("状态", null, l -> lessonStatusLabel(l.getStatus()))
+        );
+        writeSheet(response, "排课列表", "排课列表.xlsx", columns, records);
+    }
+
+    /** 班级列表导出：支持关键字/课程/教师/状态筛选，列含班型与容量 */
+    public void exportClasses(HttpServletResponse response, String keyword, Long courseId,
+                              Long teacherId, Integer status) throws IOException {
+        List<ClassGroup> records = courseService.pageClassGroups(1, EXPORT_MAX_ROWS,
+                keyword, courseId, teacherId, status).getRecords();
+        List<Column<ClassGroup>> columns = List.of(
+                col("班级", null, ClassGroup::getClassName),
+                col("课程", null, ClassGroup::getCourseName),
+                col("教师", null, ClassGroup::getTeacherName),
+                col("类型", null, c -> classTypeLabel(c.getClassType())),
+                col("上限", null, ClassGroup::getMaxStudentCount),
+                col("开班日期", null, c -> c.getStartDate() != null ? c.getStartDate().toString() : ""),
+                col("状态", null, c -> classStatusLabel(c.getStatus()))
+        );
+        writeSheet(response, "班级列表", "班级列表.xlsx", columns, records);
+    }
+
+    /** 报名列表导出：支持状态/关键字筛选，列含报名时间与金额 */
+    public void exportEnrollments(HttpServletResponse response, Integer status, String keyword) throws IOException {
+        LambdaQueryWrapper<Enrollment> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(status != null, Enrollment::getStatus, status);
+        applyEnrollmentKeyword(wrapper, keyword);
+        wrapper.orderByDesc(Enrollment::getCreateTime);
+        List<Enrollment> records = enrollmentMapper.selectList(wrapper);
+        enrichEnrollmentNames(records);
+        Map<Long, BigDecimal> amounts = buildEnrollmentAmounts(records);
+
+        List<EnrollmentRow> rows = new ArrayList<>(records.size());
+        for (Enrollment e : records) {
+            rows.add(new EnrollmentRow(e, amounts.getOrDefault(e.getId(), BigDecimal.ZERO)));
+        }
+        List<Column<EnrollmentRow>> columns = List.of(
+                col("学员", null, r -> r.enrollment().getStudentName()),
+                col("课程", null, r -> r.enrollment().getCourseName()),
+                col("班级", null, r -> r.enrollment().getClassName()),
+                col("报名时间", null, r -> formatDateTime(r.enrollment().getCreateTime())),
+                col("状态", null, r -> enrollmentStatusLabel(r.enrollment().getStatus())),
+                col("金额", "0.00", EnrollmentRow::amount)
+        );
+        writeSheet(response, "报名列表", "报名列表.xlsx", columns, rows);
+    }
+
+    /** 退费列表导出：支持状态/关键字筛选，列含退费课时与退费金额（两位小数） */
+    public void exportRefunds(HttpServletResponse response, Integer status, String keyword) throws IOException {
+        List<RefundRecord> records = financeService.pageRefundRecords(1, EXPORT_MAX_ROWS,
+                null, null, keyword, status).getRecords();
+        Map<Long, String> courseNames = resolveRefundCourseNames(records);
+        List<RefundRow> rows = new ArrayList<>(records.size());
+        for (RefundRecord r : records) {
+            rows.add(new RefundRow(r, courseNames.getOrDefault(r.getId(), "")));
+        }
+        List<Column<RefundRow>> columns = List.of(
+                col("学员", null, r -> r.refund().getStudentName()),
+                col("课程", null, RefundRow::courseName),
+                col("申请时间", null, r -> formatDateTime(r.refund().getCreateTime())),
+                col("退费课时", "0.##", r -> r.refund().getLessonCount()),
+                col("退费金额", "0.00", r -> r.refund().getAmount()),
+                col("状态", null, r -> refundStatusLabel(r.refund().getStatus()))
+        );
+        writeSheet(response, "退费列表", "退费列表.xlsx", columns, rows);
+    }
+
+    /** 考级列表导出：支持关键字（学员/考级项目）与状态筛选 */
+    public void exportExams(HttpServletResponse response, String keyword, Integer status) throws IOException {
+        List<ExamRow> rows = new ArrayList<>();
+        boolean hasKeyword = keyword != null && !keyword.isBlank();
+        if (!hasKeyword) {
+            rows = queryExamRows(status, null);
+        } else {
+            String kw = keyword.trim();
+            List<Long> studentIds = toIdList(studentMapper.selectIdsByNameLikeIncludeDeleted(kw));
+            List<Long> examIds = examLevelMapper.selectList(new LambdaQueryWrapper<ExamLevel>()
+                            .and(w -> w.like(ExamLevel::getName, kw).or().like(ExamLevel::getLevelName, kw)))
+                    .stream().map(ExamLevel::getId).filter(Objects::nonNull).collect(Collectors.toList());
+            // 学员与考级项目均无匹配时导出空表（仍输出表头）
+            if (!studentIds.isEmpty() || !examIds.isEmpty()) {
+                rows = queryExamRows(status, w -> {
+                    boolean hasPrevious = false;
+                    if (!studentIds.isEmpty()) {
+                        w.in(ExamSignup::getStudentId, studentIds);
+                        hasPrevious = true;
+                    }
+                    if (!examIds.isEmpty()) {
+                        if (hasPrevious) w.or();
+                        w.in(ExamSignup::getExamId, examIds);
+                    }
+                });
+            }
+        }
+        writeSheet(response, "考级列表", "考级列表.xlsx", examColumns(), rows);
+    }
+
+    /** 查询考级报名并回填学员/项目/级别名称，按 id 倒序 */
+    private List<ExamRow> queryExamRows(Integer status,
+                                        java.util.function.Consumer<LambdaQueryWrapper<ExamSignup>> keywordCondition) {
+        LambdaQueryWrapper<ExamSignup> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(status != null, ExamSignup::getStatus, status);
+        if (keywordCondition != null) {
+            wrapper.and(keywordCondition);
+        }
+        wrapper.orderByDesc(ExamSignup::getId);
+        List<ExamSignup> records = examSignupMapper.selectList(wrapper);
+        if (records.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Set<Long> studentIds = records.stream().map(ExamSignup::getStudentId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, String> studentNames = loadStudentNames(studentIds);
+        Set<Long> examIds = records.stream().map(ExamSignup::getExamId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, ExamLevel> levels = examIds.isEmpty() ? Collections.emptyMap()
+                : examLevelMapper.selectBatchIds(examIds).stream()
+                        .collect(Collectors.toMap(ExamLevel::getId, Function.identity(), (a, b) -> a));
+        List<ExamRow> rows = new ArrayList<>(records.size());
+        for (ExamSignup signup : records) {
+            ExamLevel level = levels.get(signup.getExamId());
+            rows.add(new ExamRow(signup,
+                    level != null ? nvl(level.getName()) : "",
+                    level != null ? nvl(level.getLevelName()) : "",
+                    studentNames.getOrDefault(signup.getStudentId(), "")));
+        }
+        return rows;
+    }
+
+    private List<Column<ExamRow>> examColumns() {
+        return List.of(
+                col("学员", null, ExamRow::studentName),
+                col("考级项目", null, ExamRow::examName),
+                col("级别", null, ExamRow::levelName),
+                col("成绩", "0.##", r -> r.signup().getScore()),
+                col("证书状态", null, r -> examStatusLabel(r.signup().getStatus()))
+        );
+    }
+
+    // ==================== 导出行模型（服务层内部使用） ====================
+
+    private record Column<T>(String header, String numberFormat, Function<T, ?> extractor) {}
+
+    private record EnrollmentRow(Enrollment enrollment, BigDecimal amount) {}
+
+    private record RefundRow(RefundRecord refund, String courseName) {}
+
+    private record ExamRow(ExamSignup signup, String examName, String levelName, String studentName) {}
+
+    private static <T> Column<T> col(String header, String numberFormat, Function<T, ?> extractor) {
+        return new Column<>(header, numberFormat, extractor);
+    }
+
+    // ==================== 通用写表（表头 + 数据 + 数值格式） ====================
+
+    /**
+     * 统一写出 xlsx：表头加粗，金额列 "0.00"、课时列 "0.##"；
+     * 即使无数据也先写表头，保证空导出文件可被打开且列语义清晰。
+     */
+    private <T> void writeSheet(HttpServletResponse response, String sheetName, String filename,
+                                List<Column<T>> columns, List<T> records) throws IOException {
+        SXSSFWorkbook wb = new SXSSFWorkbook(100);
+        ByteArrayOutputStream buf = new ByteArrayOutputStream(256 * 1024);
+        try {
+            Sheet sheet = wb.createSheet(sheetName);
+            CellStyle headerStyle = headerStyle(wb);
+            Row headerRow = sheet.createRow(0);
+            for (int i = 0; i < columns.size(); i++) {
+                Cell cell = headerRow.createCell(i);
+                cell.setCellValue(columns.get(i).header());
+                cell.setCellStyle(headerStyle);
+            }
+            Map<String, CellStyle> styleCache = new HashMap<>();
+            for (int i = 0; i < records.size(); i++) {
+                Row row = sheet.createRow(i + 1);
+                T record = records.get(i);
+                for (int c = 0; c < columns.size(); c++) {
+                    Column<T> column = columns.get(c);
+                    writeCell(wb, row.createCell(c), column.numberFormat(),
+                            column.extractor().apply(record), styleCache);
+                }
+            }
+            wb.write(buf);
+        } finally {
+            wb.dispose();
+        }
+        flushWorkbook(response, buf.toByteArray(), filename);
+    }
+
+    private void writeCell(Workbook wb, Cell cell, String numberFormat, Object value,
+                           Map<String, CellStyle> styleCache) {
+        if (value == null) {
+            cell.setCellValue("");
+            return;
+        }
+        if (value instanceof Number number) {
+            cell.setCellValue(number.doubleValue());
+            if (numberFormat != null && !numberFormat.isBlank()) {
+                cell.setCellStyle(styleCache.computeIfAbsent(numberFormat, f -> numberStyle(wb, f)));
+            }
+            return;
+        }
+        cell.setCellValue(value.toString());
+    }
+
+    // ==================== 报名/退费/考级导出数据装配 ====================
+
+    private void applyEnrollmentKeyword(LambdaQueryWrapper<Enrollment> wrapper, String keyword) {
+        if (keyword == null || keyword.isBlank()) {
+            return;
+        }
+        String kw = keyword.trim();
+        List<Long> studentIds = toIdList(studentMapper.selectIdsByNameLikeIncludeDeleted(kw));
+        List<Long> courseIds = toIdList(courseMapper.selectIdsByNameLikeIncludeDeleted(kw));
+        if (studentIds.isEmpty() && courseIds.isEmpty()) {
+            wrapper.apply("1 = 0");
+            return;
+        }
+        wrapper.and(w -> {
+            boolean hasPrevious = false;
+            if (!studentIds.isEmpty()) {
+                w.in(Enrollment::getStudentId, studentIds);
+                hasPrevious = true;
+            }
+            if (!courseIds.isEmpty()) {
+                if (hasPrevious) w.or();
+                w.in(Enrollment::getCourseId, courseIds);
+            }
+        });
+    }
+
+    private void enrichEnrollmentNames(List<Enrollment> records) {
+        if (records.isEmpty()) {
+            return;
+        }
+        Set<Long> studentIds = records.stream().map(Enrollment::getStudentId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Set<Long> courseIds = records.stream().map(Enrollment::getCourseId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Set<Long> classIds = records.stream().map(Enrollment::getClassId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, String> studentNames = loadStudentNames(studentIds);
+        Map<Long, String> courseNames = loadCourseNames(courseIds);
+        Map<Long, String> classNames = loadClassNames(classIds);
+        for (Enrollment e : records) {
+            e.setStudentName(studentNames.getOrDefault(e.getStudentId(), ""));
+            e.setCourseName(courseNames.getOrDefault(e.getCourseId(), ""));
+            e.setClassName(e.getClassId() != null ? classNames.getOrDefault(e.getClassId(), "") : "");
+        }
+    }
+
+    /** 报名金额：优先取该报名下已收金额合计；无缴费记录时回退课程标价 */
+    private Map<Long, BigDecimal> buildEnrollmentAmounts(List<Enrollment> records) {
+        if (records.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Set<Long> enrollmentIds = records.stream().map(Enrollment::getId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, BigDecimal> paid = new HashMap<>();
+        if (!enrollmentIds.isEmpty()) {
+            List<PaymentRecord> payments = paymentRecordMapper.selectList(
+                    new LambdaQueryWrapper<PaymentRecord>().in(PaymentRecord::getEnrollmentId, enrollmentIds));
+            for (PaymentRecord p : payments) {
+                if (p.getEnrollmentId() != null && p.getAmount() != null) {
+                    paid.merge(p.getEnrollmentId(), p.getAmount(), BigDecimal::add);
+                }
+            }
+        }
+        Set<Long> courseIds = records.stream().map(Enrollment::getCourseId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, BigDecimal> prices = loadCoursePrices(courseIds);
+        Map<Long, BigDecimal> result = new HashMap<>();
+        for (Enrollment e : records) {
+            BigDecimal amount = e.getId() != null ? paid.get(e.getId()) : null;
+            if (amount == null) {
+                amount = prices.getOrDefault(e.getCourseId(), BigDecimal.ZERO);
+            }
+            result.put(e.getId(), money(amount));
+        }
+        return result;
+    }
+
+    private Map<Long, String> resolveRefundCourseNames(List<RefundRecord> records) {
+        if (records.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Set<Long> enrollmentIds = records.stream().map(RefundRecord::getEnrollmentId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Set<Long> paymentIds = records.stream().map(RefundRecord::getPaymentRecordId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, Long> courseByEnrollment = new HashMap<>();
+        if (!enrollmentIds.isEmpty()) {
+            for (Enrollment e : enrollmentMapper.selectBatchIds(enrollmentIds)) {
+                courseByEnrollment.put(e.getId(), e.getCourseId());
+            }
+        }
+        Map<Long, Long> courseByPayment = new HashMap<>();
+        if (!paymentIds.isEmpty()) {
+            for (PaymentRecord p : paymentRecordMapper.selectBatchIds(paymentIds)) {
+                courseByPayment.put(p.getId(), p.getCourseId());
+            }
+        }
+        Set<Long> courseIds = new HashSet<>();
+        courseByEnrollment.values().forEach(id -> { if (id != null) courseIds.add(id); });
+        courseByPayment.values().forEach(id -> { if (id != null) courseIds.add(id); });
+        Map<Long, String> courseNames = loadCourseNames(courseIds);
+        Map<Long, String> result = new HashMap<>();
+        for (RefundRecord r : records) {
+            Long courseId = r.getEnrollmentId() != null ? courseByEnrollment.get(r.getEnrollmentId()) : null;
+            if (courseId == null && r.getPaymentRecordId() != null) {
+                courseId = courseByPayment.get(r.getPaymentRecordId());
+            }
+            result.put(r.getId(), courseId != null ? courseNames.getOrDefault(courseId, "") : "");
+        }
+        return result;
+    }
+
+    // ==================== 名称/价格批量加载 ====================
+
+    private Map<Long, String> loadStudentNames(Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        return studentMapper.selectNamesByIdsIncludeDeleted(ids).stream()
+                .collect(Collectors.toMap(r -> ((Number) r.get("id")).longValue(),
+                        r -> r.get("name") != null ? r.get("name").toString() : "", (a, b) -> a));
+    }
+
+    private Map<Long, String> loadCourseNames(Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        return courseMapper.selectNamesByIdsIncludeDeleted(ids).stream()
+                .collect(Collectors.toMap(r -> ((Number) r.get("id")).longValue(),
+                        r -> r.get("name") != null ? r.get("name").toString() : "", (a, b) -> a));
+    }
+
+    private Map<Long, String> loadClassNames(Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        return classGroupMapper.selectClassNamesByIdsIncludeDeleted(ids).stream()
+                .collect(Collectors.toMap(r -> ((Number) r.get("id")).longValue(),
+                        r -> r.get("class_name") != null ? r.get("class_name").toString() : "", (a, b) -> a));
+    }
+
+    private Map<Long, BigDecimal> loadCoursePrices(Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<Long, BigDecimal> result = new HashMap<>();
+        for (Course course : courseMapper.selectBatchIds(ids)) {
+            if (course.getId() != null) {
+                result.put(course.getId(), course.getPrice() != null ? course.getPrice() : BigDecimal.ZERO);
+            }
+        }
+        return result;
+    }
+
+    private List<Long> toIdList(List<Map<String, Object>> rows) {
+        List<Long> ids = new ArrayList<>(rows.size());
+        for (Map<String, Object> row : rows) {
+            Object id = row.get("id");
+            if (id instanceof Number number) {
+                ids.add(number.longValue());
+            } else if (id != null) {
+                ids.add(Long.valueOf(id.toString()));
+            }
+        }
+        return ids;
+    }
+
+    // ==================== 展示文案与格式化 ====================
+
+    private static String genderLabel(Integer gender) {
+        if (gender == null) return "";
+        return switch (gender) {
+            case 1 -> "男";
+            case 2 -> "女";
+            default -> "";
+        };
+    }
+
+    private static String studentStatusLabel(Integer status) {
+        if (status == null) return "";
+        return switch (status) {
+            case 1 -> "在读";
+            case 2 -> "停课";
+            case 4 -> "已退班";
+            default -> "";
+        };
+    }
+
+    private static String contractStatusLabel(String status) {
+        if (status == null) return "无合同";
+        return switch (status) {
+            case "PENDING" -> "待签署";
+            case "SIGNED" -> "已签署";
+            case "TERMINATED" -> "已终止";
+            default -> "无合同";
+        };
+    }
+
+    private static String classTypeLabel(Integer classType) {
+        if (classType == null) return "";
+        return switch (classType) {
+            case 1 -> "1对1";
+            case 2 -> "小班";
+            case 3 -> "大班";
+            default -> "";
+        };
+    }
+
+    private static String classStatusLabel(Integer status) {
+        if (status == null) return "";
+        return status == 1 ? "启用" : "停用";
+    }
+
+    private static String enrollmentStatusLabel(Integer status) {        if (status == null) return "";
+        return switch (status) {
+            case 1 -> "待审核";
+            case 2 -> "待缴费";
+            case 3 -> "已完成";
+            case 4 -> "已拒绝";
+            case 5 -> "已失效";
+            case 6 -> "已退费";
+            default -> "";
+        };
+    }
+
+    private static String refundStatusLabel(Integer status) {
+        if (status == null) return "";
+        return switch (status) {
+            case 1 -> "待审核";
+            case 2 -> "已通过";
+            case 3 -> "已驳回";
+            default -> "";
+        };
+    }
+
+    private static String lessonStatusLabel(Integer status) {
+        if (status == null) return "";
+        return switch (status) {
+            case 1 -> "待上课";
+            case 2 -> "已完成";
+            case 3 -> "已取消";
+            case 4 -> "已调课";
+            default -> "";
+        };
+    }
+
+    private static String examStatusLabel(Integer status) {
+        if (status == null) return "";
+        return switch (status) {
+            case 1 -> "已报名";
+            case 2 -> "已考试";
+            case 3 -> "已发证";
+            default -> "";
+        };
+    }
+
+    private static String timeRange(ScheduleLesson lesson) {
+        String start = lesson.getStartTime() != null ? lesson.getStartTime().toString() : "";
+        String end = lesson.getEndTime() != null ? lesson.getEndTime().toString() : "";
+        if (start.isEmpty() && end.isEmpty()) {
+            return "";
+        }
+        return start + "-" + end;
+    }
+
+    private static String formatDateTime(java.time.LocalDateTime time) {
+        return time != null ? time.toString().replace('T', ' ') : "";
+    }
+
+    private static String nvl(String value) {
+        return value != null ? value : "";
+    }
+
+    private static BigDecimal money(BigDecimal value) {
+        return (value != null ? value : BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private LocalDate parseDate(String value, String paramName) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(value, java.time.format.DateTimeFormatter.ISO_LOCAL_DATE);
+        } catch (java.time.format.DateTimeParseException e) {
+            throw new com.pzhu.eduadmin.common.BusinessException(400,
+                    paramName + " 日期格式不正确，应为 yyyy-MM-dd");
+        }
     }
 
     /**
