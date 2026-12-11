@@ -14,6 +14,9 @@ public class EnrollmentContractRequest {
 
     private String remark;
 
+    /** 合同版本（上传时可选，默认 v1.0） */
+    private String contractVersion;
+
     /** 仅状态变更使用：1-待签署，2-已签署，3-已归档 */
     private Integer status;
 }

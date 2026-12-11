@@ -38,6 +38,24 @@ public class EnrollmentContract {
     /** 退费终止时关联的退费单ID */
     private Long refundRecordId;
 
+    /** 合同版本（签署时记录，默认 v1.0） */
+    private String contractVersion;
+
+    /** 签署人用户ID */
+    private Long signerId;
+
+    /** 签署人姓名 */
+    private String signerName;
+
+    /** 签署IP */
+    private String signIp;
+
+    /** 签署客户端UA */
+    private String signUserAgent;
+
+    /** 签署后自动生成的归档 PDF 地址（/api/files/{storedName}） */
+    private String signedPdfUrl;
+
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createTime;
 
