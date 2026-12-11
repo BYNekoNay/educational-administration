@@ -4,6 +4,8 @@ import com.pzhu.eduadmin.common.BusinessException;
 import com.pzhu.eduadmin.common.PageQuery;
 import com.pzhu.eduadmin.common.PageResult;
 import com.pzhu.eduadmin.common.Result;
+import com.pzhu.eduadmin.common.dto.BatchIdsRequest;
+import com.pzhu.eduadmin.common.dto.BatchResult;
 import com.pzhu.eduadmin.modules.salary.entity.SalaryAdjustment;
 import com.pzhu.eduadmin.modules.salary.entity.SalaryRule;
 import com.pzhu.eduadmin.modules.salary.entity.TeacherSalary;
@@ -158,6 +160,42 @@ public class SalaryController {
     @RequireRole({"SUPER_ADMIN", "FINANCE"})
     public Result<TeacherSalary> pay(@PathVariable Long id) {
         return Result.success(salaryService.paySalary(id));
+    }
+
+    /** 批量确认：逐条独立处理，单条失败不影响其他；复用单条确认业务逻辑与操作日志。 */
+    @PostMapping("/batch-confirm")
+    @RequireRole({"SUPER_ADMIN", "FINANCE"})
+    public Result<BatchResult> batchConfirm(@RequestBody BatchIdsRequest request) {
+        return Result.success(batchSalary(request, salaryService::confirmSalary, "确认薪资"));
+    }
+
+    /** 批量发放：逐条独立处理，单条失败不影响其他；复用单条发放业务逻辑与操作日志。 */
+    @PostMapping("/batch-pay")
+    @RequireRole({"SUPER_ADMIN", "FINANCE"})
+    public Result<BatchResult> batchPay(@RequestBody BatchIdsRequest request) {
+        return Result.success(batchSalary(request, salaryService::paySalary, "发放薪资"));
+    }
+
+    private BatchResult batchSalary(BatchIdsRequest request,
+                                    java.util.function.LongFunction<TeacherSalary> action,
+                                    String actionName) {
+        if (request == null || request.getIds() == null || request.getIds().isEmpty()) {
+            throw new BusinessException(400, "ids不能为空");
+        }
+        BatchResult result = new BatchResult();
+        for (Long id : new java.util.LinkedHashSet<>(request.getIds())) {
+            if (id == null) {
+                result.fail(null, "薪资ID不能为空");
+                continue;
+            }
+            try {
+                action.apply(id);
+                result.success();
+            } catch (Exception e) {
+                result.fail(id, e.getMessage() != null ? e.getMessage() : actionName + "失败");
+            }
+        }
+        return result;
     }
 
     @PutMapping("/{id}/void")

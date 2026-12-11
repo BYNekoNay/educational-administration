@@ -7,7 +7,22 @@
       <el-button type="primary" @click="handleSearch">搜索</el-button>
       <el-button @click="resetSearch">重置</el-button>
     </div>
-    <el-table :data="tableData" v-loading="loading" border stripe @sort-change="handleSortChange">
+    <BatchActionBar :count="selectedCount" @clear="clear">
+      <template v-if="canExport">
+        <el-button type="primary" size="small" @click="exportSelected">导出选中</el-button>
+      </template>
+    </BatchActionBar>
+    <el-table
+      :ref="setTableRef"
+      :data="tableData"
+      row-key="id"
+      v-loading="loading"
+      border
+      stripe
+      @sort-change="handleSortChange"
+      @selection-change="handleSelectionChange"
+    >
+      <el-table-column type="selection" width="44" />
       <el-table-column prop="id" label="ID" width="60" sortable="custom" />
       <el-table-column prop="studentName" label="学员" min-width="80" />
       <el-table-column label="来源类型" width="90">
@@ -35,8 +50,13 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
+import { ElMessage } from 'element-plus'
 import { lessonFlowApi } from '@/api/finance'
 import { showError } from '@/utils/error'
+import { useAuthStore } from '@/stores/auth'
+import BatchActionBar from '@/components/BatchActionBar.vue'
+import { useTableSelection } from '@/composables/useTableSelection'
+import { exportCsv } from '@/utils/csv'
 import type { LessonFlow } from '@/types'
 
 const loading = ref(false)
@@ -44,6 +64,36 @@ const loaded = ref(false)
 const keyword = ref(''), sortField = ref(''), sortOrder = ref('')
 const tableData = ref<LessonFlow[]>([])
 const pageNum = ref(1), pageSize = ref(10), total = ref(0)
+
+// ---- 批量选择（流水只读，仅提供选中导出） ----
+const canExport = computed(() => {
+  try { return useAuthStore().hasPermission('menu:lesson-flow') } catch { return false }
+})
+const {
+  selectedRows,
+  selectedCount,
+  handleSelectionChange,
+  setTableRef,
+  clear,
+} = useTableSelection<LessonFlow>()
+
+function exportSelected() {
+  if (!canExport.value) return
+  if (selectedRows.value.length === 0) {
+    ElMessage.warning('请先选择要导出的课时流水')
+    return
+  }
+  exportCsv(`课时流水_${new Date().toISOString().slice(0, 10)}.csv`, selectedRows.value, [
+    { label: '学员', value: (r) => r.studentName },
+    { label: '来源类型', value: (r) => sourceTypeLabel(Number(r.sourceType)) },
+    { label: '变动课时', value: (r) => r.changeAmount },
+    { label: '变动前', value: (r) => r.beforeBalance },
+    { label: '变动后', value: (r) => r.afterBalance },
+    { label: '备注', value: (r) => r.remark },
+    { label: '时间', value: (r) => r.createTime },
+  ])
+  ElMessage.success(`已导出 ${selectedRows.value.length} 条`)
+}
 
 // 后端已支持 keyword（学员姓名/课程名），走服务端过滤；原先的 filteredData 只过滤当前页，跨页搜不到
 function handleSearch() { pageNum.value = 1; loadData() }
@@ -65,6 +115,7 @@ async function loadData() {
       // 后端已支持 keyword（按学员姓名/课程名匹配）；清空时传空串而不是残留上一次的关键字
       keyword: keyword.value || '' })
     tableData.value = res.data.records; total.value = res.data.total
+    clear()
   } catch (e) {
     showError(e, '加载课时流水失败')
   } finally {

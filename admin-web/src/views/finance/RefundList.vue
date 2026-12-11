@@ -2,7 +2,10 @@
   <div>
     <div class="page-header">
       <h3>退费管理</h3>
-      <el-button type="primary" @click="showRefundDialog">新增退费申请</el-button>
+      <div style="display: flex; gap: 8px">
+        <ExportButton url="/export/refunds" :params="exportParams" label="导出退费" />
+        <el-button type="primary" @click="showRefundDialog">新增退费申请</el-button>
+      </div>
     </div>
     <div class="refund-stats" style="margin-bottom:12px;display:flex;gap:12px">
       <el-card shadow="hover" style="flex:1">
@@ -22,14 +25,24 @@
         <div class="stat-value">¥{{ Number(stats.approvedAmount || 0).toFixed(2) }}</div>
       </el-card>
     </div>
-    <div style="margin-bottom:12px;display:flex;gap:8px">
-      <el-input v-model="keyword" placeholder="搜索学员/申请人" clearable style="width:240px" @keyup.enter="handleSearch" />
+    <div style="margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <el-input v-model="keyword" placeholder="搜索学员/申请人" clearable style="width:220px" @keyup.enter="handleSearch" />
       <!-- 状态筛选：与顶部统计卡同口径（1=待审核 2=已通过 3=已驳回），点统计卡可快捷定位 -->
       <el-select v-model="statusFilter" placeholder="全部状态" clearable style="width:140px" @change="handleSearch">
         <el-option :value="1" label="待审核" />
         <el-option :value="2" label="已通过" />
         <el-option :value="3" label="已驳回" />
       </el-select>
+      <el-date-picker
+        v-model="dateRange"
+        type="daterange"
+        value-format="YYYY-MM-DD"
+        range-separator="至"
+        start-placeholder="开始日期"
+        end-placeholder="结束日期"
+        style="width:250px"
+        @change="handleSearch"
+      />
       <el-button type="primary" @click="handleSearch">搜索</el-button>
       <el-button @click="resetSearch">重置</el-button>
     </div>
@@ -61,30 +74,33 @@
           </div>
         </template>
       </el-table-column>
+      <template #empty>
+        <EmptyState description="暂无符合条件的退费记录" action-text="新增退费申请" @action="showRefundDialog" />
+      </template>
     </el-table>
     <el-pagination style="margin-top: 16px; justify-content: flex-end"
       v-model:current-page="pageNum" v-model:page-size="pageSize"
       :total="total" layout="sizes, total, prev, pager, next" :page-sizes="[10, 20, 50, 100]" @change="loadData" />
 
     <el-dialog title="新增退费申请" v-model="dialogVisible" width="450px">
-      <el-form :model="form" label-width="100px">
-        <el-form-item label="学员">
+      <el-form ref="formRef" :model="form" :rules="rules" label-width="100px">
+        <el-form-item label="学员" prop="studentId">
           <el-select v-model="form.studentId" placeholder="请选择学员" filterable style="width:100%">
             <el-option v-for="s in studentList" :key="s.id" :label="s.name" :value="s.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="报名记录">
-          <el-select v-model="form.enrollmentId" filterable style="width:100%" placeholder="搜索选择报名记录">
+        <el-form-item label="报名记录" prop="enrollmentId">
+          <el-select v-model="form.enrollmentId" filterable style="width:100%" placeholder="搜索选择报名记录" @change="onEnrollmentChange">
             <el-option v-for="e in enrollmentList" :key="e.id" :label="`${e.studentName || '学员' + e.studentId} - ${e.courseName || '课程' + e.courseId}`" :value="e.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="缴费记录">
-          <el-select v-model="form.paymentRecordId" filterable style="width:100%" placeholder="搜索选择缴费记录">
-            <el-option v-for="p in paymentList" :key="p.id" :label="`${p.studentName || '学员' + p.studentId} ¥${p.amount || 0} (${p.payTime || ''})`" :value="p.id" />
+        <el-form-item label="缴费记录" prop="paymentRecordId">
+          <el-select v-model="form.paymentRecordId" filterable style="width:100%" placeholder="搜索选择缴费记录" @change="onPaymentChange">
+            <el-option v-for="p in paymentOptions" :key="p.id" :label="`${p.studentName || '学员' + p.studentId} ¥${p.amount || 0} (${p.payTime || ''})`" :value="p.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="退费课时数"><el-input-number v-model="form.lessonCount" :min="0" :precision="2" /></el-form-item>
-        <el-form-item label="退费金额"><el-input-number v-model="form.amount" :min="0" :precision="2" /></el-form-item>
+        <el-form-item label="退费课时数" prop="lessonCount"><el-input-number v-model="form.lessonCount" :min="0.01" :precision="2" /></el-form-item>
+        <el-form-item label="退费金额" prop="amount"><el-input-number v-model="form.amount" :min="0.01" :precision="2" /></el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
@@ -125,6 +141,8 @@ import { refundApi, paymentApi, financeOptionApi } from '@/api/finance'
 import { useRoute } from 'vue-router'
 import { showError } from '@/utils/error'
 import { useAuthStore } from '@/stores/auth'
+import ExportButton from '@/components/ExportButton.vue'
+import EmptyState from '@/components/EmptyState.vue'
 import type { Enrollment, PaymentRecord, RefundRecord, Student } from '@/types'
 
 // 按钮级权限：仅持有退费菜单权限的角色可见行内审核按钮（防御性隐藏，避免点击后 403）
@@ -132,6 +150,8 @@ const canRefund = computed(() => useAuthStore().hasPermission('menu:refund'))
 
 const keyword = ref(''), sortField = ref(''), sortOrder = ref('')
 const statusFilter = ref<number | undefined>(undefined)
+// 申请日期区间（RefundRecord.createTime）
+const dateRange = ref<[string, string] | []>([])
 const loading = ref(false), saving = ref(false), auditing = ref(false)
 const tableData = ref<RefundRecord[]>([])
 const pageNum = ref(1), pageSize = ref(10), total = ref(0)
@@ -140,6 +160,59 @@ const studentList = ref<Student[]>([])
 const enrollmentList = ref<Enrollment[]>([])
 const paymentList = ref<PaymentRecord[]>([])
 const form = reactive<Partial<RefundRecord>>({ studentId: null, enrollmentId: null, paymentRecordId: null, lessonCount: 0, amount: 0 })
+
+/** 缴费记录候选：选定报名后仅展示该报名下的缴费，避免跨报名误选 */
+const paymentOptions = computed(() => {
+  if (!form.enrollmentId) return paymentList.value
+  return paymentList.value.filter((p: PaymentRecord) => p.enrollmentId === form.enrollmentId)
+})
+
+/** 当前选中缴费记录的可退金额上限（实付金额；后端审核时仍按剩余课时复核） */
+const selectedPayment = computed(() =>
+  paymentList.value.find((p: PaymentRecord) => p.id === form.paymentRecordId) || null)
+const maxRefundable = computed(() => Number(selectedPayment.value?.amount || 0))
+
+function onEnrollmentChange(id: number | null) {
+  const e = enrollmentList.value.find((x: Enrollment) => x.id === id)
+  if (e?.studentId) form.studentId = e.studentId
+  // 报名切换后清空不属于该报名的缴费记录
+  if (form.paymentRecordId && !paymentOptions.value.some(p => p.id === form.paymentRecordId)) {
+    form.paymentRecordId = null
+  }
+}
+
+function onPaymentChange(id: number | null) {
+  const p = paymentList.value.find((x: PaymentRecord) => x.id === id)
+  if (!p) return
+  if (p.studentId) form.studentId = p.studentId
+  if (p.enrollmentId) form.enrollmentId = p.enrollmentId
+  // 默认按整笔缴费退费，用户可再手工调整
+  form.lessonCount = Number(p.lessonCount || 0)
+  form.amount = Number(p.amount || 0)
+}
+
+// ---- 退费申请字段级校验 ----
+const formRef = ref()
+function validateLessonCount(_rule: unknown, value: unknown, callback: (e?: Error) => void) {
+  if (value == null || Number(value) <= 0) return callback(new Error('退费课时数必须大于 0'))
+  callback()
+}
+function validateAmount(_rule: unknown, value: unknown, callback: (e?: Error) => void) {
+  const n = Number(value)
+  if (value == null || n <= 0) return callback(new Error('退费金额必须大于 0'))
+  // 可退金额上限按所选缴费记录实付金额校验（后端审核时按剩余课时与实收复核）
+  if (maxRefundable.value > 0 && n > maxRefundable.value) {
+    return callback(new Error(`退费金额不能超过该笔缴费实付金额 ¥${maxRefundable.value.toFixed(2)}`))
+  }
+  callback()
+}
+const rules = {
+  studentId: [{ required: true, message: '请选择学员', trigger: 'change' }],
+  enrollmentId: [{ required: true, message: '请选择报名记录', trigger: 'change' }],
+  paymentRecordId: [{ required: true, message: '请选择缴费记录', trigger: 'change' }],
+  lessonCount: [{ validator: validateLessonCount, trigger: 'blur' }],
+  amount: [{ validator: validateAmount, trigger: 'blur' }],
+}
 
 async function loadOptions() {
   // 财务对 /api/edu/* 一律 403，改调财务专用只读下拉；allSettled 避免一拒全丢
@@ -180,7 +253,9 @@ async function loadData() {
     const res = await refundApi.list({ pageNum: pageNum.value, pageSize: pageSize.value, sortField: sortField.value || undefined, sortOrder: sortOrder.value || undefined,
       // 后端已支持 keyword（按学员姓名/课程名匹配）；清空时传空串而不是残留上一次的关键字
       keyword: keyword.value || '',
-      status: statusFilter.value })
+      status: statusFilter.value,
+      startDate: dateRange.value?.[0] || undefined,
+      endDate: dateRange.value?.[1] || undefined } as any)
     tableData.value = res.data?.records ?? []
     total.value = res.data?.total ?? 0
   } catch (e) { showError(e, '加载退费记录失败') }
@@ -188,7 +263,15 @@ async function loadData() {
 }
 
 function handleSearch() { pageNum.value = 1; loadData() }
-function resetSearch() { keyword.value = ''; sortField.value = ''; sortOrder.value = ''; statusFilter.value = undefined; pageNum.value = 1; loadData() }
+function resetSearch() {
+  keyword.value = ''
+  sortField.value = ''
+  sortOrder.value = ''
+  statusFilter.value = undefined
+  dateRange.value = []
+  pageNum.value = 1
+  loadData()
+}
 function handleSortChange({ prop, order }: { prop: string; order: string | null }) {
   sortField.value = order ? prop : ''
   sortOrder.value = order === 'ascending' ? 'asc' : order === 'descending' ? 'desc' : ''
@@ -197,12 +280,54 @@ function handleSortChange({ prop, order }: { prop: string; order: string | null 
 
 function showRefundDialog() {
   if (studentList.value.length === 0) loadOptions()
+  formRef.value?.clearValidate()
+  dialogVisible.value = true
+}
+
+/** 导出参数：与当前筛选保持一致（/export/refunds 使用 startDate/endDate） */
+const exportParams = computed(() => ({
+  keyword: keyword.value || '',
+  status: statusFilter.value ?? '',
+  startDate: dateRange.value?.[0] || '',
+  endDate: dateRange.value?.[1] || '',
+}))
+
+/**
+ * 收费记录行内「发起退费」跳转预填：?studentId=&enrollmentId=&paymentId=
+ * 选项需异步加载，任一下拉加载失败也不阻断弹窗；缺失字段尽量从缴费/报名记录回填。
+ */
+async function applyQueryPrefill() {
+  const query = useRoute()?.query || {}
+  const studentId = Number(query.studentId)
+  const enrollmentId = Number(query.enrollmentId)
+  const paymentId = Number(query.paymentId)
+  const hasQuery = [studentId, enrollmentId, paymentId].some(v => Number.isFinite(v) && v > 0)
+  if (!hasQuery) return
+
+  if (studentList.value.length === 0) await loadOptions()
+
+  if (Number.isFinite(studentId) && studentId > 0) form.studentId = studentId
+  if (Number.isFinite(enrollmentId) && enrollmentId > 0) form.enrollmentId = enrollmentId
+  if (Number.isFinite(paymentId) && paymentId > 0) {
+    form.paymentRecordId = paymentId
+    const payment = paymentList.value.find((p: PaymentRecord) => p.id === paymentId)
+    if (payment) {
+      if (!form.studentId && payment.studentId) form.studentId = payment.studentId
+      if (!form.enrollmentId && payment.enrollmentId) form.enrollmentId = payment.enrollmentId
+    }
+  }
+
+  const enrollment = enrollmentList.value.find((e: Enrollment) => e.id === form.enrollmentId)
+  if (!form.studentId && enrollment?.studentId) form.studentId = enrollment.studentId
+  if (!enrollment && form.enrollmentId) {
+    ElMessage.warning('未找到该报名记录，可能状态已变更，请手动确认')
+  }
   dialogVisible.value = true
 }
 
 async function handleCreateRefund() {
-  if (!form.enrollmentId) { ElMessage.warning('请选择报名记录'); return }
-  if (!form.paymentRecordId) { ElMessage.warning('请选择缴费记录'); return }
+  const valid = await formRef.value?.validate().catch(() => false)
+  if (!valid) { ElMessage.warning('请检查退费申请表单填写'); return }
   saving.value = true
   try {
     await refundApi.create({ ...form })
@@ -267,13 +392,14 @@ async function loadStats() {
   }
 }
 
-onMounted(() => {
+onMounted(async () => {
   // 待办工作台跳转携带 ?status=1：预置状态筛选，直达「待审核」
   // ?. 防御：单测环境无 router 插件时 useRoute() 返回 undefined，不能让挂载崩溃
   const qs = useRoute()?.query?.status
   const n = qs != null ? Number(qs) : NaN
   if (!Number.isNaN(n) && n > 0) statusFilter.value = n
   loadData(); loadStats()
+  await applyQueryPrefill()
 })
 </script>
 

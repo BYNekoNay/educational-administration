@@ -40,9 +40,12 @@ public class FinanceController {
     // ---- 财务端 ----
     @GetMapping("/payments")
     @RequireRole({"SUPER_ADMIN", "FINANCE"})
-    public Result<PageResult<PaymentRecord>> listPayments(PageQuery query) {
+    public Result<PageResult<PaymentRecord>> listPayments(PageQuery query,
+            @RequestParam(required = false) String startDate,
+            @RequestParam(required = false) String endDate,
+            @RequestParam(required = false) Integer payType) {
         return Result.success(PageResult.of(financeService.pagePaymentRecords((int) query.getPageNum(), (int) query.getPageSize(),
-                query.getSortField(), query.getSortOrder(), query.getKeyword())));
+                query.getSortField(), query.getSortOrder(), query.getKeyword(), startDate, endDate, payType)));
     }
 
     @PostMapping("/payments")
@@ -70,9 +73,11 @@ public class FinanceController {
     @GetMapping("/refunds")
     @RequireRole({"SUPER_ADMIN", "FINANCE"})
     public Result<PageResult<RefundRecord>> listRefunds(PageQuery query,
-            @RequestParam(required = false) Integer status) {
+            @RequestParam(required = false) Integer status,
+            @RequestParam(required = false) String startDate,
+            @RequestParam(required = false) String endDate) {
         return Result.success(PageResult.of(financeService.pageRefundRecords((int) query.getPageNum(), (int) query.getPageSize(),
-                query.getSortField(), query.getSortOrder(), query.getKeyword(), status)));
+                query.getSortField(), query.getSortOrder(), query.getKeyword(), status, startDate, endDate)));
     }
 
     @PostMapping("/refunds")
@@ -277,10 +282,21 @@ public class FinanceController {
 
     @GetMapping("/parent/students/{studentId}/lesson-flows")
     @RequireRole("PARENT")
-    public Result<List<LessonFlow>> childFlowsByStudentId(@PathVariable Long studentId) {
+    public Result<PageResult<LessonFlow>> childFlowsByStudentId(@PathVariable Long studentId,
+                                                                 PageQuery query) {
         Long parentUserId = CurrentUserHolder.get().getUserId();
         checkParentBinding(parentUserId, studentId);
-        return Result.success(financeService.getFlowsByStudentId(studentId, 20));
+        return Result.success(PageResult.of(financeService.pageFlowsByStudentId(
+                studentId, (int) query.getPageNum(), (int) query.getPageSize())));
+    }
+
+    /** 家长端：学员历史欠费汇总（考勤欠费课时 + 折合金额） */
+    @GetMapping("/parent/students/{studentId}/arrears")
+    @RequireRole("PARENT")
+    public Result<Map<String, Object>> childArrears(@PathVariable Long studentId) {
+        Long parentUserId = CurrentUserHolder.get().getUserId();
+        checkParentBinding(parentUserId, studentId);
+        return Result.success(financeService.getStudentArrears(studentId));
     }
 
     /**

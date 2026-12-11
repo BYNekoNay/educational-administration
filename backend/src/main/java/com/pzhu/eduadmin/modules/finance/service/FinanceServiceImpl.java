@@ -107,10 +107,40 @@ public class FinanceServiceImpl implements FinanceService {
 
     @Override
     public Page<PaymentRecord> pagePaymentRecords(int pageNum, int pageSize, String sortField, String sortOrder, String keyword) {
+        return pagePaymentRecords(pageNum, pageSize, sortField, sortOrder, keyword, null, null, null);
+    }
+
+    @Override
+    public Page<PaymentRecord> pagePaymentRecords(int pageNum, int pageSize, String sortField, String sortOrder,
+                                                  String keyword, String startDate, String endDate, Integer payType) {
+        LocalDate start = parseDateParam(startDate, "startDate");
+        LocalDate end = parseDateParam(endDate, "endDate");
         LambdaQueryWrapper<PaymentRecord> wrapper = new LambdaQueryWrapper<>();
         applyNameKeyword(wrapper, keyword, PaymentRecord::getStudentId, PaymentRecord::getCourseId);
+        if (start != null) {
+            wrapper.ge(PaymentRecord::getPayTime, start.atStartOfDay());
+        }
+        if (end != null) {
+            // 结束日期含当天：用 < end+1 天，避免 23:59:59 边界漏单
+            wrapper.lt(PaymentRecord::getPayTime, end.plusDays(1).atStartOfDay());
+        }
+        wrapper.eq(payType != null, PaymentRecord::getPayType, payType);
         QueryHelper.applySort(wrapper, sortField, sortOrder, PAYMENT_SORT_MAP, () -> wrapper.orderByDesc(PaymentRecord::getPayTime));
         Page<PaymentRecord> page = paymentRecordMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
+        populatePaymentNames(page.getRecords());
+        return page;
+    }
+
+    @Override
+    public Page<PaymentRecord> pagePaymentsByStudentIds(List<Long> studentIds, int pageNum, int pageSize) {
+        if (studentIds == null || studentIds.isEmpty()) {
+            return new Page<>(pageNum, pageSize);
+        }
+        Page<PaymentRecord> page = paymentRecordMapper.selectPage(new Page<>(pageNum, pageSize),
+                new LambdaQueryWrapper<PaymentRecord>()
+                        .in(PaymentRecord::getStudentId, studentIds)
+                        .orderByDesc(PaymentRecord::getPayTime)
+                        .orderByDesc(PaymentRecord::getId));
         populatePaymentNames(page.getRecords());
         return page;
     }
@@ -564,15 +594,41 @@ public class FinanceServiceImpl implements FinanceService {
 
     @Override
     public Page<RefundRecord> pageRefundRecords(int pageNum, int pageSize, String sortField, String sortOrder, String keyword, Integer status) {
+        return pageRefundRecords(pageNum, pageSize, sortField, sortOrder, keyword, status, null, null);
+    }
+
+    @Override
+    public Page<RefundRecord> pageRefundRecords(int pageNum, int pageSize, String sortField, String sortOrder,
+                                                String keyword, Integer status, String startDate, String endDate) {
+        LocalDate start = parseDateParam(startDate, "startDate");
+        LocalDate end = parseDateParam(endDate, "endDate");
         LambdaQueryWrapper<RefundRecord> wrapper = new LambdaQueryWrapper<>();
         // 退费记录没有 course_id，只能按学员姓名匹配
         applyNameKeyword(wrapper, keyword, RefundRecord::getStudentId, null);
         // 状态精确筛选（与 refundStats 的口径同源：1=待审核 2=已通过 3=已驳回）
         wrapper.eq(status != null, RefundRecord::getStatus, status);
+        if (start != null) {
+            wrapper.ge(RefundRecord::getCreateTime, start.atStartOfDay());
+        }
+        if (end != null) {
+            wrapper.lt(RefundRecord::getCreateTime, end.plusDays(1).atStartOfDay());
+        }
         QueryHelper.applySort(wrapper, sortField, sortOrder, REFUND_SORT_MAP, () -> wrapper.orderByDesc(RefundRecord::getCreateTime));
         Page<RefundRecord> page = refundRecordMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
         populateRefundNames(page.getRecords());
         return page;
+    }
+
+    /** 解析可选的 yyyy-MM-dd 参数；空串视为未传，格式错误返回 400 */
+    private LocalDate parseDateParam(String value, String paramName) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(value.trim());
+        } catch (java.time.format.DateTimeParseException e) {
+            throw new BusinessException(400, paramName + " 日期格式不正确，应为 yyyy-MM-dd");
+        }
     }
 
     @Override
@@ -953,6 +1009,9 @@ public class FinanceServiceImpl implements FinanceService {
                     ? "学员退费，合同终止（退费单 " + record.getId() + "）"
                     : contract.getRemark() + "；学员退费，合同终止（退费单 " + record.getId() + "）");
             enrollmentContractMapper.updateById(contract);
+            operationLogService.log("报名合同",
+                    "学员退费自动终止合同（合同ID=" + contract.getId() + "，退费单=" + record.getId() + "）",
+                    "ENROLLMENT_CONTRACT", contract.getId());
         }
     }
 
@@ -1033,6 +1092,52 @@ public class FinanceServiceImpl implements FinanceService {
             a.setCoursePrice(c != null ? c.getPrice() : null);
             a.setCourseTotalLessons(c != null ? c.getTotalLessons() : null);
         }
+    }
+
+    @Override
+    public Map<String, Object> getStudentArrears(Long studentId) {
+        BigDecimal arrearLessons = BigDecimal.ZERO;
+        BigDecimal arrearAmount = BigDecimal.ZERO;
+        if (studentId != null && attendanceMapper != null) {
+            List<Attendance> arrears = attendanceMapper.selectList(
+                    new LambdaQueryWrapper<Attendance>()
+                            .eq(Attendance::getStudentId, studentId)
+                            .gt(Attendance::getArrearLessons, BigDecimal.ZERO));
+            if (!arrears.isEmpty()) {
+                Set<Long> lessonIds = arrears.stream().map(Attendance::getLessonId)
+                        .filter(Objects::nonNull).collect(Collectors.toSet());
+                Map<Long, ScheduleLesson> lessonMap = lessonIds.isEmpty() ? Map.of()
+                        : scheduleLessonMapper.selectBatchIds(lessonIds).stream()
+                                .collect(Collectors.toMap(ScheduleLesson::getId, l -> l, (a, b) -> a));
+                Set<Long> classIds = lessonMap.values().stream().map(ScheduleLesson::getClassId)
+                        .filter(Objects::nonNull).collect(Collectors.toSet());
+                Map<Long, ClassGroup> classMap = classIds.isEmpty() ? Map.of()
+                        : classGroupMapper.selectBatchIds(classIds).stream()
+                                .collect(Collectors.toMap(ClassGroup::getId, c -> c, (a, b) -> a));
+                Set<Long> courseIds = classMap.values().stream().map(ClassGroup::getCourseId)
+                        .filter(Objects::nonNull).collect(Collectors.toSet());
+                Map<Long, Course> courseMap = courseIds.isEmpty() ? Map.of()
+                        : courseMapper.selectBatchIds(courseIds).stream()
+                                .collect(Collectors.toMap(Course::getId, c -> c, (a, b) -> a));
+                for (Attendance arrear : arrears) {
+                    arrearLessons = arrearLessons.add(arrear.getArrearLessons());
+                    ScheduleLesson lesson = lessonMap.get(arrear.getLessonId());
+                    ClassGroup classGroup = lesson != null ? classMap.get(lesson.getClassId()) : null;
+                    Course course = classGroup != null ? courseMap.get(classGroup.getCourseId()) : null;
+                    if (course != null && course.getPrice() != null
+                            && course.getTotalLessons() != null && course.getTotalLessons() > 0) {
+                        BigDecimal unitPrice = course.getPrice().divide(
+                                BigDecimal.valueOf(course.getTotalLessons()), 4, RoundingMode.HALF_UP);
+                        arrearAmount = arrearAmount.add(arrear.getArrearLessons().multiply(unitPrice));
+                    }
+                }
+            }
+        }
+        Map<String, Object> result = new java.util.LinkedHashMap<>();
+        result.put("arrearLessons", arrearLessons);
+        result.put("arrearAmount", arrearAmount.setScale(2, RoundingMode.HALF_UP));
+        result.put("hasArrears", arrearLessons.compareTo(BigDecimal.ZERO) > 0);
+        return result;
     }
 
     @Override
@@ -1204,6 +1309,17 @@ public class FinanceServiceImpl implements FinanceService {
                 new LambdaQueryWrapper<LessonFlow>().eq(LessonFlow::getStudentId, studentId)
                         .orderByDesc(LessonFlow::getCreateTime));
         return page.getRecords();
+    }
+
+    @Override
+    public Page<LessonFlow> pageFlowsByStudentId(Long studentId, int pageNum, int pageSize) {
+        Page<LessonFlow> page = lessonFlowMapper.selectPage(new Page<>(pageNum, pageSize),
+                new LambdaQueryWrapper<LessonFlow>()
+                        .eq(LessonFlow::getStudentId, studentId)
+                        .orderByDesc(LessonFlow::getCreateTime)
+                        .orderByDesc(LessonFlow::getId));
+        populateFlowNames(page.getRecords());
+        return page;
     }
 
     // ==================== 家长一键续费 + 电子收据（V17） ====================

@@ -7,7 +7,22 @@
       <el-button type="primary" @click="handleSearch">搜索</el-button>
       <el-button @click="resetSearch">重置</el-button>
     </div>
-    <el-table :data="tableData" v-loading="loading" border stripe @sort-change="handleSortChange">
+    <BatchActionBar :count="selectedCount" @clear="clear">
+      <template v-if="canExport">
+        <el-button type="primary" size="small" @click="exportSelected">导出选中</el-button>
+      </template>
+    </BatchActionBar>
+    <el-table
+      :ref="setTableRef"
+      :data="tableData"
+      row-key="id"
+      v-loading="loading"
+      border
+      stripe
+      @sort-change="handleSortChange"
+      @selection-change="handleSelectionChange"
+    >
+      <el-table-column type="selection" width="44" />
       <el-table-column prop="id" label="ID" width="60" sortable="custom" />
       <el-table-column prop="studentName" label="学员" min-width="80" />
       <el-table-column prop="courseName" label="课程" min-width="100" />
@@ -39,6 +54,10 @@ import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { lessonAccountApi } from '@/api/finance'
 import { showError } from '@/utils/error'
+import { useAuthStore } from '@/stores/auth'
+import BatchActionBar from '@/components/BatchActionBar.vue'
+import { useTableSelection } from '@/composables/useTableSelection'
+import { exportCsv } from '@/utils/csv'
 import LessonAdjustDialog from './components/LessonAdjustDialog.vue'
 import type { LessonAccount } from '@/types'
 
@@ -47,6 +66,34 @@ const loaded = ref(false)
 const keyword = ref(''), sortField = ref(''), sortOrder = ref('')
 const tableData = ref<LessonAccount[]>([])
 const pageNum = ref(1), pageSize = ref(10), total = ref(0)
+
+// ---- 批量选择（无批量写接口，仅提供选中导出） ----
+const canExport = computed(() => {
+  try { return useAuthStore().hasPermission('menu:lesson-account') } catch { return false }
+})
+const {
+  selectedRows,
+  selectedCount,
+  handleSelectionChange,
+  setTableRef,
+  clear,
+} = useTableSelection<LessonAccount>()
+
+function exportSelected() {
+  if (!canExport.value) return
+  if (selectedRows.value.length === 0) {
+    ElMessage.warning('请先选择要导出的课时账户')
+    return
+  }
+  exportCsv(`课时账户_${new Date().toISOString().slice(0, 10)}.csv`, selectedRows.value, [
+    { label: '学员', value: (r) => r.studentName },
+    { label: '课程', value: (r) => r.courseName },
+    { label: '总课时', value: (r) => r.totalLessons },
+    { label: '剩余课时', value: (r) => r.remainingLessons },
+    { label: '到期日期', value: (r) => r.expireDate },
+  ])
+  ElMessage.success(`已导出 ${selectedRows.value.length} 条`)
+}
 
 // 后端已支持 keyword（学员姓名/课程名），走服务端过滤；原先的 filteredData 只过滤当前页
 function handleSearch() { pageNum.value = 1; loadData() }
@@ -69,6 +116,7 @@ async function loadData() {
       keyword: keyword.value || '' })
     tableData.value = res.data?.records ?? []
     total.value = res.data?.total ?? 0
+    clear()
   }   catch (e) { showError(e, '加载课时账户失败') }
   finally { loading.value = false; loaded.value = true }
 }

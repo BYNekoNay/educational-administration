@@ -41,6 +41,9 @@
               </div>
             </template>
           </el-table-column>
+          <template #empty>
+            <EmptyState description="暂无薪资规则" action-text="新增规则" @action="showRuleDialog(null)" />
+          </template>
         </el-table>
         <el-pagination style="margin-top: 12px; justify-content: flex-end" size="small"
           v-model:current-page="rulesPage" v-model:page-size="rulesPageSize"
@@ -174,15 +177,27 @@
                   <el-option v-for="m in availableMonths" :key="m" :label="m" :value="m" />
                 </el-select>
                 <el-button :icon="Refresh" @click="resetListFilter" size="default">重置</el-button>
+                <template v-if="canSalary">
+                  <el-button type="success" size="default" :disabled="!selectedRows.length"
+                             :loading="batchConfirming" @click="handleBatchConfirm">
+                    批量确认（{{ selectedRows.length }}）
+                  </el-button>
+                  <el-button type="warning" size="default" :disabled="!selectedRows.length"
+                             :loading="batchPaying" @click="handleBatchPay">
+                    批量发放（{{ selectedRows.length }}）
+                  </el-button>
+                </template>
                 <ExportButton url="/export/salaries" :params="{ month: filterMonth || '' }"
                               label="导出薪资" type="primary" size="default" />
               </div>
             </div>
           </template>
 
-          <el-table :data="salaries" v-loading="salariesLoading" border stripe
+          <el-table ref="salaryTableRef" :data="salaries" v-loading="salariesLoading" border stripe
                     empty-text="暂无符合条件的薪资记录"
-                    @sort-change="handleSortChange($event, 'salaries')">
+                    @sort-change="handleSortChange($event, 'salaries')"
+                    @selection-change="onSelectionChange">
+            <el-table-column type="selection" width="45" />
             <el-table-column prop="id" label="ID" width="60" sortable="custom" />
             <el-table-column prop="teacherName" label="教师" min-width="100" />
             <el-table-column prop="salaryMonth" label="月份" width="100" sortable="custom">
@@ -231,6 +246,9 @@
                 </div>
               </template>
             </el-table-column>
+            <template #empty>
+              <EmptyState description="暂无符合条件的薪资记录" action-text="重置筛选" @action="resetListFilter" />
+            </template>
           </el-table>
           <el-pagination style="margin-top: 12px; justify-content: flex-end" size="small"
             v-model:current-page="salariesPage" v-model:page-size="salariesPageSize"
@@ -324,6 +342,9 @@
             <el-button type="primary" @click="batchResultVisible = false; loadSalaries()">关闭</el-button>
           </template>
         </el-dialog>
+
+        <!-- 批量确认/发放结果：部分失败逐条展示原因 -->
+        <BatchResultDialog v-model="batchOpVisible" :title="batchOpTitle" :result="batchOpResult" />
       </el-tab-pane>
     </el-tabs>
   </div>
@@ -335,14 +356,19 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Refresh, Plus, Coin, MagicStick } from '@element-plus/icons-vue'
 import ExportButton from '@/components/ExportButton.vue'
+import EmptyState from '@/components/EmptyState.vue'
+import BatchResultDialog from '@/components/BatchResultDialog.vue'
 import { salaryApi, financeOptionApi } from '@/api/finance'
 import { showError } from '@/utils/error'
 import { useAuthStore } from '@/stores/auth'
 import { currentYearMonth } from '@/utils/date'
-import type { Course, SalaryBatchResult, SalaryRule, TeacherInfo, TeacherSalary } from '@/types'
+import type { BatchOperationResult, Course, SalaryBatchResult, SalaryRule, TeacherInfo, TeacherSalary } from '@/types'
 
 // 按钮级权限：仅持有薪资菜单权限的角色可见行内确认/作废/调整/发放按钮（防御性隐藏，避免点击后 403）
-const canSalary = computed(() => useAuthStore().hasPermission('menu:salary'))
+// 单测环境未安装 pinia 时 useAuthStore 不可用，降级为隐藏按钮（后端仍强校验）
+const canSalary = computed(() => {
+  try { return useAuthStore().hasPermission('menu:salary') } catch { return false }
+})
 const router = useRouter()
 const canAttendance = computed(() => useAuthStore().hasPermission('menu:attendance'))
 // 2026-06/07 的薪资单产生于历史考勤口径（当时课次考勤不完整），金额不改，页面上标注待业务确认
@@ -643,6 +669,53 @@ async function handlePay(id: number) {
     ElMessage.success('薪资已发放，记入终态'); loadSalaries()
   } catch (e) { showError(e, '发放失败') }
 }
+
+// ---- 勾选批量确认 / 批量发放 ----
+const salaryTableRef = ref()
+const selectedRows = ref<TeacherSalary[]>([])
+const batchConfirming = ref(false), batchPaying = ref(false)
+const batchOpVisible = ref(false), batchOpTitle = ref('批量操作结果')
+const batchOpResult = ref<BatchOperationResult | null>(null)
+
+function onSelectionChange(rows: TeacherSalary[]) { selectedRows.value = rows }
+
+/** 批量确认仅处理待确认(1)，批量发放仅处理已确认(2)；状态不符的勾选项忽略并提示 */
+async function runBatch(mode: 'confirm' | 'pay') {
+  const needStatus = mode === 'confirm' ? 1 : 2
+  const ids = selectedRows.value
+    .filter(r => r.status === needStatus && r.id != null)
+    .map(r => r.id as number)
+  if (!ids.length) {
+    ElMessage.warning(mode === 'confirm' ? '请勾选状态为「待确认」的薪资单' : '请勾选状态为「已确认」的薪资单')
+    return
+  }
+  if (ids.length < selectedRows.value.length) {
+    ElMessage.info(`已忽略 ${selectedRows.value.length - ids.length} 条状态不符的薪资单`)
+  }
+  try {
+    await ElMessageBox.confirm(
+      mode === 'confirm'
+        ? `确认批量确认 ${ids.length} 条薪资单？确认后即可发放。`
+        : `确认批量发放 ${ids.length} 条薪资单？发放后不可撤回。`,
+      mode === 'confirm' ? '批量确认' : '批量发放',
+      { confirmButtonText: '确认', cancelButtonText: '取消', type: mode === 'confirm' ? 'warning' : 'success' }
+    )
+  } catch { return /* canceled */ }
+  const loadingRef = mode === 'confirm' ? batchConfirming : batchPaying
+  loadingRef.value = true
+  try {
+    const res = mode === 'confirm' ? await salaryApi.batchConfirm(ids) : await salaryApi.batchPay(ids)
+    batchOpTitle.value = mode === 'confirm' ? '批量确认结果' : '批量发放结果'
+    batchOpResult.value = res.data || null
+    batchOpVisible.value = true
+    salaryTableRef.value?.clearSelection()
+    loadSalaries()
+  } catch (e) {
+    showError(e, mode === 'confirm' ? '批量确认失败' : '批量发放失败')
+  } finally { loadingRef.value = false }
+}
+function handleBatchConfirm() { void runBatch('confirm') }
+function handleBatchPay() { void runBatch('pay') }
 function showAdjust(salaryId: number) { adjustForm.salaryId = salaryId; adjustForm.adjustAmount = 0; adjustForm.reason = ''; adjustVisible.value = true }
 async function saveAdjust() {
   if (!adjustForm.reason?.trim()) { ElMessage.warning('请填写调整原因'); return }

@@ -2,10 +2,28 @@
   <div>
     <div class="page-header">
       <h3>收费管理</h3>
-      <el-button type="primary" @click="showPaymentDialog">新增收费</el-button>
+      <div style="display: flex; gap: 8px">
+        <ExportButton url="/export/payments" :params="exportParams" label="导出缴费" />
+        <el-button type="primary" @click="showPaymentDialog">新增收费</el-button>
+      </div>
     </div>
-    <div style="margin-bottom:12px;display:flex;gap:8px">
-      <el-input v-model="keyword" placeholder="搜索学员/课程" clearable style="width:240px" @keyup.enter="handleSearch" />
+    <div style="margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <el-input v-model="keyword" placeholder="搜索学员/课程" clearable style="width:220px" @keyup.enter="handleSearch" />
+      <el-date-picker
+        v-model="dateRange"
+        type="daterange"
+        value-format="YYYY-MM-DD"
+        range-separator="至"
+        start-placeholder="开始日期"
+        end-placeholder="结束日期"
+        style="width:250px"
+        @change="handleSearch"
+      />
+      <el-select v-model="payTypeFilter" placeholder="全部支付方式" clearable style="width:140px" @change="handleSearch">
+        <el-option :value="1" label="现金" />
+        <el-option :value="2" label="模拟支付" />
+        <el-option :value="3" label="其他" />
+      </el-select>
       <el-button type="primary" @click="handleSearch">搜索</el-button>
       <el-button @click="resetSearch">重置</el-button>
     </div>
@@ -26,12 +44,16 @@
         </template>
       </el-table-column>
       <el-table-column prop="remark" label="备注" />
-      <el-table-column label="操作" width="160" fixed="right">
+      <el-table-column label="操作" width="210" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" size="small" @click="openAdjust(row)">调整课时</el-button>
           <el-button link type="success" size="small" @click="openReceipt(row)">收据</el-button>
+          <el-button link type="danger" size="small" @click="openRefund(row)">发起退费</el-button>
         </template>
       </el-table-column>
+      <template #empty>
+        <EmptyState description="暂无符合条件的缴费记录" action-text="新增收费" @action="showPaymentDialog" />
+      </template>
     </el-table>
     <el-pagination v-if="total > 0"
       style="margin-top: 16px; justify-content: flex-end"
@@ -42,13 +64,13 @@
 
     <!-- 收费登记弹窗 -->
     <el-dialog title="收费登记" v-model="dialogVisible" width="450px">
-      <el-form :model="form" label-width="80px">
-        <el-form-item label="报名记录">
+      <el-form ref="formRef" :model="form" :rules="rules" label-width="80px">
+        <el-form-item label="报名记录" prop="enrollmentId">
           <el-select v-model="form.enrollmentId" filterable style="width:100%" placeholder="搜索选择报名记录" @change="onEnrollmentChange">
             <el-option v-for="e in payableEnrollments" :key="e.id" :label="`${e.studentName || '学员' + e.studentId} - ${e.courseName || '课程' + e.courseId}`" :value="e.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="学员">
+        <el-form-item label="学员" prop="studentId">
           <el-select v-model="form.studentId" placeholder="由报名记录自动带出" filterable disabled style="width:100%">
             <el-option v-for="s in studentList" :key="s.id" :label="s.name" :value="s.id" />
           </el-select>
@@ -68,10 +90,10 @@
           <el-input v-model="form.promotionCode" placeholder="选填，如 WELCOME50" clearable
                     @change="requestPreview" />
         </el-form-item>
-        <el-form-item label="课时数">
+        <el-form-item label="课时数" prop="lessonCount">
           <el-input-number v-model="form.lessonCount" :min="1" :precision="2" :disabled="priced" />
         </el-form-item>
-        <el-form-item label="金额">
+        <el-form-item label="金额" prop="amount">
           <el-input-number v-model="form.amount" :min="0.01" :precision="2" :disabled="priced" />
         </el-form-item>
 
@@ -96,8 +118,17 @@
           <div v-else class="quote-empty">{{ quoteLoading ? '计价中...' : '请选择课时包或输入优惠码后自动算价' }}</div>
         </div>
 
-        <el-form-item label="支付方式">
+        <el-form-item label="支付方式" prop="payType">
           <el-select v-model="form.payType"><el-option :value="2" label="模拟支付" /><el-option :value="1" label="现金" /><el-option :value="3" label="其他" /></el-select>
+        </el-form-item>
+        <el-form-item label="支付时间" prop="payTime">
+          <el-date-picker
+            v-model="form.payTime"
+            type="datetime"
+            value-format="YYYY-MM-DDTHH:mm:ss"
+            placeholder="选择支付时间"
+            style="width:100%"
+          />
         </el-form-item>
         <el-form-item label="备注"><el-input v-model="form.remark" /></el-form-item>
       </el-form>
@@ -157,10 +188,12 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { showError } from '@/utils/error'
 import { paymentApi, financeOptionApi, lessonAccountApi, pricingApi } from '@/api/finance'
+import ExportButton from '@/components/ExportButton.vue'
+import EmptyState from '@/components/EmptyState.vue'
 import LessonAdjustDialog from './components/LessonAdjustDialog.vue'
 import type {
   Course, CoursePackageItem, Enrollment, LessonAccount, PaymentReceipt, PaymentRecord,
@@ -168,6 +201,10 @@ import type {
 } from '@/types'
 
 const keyword = ref(''), sortField = ref(''), sortOrder = ref('')
+// 日期区间 / 支付方式（后端 /finance/payments 已支持 startDate/endDate/payType）
+const dateRange = ref<[string, string] | []>([])
+const payTypeFilter = ref<number | undefined>(undefined)
+const router = useRouter()
 const loading = ref(false), saving = ref(false)
 const tableData = ref<PaymentRecord[]>([])
 const pageNum = ref(1), pageSize = ref(10), total = ref(0)
@@ -277,9 +314,37 @@ function applyCoursePricing(courseId: number | null | undefined) {
 }
 const form = reactive<Partial<PaymentRecord>>({
   enrollmentId: null, studentId: null, courseId: null,
-  lessonCount: 24, amount: 2400, payType: 2, remark: '',
+  lessonCount: 24, amount: 2400, payType: 2, payTime: '', remark: '',
   packageId: null, promotionCode: '', bizNo: newBizNo(),
 })
+
+// ---- 收费登记字段级校验 ----
+const formRef = ref()
+function validateLessonCount(_rule: unknown, value: unknown, callback: (e?: Error) => void) {
+  if (priced.value) {
+    if (!quote.value) return callback(new Error('请先生成计价预览（检查课时包/优惠码）'))
+    return callback()
+  }
+  if (value == null || Number(value) <= 0) return callback(new Error('课时数必须大于 0'))
+  callback()
+}
+function validateAmount(_rule: unknown, value: unknown, callback: (e?: Error) => void) {
+  if (priced.value) {
+    if (!quote.value) return callback(new Error('请先生成计价预览（检查课时包/优惠码）'))
+    if (Number(quote.value.payable) <= 0) return callback(new Error('应收金额必须大于 0'))
+    return callback()
+  }
+  if (value == null || Number(value) <= 0) return callback(new Error('缴费金额必须大于 0'))
+  callback()
+}
+const rules = {
+  enrollmentId: [{ required: true, message: '请选择报名记录', trigger: 'change' }],
+  studentId: [{ required: true, message: '请选择报名记录以带出学员', trigger: 'change' }],
+  lessonCount: [{ validator: validateLessonCount, trigger: 'blur' }],
+  amount: [{ validator: validateAmount, trigger: 'blur' }],
+  payType: [{ required: true, message: '请选择支付方式', trigger: 'change' }],
+  payTime: [{ required: true, message: '请选择支付时间', trigger: 'change' }],
+}
 
 // ---- 电子收据（V17）----
 const receiptVisible = ref(false)
@@ -372,6 +437,30 @@ async function loadOptions() {
 const adjustVisible = ref(false)
 const currentAccount = ref<LessonAccount | null>(null)
 
+/** 导出参数：与当前筛选保持一致（/export/payments 使用 startDate/endDate） */
+const exportParams = computed(() => ({
+  keyword: keyword.value || '',
+  startDate: dateRange.value?.[0] || '',
+  endDate: dateRange.value?.[1] || '',
+  payType: payTypeFilter.value ?? '',
+}))
+
+/** 行内发起退费：携带学员/报名/缴费三个 ID 跳转退费页，由 RefundList 自动预填 */
+function openRefund(row: PaymentRecord) {
+  if (!row.enrollmentId) {
+    ElMessage.warning('该缴费记录缺少报名信息，无法发起退费')
+    return
+  }
+  router.push({
+    path: '/finance/refunds',
+    query: {
+      studentId: row.studentId != null ? String(row.studentId) : undefined,
+      enrollmentId: String(row.enrollmentId),
+      paymentId: row.id != null ? String(row.id) : undefined,
+    },
+  })
+}
+
 async function openAdjust(row: PaymentRecord) {
   if (!row.studentId || !row.courseId) {
     ElMessage.warning('该缴费记录缺少学员或课程信息')
@@ -391,7 +480,10 @@ async function loadData() {
   try {
     const res = await paymentApi.list({ pageNum: pageNum.value, pageSize: pageSize.value, sortField: sortField.value || undefined, sortOrder: sortOrder.value || undefined,
       // 后端已支持 keyword（按学员姓名/课程名匹配）；清空时传空串而不是残留上一次的关键字
-      keyword: keyword.value || '' })
+      keyword: keyword.value || '',
+      startDate: dateRange.value?.[0] || undefined,
+      endDate: dateRange.value?.[1] || undefined,
+      payType: payTypeFilter.value } as any)
     tableData.value = res.data?.records ?? []
     total.value = res.data?.total ?? 0
   } catch (e) { showError(e, '加载收费记录失败') }
@@ -399,7 +491,15 @@ async function loadData() {
 }
 
 function handleSearch() { pageNum.value = 1; loadData() }
-function resetSearch() { keyword.value = ''; sortField.value = ''; sortOrder.value = ''; pageNum.value = 1; loadData() }
+function resetSearch() {
+  keyword.value = ''
+  dateRange.value = []
+  payTypeFilter.value = undefined
+  sortField.value = ''
+  sortOrder.value = ''
+  pageNum.value = 1
+  loadData()
+}
 function handleSortChange({ prop, order }: { prop: string; order: string | null }) {
   sortField.value = order ? prop : ''
   sortOrder.value = order === 'ascending' ? 'asc' : order === 'descending' ? 'desc' : ''
@@ -421,23 +521,21 @@ function showPaymentDialog() {
   form.lessonCount = 24
   form.amount = 2400
   form.payType = 2
+  form.payTime = formatLocalTime(new Date())
   form.remark = ''
   form.packageId = null
   form.promotionCode = ''
   form.bizNo = newBizNo()
   quote.value = null
   packageOptions.value = []
+  formRef.value?.clearValidate()
   if (studentList.value.length === 0) loadOptions()
   dialogVisible.value = true
 }
 
 async function handleCreatePayment() {
-  if (form.enrollmentId == null) { ElMessage.warning('请选择报名记录'); return }
-  if (priced.value) {
-    if (!quote.value) { ElMessage.warning('请先生成计价预览（检查课时包/优惠码）'); return }
-  } else if (form.amount == null || Number(form.amount) <= 0) {
-    ElMessage.warning('缴费金额必须大于零'); return
-  }
+  const valid = await formRef.value?.validate().catch(() => false)
+  if (!valid) { ElMessage.warning('请检查缴费表单填写'); return }
   saving.value = true
   try {
     await paymentApi.create({
@@ -447,7 +545,7 @@ async function handleCreatePayment() {
       lessonCount: priced.value ? quote.value!.totalLessons : form.lessonCount,
       amount: priced.value ? quote.value!.payable : form.amount,
       payType: form.payType,
-      payTime: formatLocalTime(new Date()),
+      payTime: form.payTime || formatLocalTime(new Date()),
       remark: form.remark,
       packageId: form.packageId ?? null,
       promotionCode: form.promotionCode?.trim() || undefined,

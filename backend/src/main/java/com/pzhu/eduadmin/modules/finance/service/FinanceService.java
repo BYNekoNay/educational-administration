@@ -15,6 +15,15 @@ public interface FinanceService {
     // 收费
     Page<PaymentRecord> pagePaymentRecords(int pageNum, int pageSize, String sortField, String sortOrder, String keyword);
 
+    /**
+     * 收费分页（P2）：支持日期区间（按 payTime，边界含首尾）与支付方式筛选。
+     */
+    Page<PaymentRecord> pagePaymentRecords(int pageNum, int pageSize, String sortField, String sortOrder,
+                                           String keyword, String startDate, String endDate, Integer payType);
+
+    /** 家长端收费分页：按学员 ID 集合过滤（空集合返回空页） */
+    Page<PaymentRecord> pagePaymentsByStudentIds(List<Long> studentIds, int pageNum, int pageSize);
+
     PaymentRecord createPayment(PaymentRecord record);
 
     // 退费
@@ -22,6 +31,10 @@ public interface FinanceService {
 
     /** 带 status 精确筛选的重载（status 为 null 时不过滤；1=待审核 2=已通过 3=已驳回） */
     Page<RefundRecord> pageRefundRecords(int pageNum, int pageSize, String sortField, String sortOrder, String keyword, Integer status);
+
+    /** 退费分页（P2）：在 status 基础上增加申请时间区间（按 createTime，边界含首尾） */
+    Page<RefundRecord> pageRefundRecords(int pageNum, int pageSize, String sortField, String sortOrder,
+                                          String keyword, Integer status, String startDate, String endDate);
 
     /** 根据学员ID列表查询缴费记录（家长端） */
     List<PaymentRecord> getPaymentsByStudentIds(List<Long> studentIds);
@@ -52,6 +65,11 @@ public interface FinanceService {
     List<LessonAccount> getByStudentId(Long studentId);
 
     /**
+     * 家长端：学员历史欠费汇总（未核销的考勤 arrear_lessons 合计，折合金额）。
+     */
+    java.util.Map<String, Object> getStudentArrears(Long studentId);
+
+    /**
      * 人工调整课时（补课/扣课）。
      *
      * <p>区别于考勤扣减：扣减超过剩余课时时直接拒绝（不做截断到 0），
@@ -67,6 +85,9 @@ public interface FinanceService {
     Page<LessonFlow> pageLessonFlows(int pageNum, int pageSize, String sortField, String sortOrder, String keyword);
 
     List<LessonFlow> getFlowsByStudentId(Long studentId, int limit);
+
+    /** 家长端课时流水分页 */
+    Page<LessonFlow> pageFlowsByStudentId(Long studentId, int pageNum, int pageSize);
 
     // ==================== 家长一键续费 + 电子收据（V17） ====================
 
