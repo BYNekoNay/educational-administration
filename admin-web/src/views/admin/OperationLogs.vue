@@ -13,14 +13,24 @@
       <el-button @click="resetSearch">重置</el-button>
     </div>
 
+    <BatchActionBar :count="selectedCount" @clear="clear">
+      <template v-if="canExport">
+        <el-button type="primary" size="small" @click="exportSelected">导出选中</el-button>
+      </template>
+    </BatchActionBar>
+
     <el-table
+      :ref="setTableRef"
       :data="logs"
+      row-key="id"
       border
       stripe
       v-loading="loading"
       size="small"
       @sort-change="handleSortChange"
+      @selection-change="handleSelectionChange"
     >
+      <el-table-column type="selection" width="44" />
       <el-table-column prop="operatorName" label="操作人" width="120" />
       <el-table-column prop="module" label="模块" width="120" sortable="custom" />
       <el-table-column prop="operation" label="操作" min-width="200" show-overflow-tooltip />
@@ -54,10 +64,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { showError } from '@/utils/error'
 import { operationLogApi, userApi } from '@/api/auth'
+import { useAuthStore } from '@/stores/auth'
+import BatchActionBar from '@/components/BatchActionBar.vue'
+import { useTableSelection } from '@/composables/useTableSelection'
+import { exportCsv } from '@/utils/csv'
 import type { OperationLog, UserInfo } from '@/types'
 
 const logs = ref<OperationLog[]>([])
@@ -69,6 +83,35 @@ const operatorUsers = ref<UserInfo[]>([])
 const currentPage = ref(1)
 const pageSize = ref(10)
 const total = ref(0)
+
+// ---- 批量选择（日志只读，仅提供选中导出） ----
+const canExport = computed(() => {
+  try { return useAuthStore().hasPermission('menu:log') } catch { return false }
+})
+const {
+  selectedRows,
+  selectedCount,
+  handleSelectionChange,
+  setTableRef,
+  clear,
+} = useTableSelection<OperationLog>()
+
+function exportSelected() {
+  if (!canExport.value) return
+  if (selectedRows.value.length === 0) {
+    ElMessage.warning('请先选择要导出的日志')
+    return
+  }
+  exportCsv(`操作日志_${new Date().toISOString().slice(0, 10)}.csv`, selectedRows.value, [
+    { label: '操作人', value: (r) => r.operatorName },
+    { label: '模块', value: (r) => r.module },
+    { label: '操作', value: (r) => r.operation },
+    { label: '业务对象', value: (r) => (r.targetType ? `${r.targetType}#${r.targetId ?? ''}` : '') },
+    { label: 'IP', value: (r) => r.ip },
+    { label: '操作时间', value: (r) => formatTime(r.createTime) },
+  ])
+  ElMessage.success(`已导出 ${selectedRows.value.length} 条`)
+}
 
 async function loadOperators() {
   try {
@@ -91,6 +134,7 @@ async function loadLogs() {
     const data = res.data
     logs.value = data?.records || []
     total.value = data?.total || 0
+    clear()
   } catch (e) {
     showError(e, '加载操作日志失败')
     logs.value = []

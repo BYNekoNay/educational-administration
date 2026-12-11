@@ -19,8 +19,29 @@
       <el-button @click="resetSearch">重置</el-button>
     </div>
 
+    <BatchActionBar :count="selectedCount" @clear="clear">
+      <template v-if="canManageUser">
+        <el-button type="success" size="small" :loading="batchStatusSaving" @click="batchSetStatus(1)">
+          批量启用
+        </el-button>
+        <el-button type="danger" size="small" :loading="batchStatusSaving" @click="batchSetStatus(0)">
+          批量禁用
+        </el-button>
+      </template>
+    </BatchActionBar>
+
     <!-- 用户表格 -->
-    <el-table :data="tableData" border stripe v-loading="loading" @sort-change="handleSortChange">
+    <el-table
+      :ref="setTableRef"
+      :data="tableData"
+      row-key="id"
+      border
+      stripe
+      v-loading="loading"
+      @sort-change="handleSortChange"
+      @selection-change="handleSelectionChange"
+    >
+      <el-table-column type="selection" width="48" />
       <el-table-column prop="id" label="ID" width="70" sortable="custom" />
       <el-table-column prop="username" label="用户名" min-width="120" sortable="custom" />
       <el-table-column prop="realName" label="姓名" min-width="100" sortable="custom" />
@@ -202,16 +223,61 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { userApi, roleApi } from '@/api/auth'
 import { courseApi } from '@/api/edu'
 import { showError } from '@/utils/error'
 import { useAuthStore } from '@/stores/auth'
+import BatchActionBar from '@/components/BatchActionBar.vue'
+import { useTableSelection } from '@/composables/useTableSelection'
 import type { Course, RoleInfo, UserInfo } from '@/types'
 
 // 按钮级权限：仅持有用户管理菜单权限的角色可见行内改密/禁用/启用按钮（防御性隐藏，避免点击后 403）
 const canManageUser = computed(() => useAuthStore().hasPermission('menu:user'))
+
+// ====== 批量选择 ======
+const {
+  selectedRows,
+  selectedCount,
+  handleSelectionChange,
+  setTableRef,
+  clear,
+} = useTableSelection<UserInfo>()
+const batchStatusSaving = ref(false)
+
+async function batchSetStatus(status: number) {
+  if (!canManageUser.value) return
+  const targets = selectedRows.value.filter((row) => row.id != null && row.status !== status)
+  if (targets.length === 0) {
+    ElMessage.warning(status === 1 ? '所选用户均已是启用状态' : '所选用户均已是禁用状态')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确认${status === 1 ? '启用' : '禁用'}所选 ${targets.length} 个用户？`,
+      '批量操作确认',
+      { type: 'warning' }
+    )
+  } catch {
+    return
+  }
+  batchStatusSaving.value = true
+  let success = 0
+  let failed = 0
+  for (const row of targets) {
+    try {
+      await userApi.updateStatus(row.id!, status)
+      success++
+    } catch {
+      failed++
+    }
+  }
+  batchStatusSaving.value = false
+  if (success > 0) ElMessage.success(`已${status === 1 ? '启用' : '禁用'} ${success} 个用户`)
+  if (failed > 0) ElMessage.warning(`${failed} 个用户操作失败`)
+  fetchData()
+}
 
 // ====== 角色映射（仅内置角色显示名兜底） ======
 const roleMap: Record<string, string> = {
@@ -279,6 +345,7 @@ async function fetchData() {
     pagination.total = data.total || 0
     pagination.pageNum = data.pageNum!
     pagination.pageSize = data.pageSize!
+    clear()
   } catch (e) {
     showError(e, '加载用户列表失败')
   } finally {

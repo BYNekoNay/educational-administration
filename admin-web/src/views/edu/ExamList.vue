@@ -25,15 +25,18 @@
               </div>
             </template>
           </el-table-column>
+          <template #empty>
+            <EmptyState description="暂无考级项目" action-text="新增项目" @action="showLevelDialog(null)" />
+          </template>
         </el-table>
         <el-pagination style="margin-top: 12px; justify-content: flex-end" size="small"
           v-model:current-page="levelsPage" v-model:page-size="levelsPageSize"
           :total="levelsTotal" layout="sizes, total, prev, pager, next" :page-sizes="[10, 20, 50, 100]" @change="loadLevels" />
 
         <el-dialog :title="editingLevel?.id ? '编辑项目' : '新增项目'" v-model="levelVisible" width="400px">
-          <el-form :model="levelForm" label-width="80px">
-            <el-form-item label="考级名称"><el-input v-model="levelForm.name" /></el-form-item>
-            <el-form-item label="级别"><el-input v-model="levelForm.levelName" /></el-form-item>
+          <el-form :model="levelForm" :rules="levelRules" ref="levelFormRef" label-width="80px">
+            <el-form-item label="考级名称" prop="name"><el-input v-model="levelForm.name" /></el-form-item>
+            <el-form-item label="级别" prop="levelName"><el-input v-model="levelForm.levelName" /></el-form-item>
             <el-form-item label="考试日期"><el-date-picker v-model="levelForm.examDate" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
             <el-form-item label="费用"><el-input-number v-model="levelForm.fee" :min="0" :precision="2" /></el-form-item>
           </el-form>
@@ -45,13 +48,23 @@
       </el-tab-pane>
 
       <el-tab-pane label="报名管理" name="signups">
-        <div style="margin-bottom: 12px; display: flex; gap: 12px; align-items: center">
+        <div style="margin-bottom: 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
           <el-select v-model="filterExamId" placeholder="考级项目" clearable @change="loadSignups" style="width: 200px">
             <el-option v-for="l in levels" :key="l.id" :label="l.name" :value="l.id" />
           </el-select>
           <el-button type="primary" @click="showSignupDialog">新增报名</el-button>
+          <el-button type="success" :disabled="!selectedSignups.length" @click="openBatchScore">
+            批量录成绩（{{ selectedSignups.length }}）
+          </el-button>
+          <el-button type="warning" :disabled="!selectedSignups.length"
+                     :loading="batchCertIssuing" @click="handleBatchCertificate">
+            批量发证（{{ selectedSignups.length }}）
+          </el-button>
+          <ExportButton url="/export/exams" :params="exportParams" label="导出考级" style="margin-left: auto" />
         </div>
-        <el-table :data="signups" v-loading="signupsLoading" border stripe @sort-change="handleSignupSortChange">
+        <el-table ref="signupTableRef" :data="signups" v-loading="signupsLoading" border stripe
+                  @sort-change="handleSignupSortChange" @selection-change="onSignupSelectionChange">
+          <el-table-column type="selection" width="45" />
           <el-table-column prop="id" label="ID" width="60" sortable="custom" />
           <el-table-column prop="examName" label="考级项目" width="160" />
           <el-table-column prop="studentName" label="学员" width="120" />
@@ -84,20 +97,23 @@
               </div>
             </template>
           </el-table-column>
+          <template #empty>
+            <EmptyState description="暂无考级报名记录" action-text="新增报名" @action="showSignupDialog(null)" />
+          </template>
         </el-table>
         <el-pagination style="margin-top: 12px; justify-content: flex-end" size="small"
           v-model:current-page="signupsPage" v-model:page-size="signupsPageSize"
           :total="signupsTotal" layout="sizes, total, prev, pager, next" :page-sizes="[10, 20, 50, 100]" @change="loadSignups" />
 
         <el-dialog :title="editingSignup?.id ? '编辑报名' : '新增报名'" v-model="signupVisible" width="400px">
-          <el-form :model="signupForm" label-width="80px">
-            <el-form-item label="考级项目">
+          <el-form :model="signupForm" :rules="signupRules" ref="signupFormRef" label-width="80px">
+            <el-form-item label="考级项目" prop="examId">
               <!-- 后端 updateExamSignup 剥离 examId/studentId（创建后不可变更），编辑态禁用避免"改了不生效" -->
               <el-select v-model="signupForm.examId" style="width:100%" :disabled="!!editingSignup?.id">
                 <el-option v-for="l in levels" :key="l.id" :label="l.name + (l.levelName ? ' - ' + l.levelName : '')" :value="l.id" />
               </el-select>
             </el-form-item>
-            <el-form-item label="学员">
+            <el-form-item label="学员" prop="studentId">
               <el-select v-model="signupForm.studentId" filterable style="width:100%" placeholder="搜索选择学员" :disabled="!!editingSignup?.id">
                 <el-option v-for="s in studentList" :key="s.id" :label="s.name" :value="s.id" />
               </el-select>
@@ -105,7 +121,7 @@
             <!-- 后端 createExamSignup 强制 status=1 并清空成绩/证书字段：
                  新增态展示这些控件只会静默丢弃用户输入（上传的证书还会变成孤儿文件），仅编辑态可见 -->
             <template v-if="editingSignup?.id">
-              <el-form-item label="成绩"><el-input-number v-model="signupForm.score" :min="0" :max="100" /></el-form-item>
+              <el-form-item label="成绩" prop="score"><el-input-number v-model="signupForm.score" :min="0" :max="100" /></el-form-item>
               <el-form-item label="证书编号"><el-input v-model="signupForm.certificateNo" /></el-form-item>
               <el-form-item label="证书文件">
                 <UploadFile v-model="certificateFiles" action="/files/upload" accept=".jpg,.jpeg,.png,.pdf" :limit="1" tip="支持图片或 PDF，最大 10MB" />
@@ -153,19 +169,45 @@
             >{{ certTarget?.status === 3 ? '更新证书' : '颁发证书' }}</el-button>
           </template>
         </el-dialog>
+
+        <!-- 批量录成绩：逐行输入分数，留空的行不提交 -->
+        <el-dialog title="批量录成绩" v-model="scoreDialogVisible" width="560px">
+          <el-alert type="info" :closable="false" show-icon
+                    title="仅为勾选的报名逐行录入成绩（0-100），成绩留空的行不会提交。" />
+          <el-table :data="scoreRows" size="small" border style="margin-top: 12px">
+            <el-table-column prop="studentName" label="学员" width="120" />
+            <el-table-column prop="examName" label="考级项目" min-width="180" show-overflow-tooltip />
+            <el-table-column label="成绩" width="150">
+              <template #default="{ row }">
+                <el-input-number v-model="row.score" :min="0" :max="100" :precision="1"
+                                 size="small" style="width: 120px" placeholder="未录入" />
+              </template>
+            </el-table-column>
+          </el-table>
+          <template #footer>
+            <el-button @click="scoreDialogVisible = false">取消</el-button>
+            <el-button type="primary" :loading="batchScoring" @click="submitBatchScore">提交成绩</el-button>
+          </template>
+        </el-dialog>
+
+        <!-- 批量发证 / 批量录成绩结果 -->
+        <BatchResultDialog v-model="batchResultVisible" :title="batchResultTitle" :result="batchResult" />
       </el-tab-pane>
     </el-tabs>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { examApi, studentApi } from '@/api/edu'
 import { showError } from '@/utils/error'
 import UploadFile from '@/components/UploadFile.vue'
+import ExportButton from '@/components/ExportButton.vue'
+import BatchResultDialog from '@/components/BatchResultDialog.vue'
+import EmptyState from '@/components/EmptyState.vue'
 import { openProtectedFile } from '@/utils/protectedFile'
-import type { ExamLevel, ExamSignup, ExamSignupForm, PageParams, Student } from '@/types'
+import type { BatchOperationResult, ExamLevel, ExamSignup, ExamSignupForm, PageParams, Student } from '@/types'
 
 const activeTab = ref('levels')
 
@@ -175,6 +217,17 @@ const levels = ref<ExamLevel[]>([]), levelsLoading = ref(false), levelsPage = re
 const levelVisible = ref(false), levelSaving = ref(false)
 const editingLevel = ref<ExamLevel | null>(null)
 const levelForm = reactive<Partial<ExamLevel>>({ name: '', levelName: '', examDate: '', fee: 0 })
+const levelFormRef = ref()
+const levelRules = {
+  name: [
+    { required: true, message: '请输入考级名称', trigger: 'blur' },
+    { max: 50, message: '考级名称不超过 50 个字符', trigger: 'blur' },
+  ],
+  levelName: [
+    { required: true, message: '请输入级别', trigger: 'blur' },
+    { max: 30, message: '级别不超过 30 个字符', trigger: 'blur' },
+  ],
+}
 
 async function loadLevels() {
   levelsLoading.value = true
@@ -198,9 +251,12 @@ function showLevelDialog(row: ExamLevel | null) {
   editingLevel.value = row
   if (row) { Object.assign(levelForm, { name: row.name, levelName: row.levelName, examDate: row.examDate, fee: row.fee }) }
   else { Object.assign(levelForm, { name: '', levelName: '', examDate: '', fee: 0 }) }
+  levelFormRef.value?.clearValidate()
   levelVisible.value = true
 }
 async function saveLevel() {
+  const valid = await levelFormRef.value?.validate().catch(() => false)
+  if (!valid) { ElMessage.warning('请填写考级名称与级别'); return }
   levelSaving.value = true
   try {
     const payload = { ...levelForm, examDate: levelForm.examDate || null }
@@ -233,6 +289,18 @@ const editingSignup = ref<ExamSignup | null>(null)
 const studentList = ref<Student[]>([])
 const signupForm = reactive<ExamSignupForm>({ examId: null, studentId: null, score: null, certificateNo: '', status: 1 })
 const certificateFiles = ref<string[]>([])
+const signupFormRef = ref()
+function validateScore(_rule: unknown, value: unknown, callback: (e?: Error) => void) {
+  if (value == null || value === '') return callback()
+  const n = Number(value)
+  if (Number.isNaN(n) || n < 0 || n > 100) return callback(new Error('成绩须在 0-100 之间'))
+  callback()
+}
+const signupRules = {
+  examId: [{ required: true, message: '请选择考级项目', trigger: 'change' }],
+  studentId: [{ required: true, message: '请选择学员', trigger: 'change' }],
+  score: [{ validator: validateScore, trigger: 'blur' }],
+}
 
 async function loadSignups() {
   signupsLoading.value = true
@@ -254,6 +322,84 @@ function handleSignupSortChange({ prop, order }: { prop: string; order: string |
   signupSortOrder.value = order === 'ascending' ? 'asc' : order === 'descending' ? 'desc' : ''
   signupsPage.value = 1; loadSignups()
 }
+
+// ---- 勾选批量录成绩 / 批量发证 ----
+const signupTableRef = ref()
+const selectedSignups = ref<ExamSignup[]>([])
+const batchResultVisible = ref(false), batchResultTitle = ref('批量操作结果')
+const batchResult = ref<BatchOperationResult | null>(null)
+const batchScoring = ref(false), batchCertIssuing = ref(false)
+
+function onSignupSelectionChange(rows: ExamSignup[]) { selectedSignups.value = rows }
+
+/** 导出参数：与当前筛选保持一致 */
+const exportParams = computed(() => ({ examId: filterExamId.value ?? '' }))
+
+const scoreDialogVisible = ref(false)
+const scoreRows = ref<Array<{
+  signupId: number
+  studentName?: string
+  examName?: string
+  score?: number
+}>>([])
+
+/** 已发证(3)的记录不再参与批量录成绩 */
+function openBatchScore() {
+  const rows = selectedSignups.value.filter(r => r.status !== 3 && r.id != null)
+  if (!rows.length) { ElMessage.warning('请勾选未发证的报名记录'); return }
+  if (rows.length < selectedSignups.value.length) {
+    ElMessage.info(`已忽略 ${selectedSignups.value.length - rows.length} 条已发证记录`)
+  }
+  scoreRows.value = rows.map(r => ({
+    signupId: r.id as number,
+    studentName: r.studentName,
+    examName: r.examName,
+    score: r.score ?? undefined,
+  }))
+  scoreDialogVisible.value = true
+}
+
+async function submitBatchScore() {
+  const items = scoreRows.value
+    .filter(r => r.score != null && r.score !== undefined)
+    .map(r => ({ signupId: r.signupId, score: Number(r.score) }))
+  if (!items.length) { ElMessage.warning('请至少为一条记录录入成绩'); return }
+  batchScoring.value = true
+  try {
+    const res = await examApi.batchScore(items)
+    batchResultTitle.value = '批量录成绩结果'
+    batchResult.value = res.data || null
+    batchResultVisible.value = true
+    scoreDialogVisible.value = false
+    signupTableRef.value?.clearSelection()
+    loadSignups()
+  } catch (e) { showError(e, '批量录成绩失败') } finally { batchScoring.value = false }
+}
+
+async function handleBatchCertificate() {
+  const rows = selectedSignups.value.filter(r => r.status === 2 && r.id != null)
+  const ids = rows.map(r => r.id as number)
+  if (!ids.length) { ElMessage.warning('请勾选状态为「已考试」的报名记录'); return }
+  if (ids.length < selectedSignups.value.length) {
+    ElMessage.info(`已忽略 ${selectedSignups.value.length - ids.length} 条状态不符记录`)
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确认为 ${ids.length} 条考级报名批量颁发证书？发证后将通知家长。`,
+      '批量发证',
+      { confirmButtonText: '确认发证', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch { return /* canceled */ }
+  batchCertIssuing.value = true
+  try {
+    const res = await examApi.batchCertificate(ids)
+    batchResultTitle.value = '批量发证结果'
+    batchResult.value = res.data || null
+    batchResultVisible.value = true
+    signupTableRef.value?.clearSelection()
+    loadSignups()
+  } catch (e) { showError(e, '批量发证失败') } finally { batchCertIssuing.value = false }
+}
 function showSignupDialog(row: ExamSignup | null) {
   editingSignup.value = row
   if (row) {
@@ -263,18 +409,19 @@ function showSignupDialog(row: ExamSignup | null) {
     Object.assign(signupForm, { examId: null, studentId: null, score: null, certificateNo: '', status: 1 })
     certificateFiles.value = []
   }
+  signupFormRef.value?.clearValidate()
   signupVisible.value = true
 }
 async function saveSignup() {
-  if (!signupForm.examId) { ElMessage.warning('请选择考级项目'); return }
-  if (!signupForm.studentId) { ElMessage.warning('请选择学员'); return }
+  const valid = await signupFormRef.value?.validate().catch(() => false)
+  if (!valid) { ElMessage.warning('请选择考级项目与学员'); return }
   signupSaving.value = true
   try {
     // examId/studentId 已由上方必选校验保证非空，显式取值为满足接口类型
     const payload: Partial<ExamSignup> = {
       ...signupForm,
-      examId: signupForm.examId,
-      studentId: signupForm.studentId,
+      examId: signupForm.examId!,
+      studentId: signupForm.studentId!,
       certificateFileUrl: certificateFiles.value[0] || null,
     }
     if (editingSignup.value?.id) {

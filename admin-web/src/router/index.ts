@@ -99,6 +99,18 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '排课管理', permission: 'menu:schedule' }
       },
       {
+        path: 'edu/schedule-templates',
+        name: 'ScheduleTemplates',
+        component: () => import('@/views/edu/ScheduleTemplateList.vue'),
+        meta: { title: '排课模板', permission: 'menu:schedule-template' }
+      },
+      {
+        path: 'edu/evaluations',
+        name: 'Evaluations',
+        component: () => import('@/views/edu/EvaluationList.vue'),
+        meta: { title: '家长评价', permission: 'menu:evaluation' }
+      },
+      {
         path: 'edu/adjust-audit',
         name: 'AdjustAudit',
         component: () => import('@/views/edu/AdjustAudit.vue'),

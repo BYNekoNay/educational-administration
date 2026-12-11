@@ -10,7 +10,22 @@
         <div style="margin-bottom:12px;display:flex;gap:8px">
           <el-input v-model="keyword" placeholder="在当前页筛选学员或课次" clearable style="width:260px" />
         </div>
-        <el-table :data="filteredData" border stripe v-loading="loading" @sort-change="handleSortChange">
+        <BatchActionBar :count="selectedCount" @clear="clear">
+          <template v-if="canExport">
+            <el-button type="primary" size="small" @click="exportSelected">导出选中</el-button>
+          </template>
+        </BatchActionBar>
+        <el-table
+          :ref="setTableRef"
+          :data="filteredData"
+          row-key="id"
+          border
+          stripe
+          v-loading="loading"
+          @sort-change="handleSortChange"
+          @selection-change="handleSelectionChange"
+        >
+          <el-table-column type="selection" width="44" />
           <el-table-column prop="id" label="ID" width="70" sortable="custom" />
           <el-table-column prop="lessonInfo" label="课次信息" min-width="200" />
           <el-table-column prop="studentName" label="学员" min-width="80" />
@@ -245,6 +260,10 @@ import { Plus } from '@element-plus/icons-vue'
 import { attendanceApi, scheduleApi, studentApi, leaveRequestApi, classApi, makeupApi } from '@/api/edu'
 import { showError } from '@/utils/error'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useAuthStore } from '@/stores/auth'
+import BatchActionBar from '@/components/BatchActionBar.vue'
+import { useTableSelection } from '@/composables/useTableSelection'
+import { exportCsv } from '@/utils/csv'
 import type { Attendance, ClassStudent, LeaveRequest, ParentBinding, ScheduleLesson, Student } from '@/types'
 
 // ─── 考勤管理 ───
@@ -263,6 +282,36 @@ const filteredData = computed(() => {
 const pageNum = ref(1)
 const pageSize = ref(10)
 const total = ref(0)
+
+// ---- 批量选择（无批量写接口，仅提供选中导出） ----
+const canExport = computed(() => {
+  try { return useAuthStore().hasPermission('menu:attendance') } catch { return false }
+})
+const {
+  selectedRows,
+  selectedCount,
+  handleSelectionChange,
+  setTableRef,
+  clear,
+} = useTableSelection<Attendance>()
+
+function exportSelected() {
+  if (!canExport.value) return
+  if (selectedRows.value.length === 0) {
+    ElMessage.warning('请先选择要导出的考勤记录')
+    return
+  }
+  exportCsv(`考勤记录_${new Date().toISOString().slice(0, 10)}.csv`, selectedRows.value, [
+    { label: 'ID', value: (r) => r.id },
+    { label: '课次信息', value: (r) => r.lessonInfo },
+    { label: '学员', value: (r) => r.studentName },
+    { label: '考勤状态', value: (r) => statusText(Number(r.status)) },
+    { label: '扣课时', value: (r) => r.deductLessons },
+    { label: '考勤时间', value: (r) => r.checkTime },
+    { label: '备注', value: (r) => r.remark },
+  ])
+  ElMessage.success(`已导出 ${selectedRows.value.length} 条`)
+}
 const dialogVisible = ref(false)
 // 提交防重锁：涉课时扣减，进行中禁止重复提交
 const submitting = ref(false)
@@ -339,6 +388,7 @@ async function loadData() {
     const r = await attendanceApi.list({ pageNum: pageNum.value, pageSize: pageSize.value, sortField: sortField.value || undefined, sortOrder: sortOrder.value || undefined })
     tableData.value = r.data.records
     total.value = r.data.total
+    clear()
   } catch (e) { showError(e, '加载考勤数据失败') }
   finally { loading.value = false }
 }
@@ -468,8 +518,9 @@ onMounted(async () => {
   // ?. 防御：单测环境无 router 插件时 useRoute() 返回 undefined，不能让挂载崩溃
   const route = useRoute()
   if (route?.query?.tab === 'leaveAudit') activeTab.value = 'leaveAudit'
-  await loadOptions()
+  // 列表先发起请求，选项加载并行进行，避免下拉接口慢时首屏空白
   loadData()
+  await loadOptions()
   // 薪资页「去补录」跳转携带 ?lessonId=：直接打开新增考勤弹窗
   const lessonId = Number(route?.query?.lessonId)
   if (Number.isFinite(lessonId) && lessonId > 0) openAddDialogForLesson(lessonId)

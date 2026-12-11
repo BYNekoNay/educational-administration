@@ -17,6 +17,13 @@
       </el-radio-group>
     </div>
 
+    <BatchActionBar :count="selectedCount" @clear="clear">
+      <template v-if="canBatch">
+        <el-button type="primary" size="small" @click="exportSelected">导出选中</el-button>
+        <el-button type="success" size="small" :loading="batchApproving" @click="batchApprove">批量通过</el-button>
+      </template>
+    </BatchActionBar>
+
     <!-- 列表 -->
     <div v-loading="loading" style="min-height:200px">
       <el-empty v-if="!loading && records.length===0"
@@ -50,6 +57,11 @@
           </div>
 
           <div class="audit-side">
+            <el-checkbox
+              :model-value="isSelected(item)"
+              :disabled="item.status !== 1"
+              @change="(v: any) => toggle(item, Boolean(v))"
+            />
             <el-tag :type="statusTagType(item.status)" size="small">{{ statusLabel(item.status) }}</el-tag>
             <template v-if="item.status === 1">
               <el-button size="small" type="success" :loading="auditingId === item.id" @click="openAuditDialog(item, 'approve')">通过</el-button>
@@ -94,10 +106,14 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Right } from '@element-plus/icons-vue'
 import { adjustApi } from '@/api/edu'
 import { showError } from '@/utils/error'
+import { useAuthStore } from '@/stores/auth'
+import BatchActionBar from '@/components/BatchActionBar.vue'
+import { useTableSelection } from '@/composables/useTableSelection'
+import { exportCsv } from '@/utils/csv'
 import type { AdjustRequestVO, PageParams } from '@/types'
 
 const loading = ref(false)
@@ -108,6 +124,67 @@ const total = ref(0)
 /** 待审核总数（跨筛选态展示，用于顶部待办提示） */
 const pendingTotal = ref(0)
 const auditingId = ref<number | null>(null)
+
+// ---- 批量选择：仅待审核单据可勾选 ----
+const canBatch = computed(() => {
+  try { return useAuthStore().hasPermission('menu:adjust') } catch { return false }
+})
+const {
+  selectedRows,
+  selectedCount,
+  isSelected,
+  toggle,
+  clear,
+} = useTableSelection<AdjustRequestVO>({ canSelect: (row) => row.status === 1 })
+const batchApproving = ref(false)
+
+function exportSelected() {
+  if (!canBatch.value) return
+  if (selectedRows.value.length === 0) {
+    ElMessage.warning('请先选择要导出的调课申请')
+    return
+  }
+  exportCsv(`调课审核_${new Date().toISOString().slice(0, 10)}.csv`, selectedRows.value, [
+    { label: '课程', value: (r) => r.courseName },
+    { label: '班级', value: (r) => r.className },
+    { label: '教师', value: (r) => r.teacherName },
+    { label: '原课次', value: (r) => `${r.lessonDate || ''} ${r.startTime?.slice(0, 5) || ''}-${r.endTime?.slice(0, 5) || ''}` },
+    { label: '期望时间', value: (r) => fmtExpect(r.expectTime) },
+    { label: '状态', value: (r) => statusLabel(r.status) },
+    { label: '原因', value: (r) => r.reason },
+    { label: '审核备注', value: (r) => r.auditRemark },
+  ])
+  ElMessage.success(`已导出 ${selectedRows.value.length} 条`)
+}
+
+async function batchApprove() {
+  if (!canBatch.value) return
+  const targets = selectedRows.value.filter((row) => row.id != null && row.status === 1)
+  if (targets.length === 0) {
+    ElMessage.warning('请先选择待审核的调课申请')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(`确认通过所选 ${targets.length} 条调课申请？`, '批量通过确认', { type: 'warning' })
+  } catch {
+    return
+  }
+  batchApproving.value = true
+  let success = 0
+  let failed = 0
+  for (const row of targets) {
+    try {
+      await adjustApi.audit(row.id!, { status: 2, remark: '' })
+      success++
+    } catch {
+      failed++
+    }
+  }
+  batchApproving.value = false
+  if (success > 0) ElMessage.success(`已通过 ${success} 条调课申请`)
+  if (failed > 0) ElMessage.warning(`${failed} 条审核失败`)
+  loadData()
+}
 
 /** 默认聚焦"待审核"——审核员进来先看待办，而不是混在历史单据里找 */
 const filters = reactive<{ status: number | null }>({ status: 1 })
@@ -149,6 +226,7 @@ async function loadData() {
     const res = await adjustApi.list(params)
     records.value = res.data?.records || []
     total.value = res.data?.total || 0
+    clear()
     if (filters.status === 1) pendingTotal.value = total.value
     else loadPendingTotal()
   } catch (e) { showError(e, '加载调课申请失败') }

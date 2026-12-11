@@ -4,6 +4,7 @@ import type {
   AffectedLesson,
   Attendance,
   AutoScheduleRequest,
+  BatchOperationResult,
   ClassGroup,
   ClassStudent,
   Classroom,
@@ -12,6 +13,7 @@ import type {
   Enrollment,
   ExamLevel,
   ExamSignup,
+  Homework,
   LeadFollowUpItem,
   LeadInfoItem,
   LeaveDispatchResult,
@@ -60,10 +62,15 @@ export interface StudentPortrait {
 
 /** 学员管理 */
 export const studentApi = {
-  list: (params?: PageParams) => request.get<PageData<Student>>('/edu/students', { params }),
+  /** 列表筛选：keyword / status / classId / teacherId */
+  list: (params?: PageParams & { status?: number; classId?: number; teacherId?: number }) =>
+    request.get<PageData<Student>>('/edu/students', { params }),
   getById: (id: number) => request.get<Student>(`/edu/students/${id}`),
   /** 360° 画像：基本信息 + 家长 + 班级 + 报名/课时/考勤/请假/补课/考级/异动 */
   portrait: (id: number) => request.get<StudentPortrait>(`/edu/students/${id}/portrait`),
+  /** 近 N 个月出勤趋势（默认 6 个月，返回 [{ month, rate }]，rate 为百分比） */
+  attendanceTrend: (id: number, months = 6) =>
+    request.get<Array<Record<string, unknown>>>(`/edu/students/${id}/attendance-trend`, { params: { months } }),
   create: (data: Partial<Student>) => request.post<Student>('/edu/students', data),
   update: (id: number, data: Partial<Student>) => request.put<Student>(`/edu/students/${id}`, data),
   delete: (id: number) => request.delete<void>(`/edu/students/${id}`),
@@ -181,9 +188,86 @@ export const scheduleApi = {
   notifyScope: (id: number) => request.get<NotifyScope>(`/edu/schedules/${id}/notify-scope`),
 }
 
+/** 排课模板 */
+export interface ScheduleTemplateItem {
+  id?: number
+  weekday: number
+  periodId?: number | null
+  periodCount?: number
+  startTime: string
+  endTime: string
+  teacherId: number | null
+  classroomId?: number | null
+  teacherName?: string
+  classroomName?: string
+  periodName?: string
+}
+
+export interface ScheduleTemplate {
+  id?: number
+  templateName: string
+  classId: number | null
+  status?: number
+  remark?: string
+  className?: string
+  courseName?: string
+  itemCount?: number
+  items?: ScheduleTemplateItem[]
+  createTime?: string
+}
+
+export const scheduleTemplateApi = {
+  list: (params?: PageParams & { status?: number }) =>
+    request.get<PageData<ScheduleTemplate>>('/edu/schedule-templates', { params }),
+  getById: (id: number) => request.get<ScheduleTemplate>(`/edu/schedule-templates/${id}`),
+  create: (data: Partial<ScheduleTemplate>) => request.post<ScheduleTemplate>('/edu/schedule-templates', data),
+  update: (id: number, data: Partial<ScheduleTemplate>) => request.put<ScheduleTemplate>(`/edu/schedule-templates/${id}`, data),
+  setStatus: (id: number, status: number) =>
+    request.put<ScheduleTemplate>(`/edu/schedule-templates/${id}/status`, null, { params: { status } }),
+  delete: (id: number) => request.delete<void>(`/edu/schedule-templates/${id}`),
+  generate: (id: number, data: { startDate: string; endDate: string }) =>
+    request.post<{ created: number; skipped: number; conflicts: Array<{ date: string; time: string; reason: string }> }>(
+      `/edu/schedule-templates/${id}/generate`, data),
+}
+
+/** 家长评价 */
+export interface LessonEvaluationRow {
+  id: number
+  evaluationType: number
+  studentId: number
+  studentName?: string
+  lessonId?: number
+  lessonDate?: string
+  className?: string
+  courseId?: number
+  courseName?: string
+  teacherId?: number
+  teacherName?: string
+  rating: number
+  content?: string
+  reply?: string
+  replyTime?: string
+  status: number
+  createTime?: string
+}
+
+export const evaluationApi = {
+  list: (params?: PageParams & {
+    evaluationType?: number
+    rating?: number
+    teacherId?: number
+    courseId?: number
+    status?: number
+    replied?: boolean
+  }) => request.get<PageData<LessonEvaluationRow>>('/edu/evaluations', { params }),
+  reply: (id: number, reply: string) =>
+    request.post<LessonEvaluationRow>(`/edu/evaluations/${id}/reply`, { reply }),
+  setStatus: (id: number, status: number) =>
+    request.put<LessonEvaluationRow>(`/edu/evaluations/${id}/status`, null, { params: { status } }),
+}
+
 /** 课节时段 */
-export const periodApi = {
-  list: () => request.get<Period[]>('/edu/periods'),
+export const periodApi = {  list: () => request.get<Period[]>('/edu/periods'),
   create: (data: Partial<Period>) => request.post<Period>('/edu/periods', data),
   update: (id: number, data: Partial<Period>) => request.put<Period>(`/edu/periods/${id}`, data),
   delete: (id: number) => request.delete<void>(`/edu/periods/${id}`),
@@ -203,6 +287,18 @@ export const teacherApi = {
   /** 办理离职：写离职日 + 停用账号 + 递增 token 版本号 */
   resign: (id: number, leaveDate: string) =>
     request.put<void>(`/edu/teachers/${id}/resign`, { leaveDate }),
+
+  /** 编辑教师公开档案（简介/头像/教龄/学历资质/教学风格/荣誉/是否对外展示） */
+  updateProfile: (id: number, data: {
+    bio?: string | null
+    avatarUrl?: string | null
+    years?: number | null
+    education?: string | null
+    qualification?: string | null
+    style?: string | null
+    honors?: string | null
+    publicVisible?: boolean
+  }) => request.put<TeacherDetail>(`/edu/teachers/${id}/profile`, data),
 
   /** 换任课教师：只改班级与未来课次，返回被改派的课次数 */
   transferTeacher: (classId: number, teacherId: number) =>
@@ -233,6 +329,9 @@ export const classroomApi = {
 export const teachingHubApi = {
   homeworks: (params?: PageParams & { classId?: number; courseId?: number; teacherId?: number }) =>
     request.get<PageData<TeachingHomeworkRow>>('/edu/teaching-hub/homeworks', { params }),
+  /** 布置作业（截止时间 deadline 为 yyyy-MM-dd HH:mm:ss，不得早于当前时间） */
+  createHomework: (data: Partial<Homework>) => request.post<Homework>('/edu/homeworks', data),
+  updateHomework: (id: number, data: Partial<Homework>) => request.put<Homework>(`/edu/homeworks/${id}`, data),
   submissions: (homeworkId: number) =>
     request.get<Array<Record<string, any>>>(`/teacher/homeworks/${homeworkId}/submissions`),
   moments: (params?: PageParams & { classId?: number; teacherId?: number; status?: number }) =>
@@ -251,6 +350,9 @@ export const enrollmentApi = {
   delete: (id: number) => request.delete<void>(`/edu/enrollments/${id}`),
   audit: (id: number, data: { status: number; remark?: string }) =>
     request.put<Enrollment>(`/edu/enrollments/${id}/audit`, null, { params: { status: data.status, remark: data.remark } }),
+  /** 批量通过：部分失败由后端逐条返回原因 */
+  batchApprove: (ids: number[]) =>
+    request.post<BatchOperationResult>('/edu/enrollments/batch-approve', { ids }),
   /** 通过并收款（单事务：审核通过 + 缴费入账，失败整体回滚） */
   approveAndPay: (id: number, data?: { amount?: number; lessonCount?: number; payType?: number; remark?: string }) =>
     request.post<Record<string, any>>(`/edu/enrollments/${id}/approve-and-pay`, data ?? {}),
@@ -259,6 +361,10 @@ export const enrollmentApi = {
     request.post<any>(`/edu/enrollments/${id}/contracts`, data),
   updateContract: (id: number, contractId: number, data: { status?: number; remark?: string }) =>
     request.put<any>(`/edu/enrollments/${id}/contracts/${contractId}`, data),
+  archiveContract: (id: number, contractId: number) =>
+    request.post<any>(`/edu/enrollments/${id}/contracts/${contractId}/archive`),
+  terminateContract: (id: number, contractId: number, data?: { reason?: string }) =>
+    request.post<any>(`/edu/enrollments/${id}/contracts/${contractId}/terminate`, data ?? {}),
   deleteContract: (id: number, contractId: number) =>
     request.delete<void>(`/edu/enrollments/${id}/contracts/${contractId}`),
 }
@@ -285,6 +391,12 @@ export const examApi = {
   /** 颁发/更换电子证书（V16）：{ certificateNo?, certificateFileUrl? }，状态置为已发证并通知家长 */
   issueCertificate: (id: number, data: { certificateNo?: string; certificateFileUrl?: string }) =>
     request.put<ExamSignup>(`/edu/exams/signups/${id}/certificate`, data),
+  /** 批量录成绩：{ items: [{ signupId, score }] } */
+  batchScore: (items: Array<{ signupId: number; score: number }>) =>
+    request.post<BatchOperationResult>('/edu/exams/batch-score', { items }),
+  /** 批量发证：{ signupIds: [] } */
+  batchCertificate: (signupIds: number[]) =>
+    request.post<BatchOperationResult>('/edu/exams/batch-certificate', { signupIds }),
 }
 
 /** 教师请假审批（V22） */

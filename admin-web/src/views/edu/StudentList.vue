@@ -3,12 +3,24 @@
     <div class="page-header">
       <h3>学员管理</h3>
       <div style="display: flex; gap: 8px">
+        <ExportButton url="/export/students" :params="exportParams" label="导出学员" />
         <el-button @click="importVisible = true">批量导入</el-button>
         <el-button type="primary" @click="openDialog(null)">新增学员</el-button>
       </div>
     </div>
-    <div style="margin-bottom:12px;display:flex;gap:8px">
+    <div style="margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap">
       <el-input v-model="keyword" placeholder="搜索姓名/电话/学校/家长" clearable style="width:260px" @keyup.enter="handleSearch" />
+      <el-select v-model="statusFilter" placeholder="全部状态" clearable style="width:120px">
+        <el-option :value="1" label="在读" />
+        <el-option :value="2" label="停课" />
+        <el-option :value="4" label="退班" />
+      </el-select>
+      <el-select v-model="classFilter" placeholder="全部班级" clearable filterable style="width:180px">
+        <el-option v-for="c in classOptions" :key="c.id" :label="c.className" :value="c.id" />
+      </el-select>
+      <el-select v-model="teacherFilter" placeholder="全部教师" clearable filterable style="width:160px">
+        <el-option v-for="t in teacherOptions" :key="t.id" :label="t.realName || t.username" :value="t.id" />
+      </el-select>
       <el-button type="primary" @click="handleSearch">搜索</el-button>
       <el-button @click="resetSearch">重置</el-button>
     </div>
@@ -35,6 +47,27 @@
           </el-tag>
         </template>
       </el-table-column>
+      <el-table-column label="剩余课时" width="90" align="right">
+        <template #default="{ row }">{{ row.remainingLessons ?? '—' }}</template>
+      </el-table-column>
+      <el-table-column label="欠费" width="100" align="right">
+        <template #default="{ row }">
+          <span v-if="Number(row.arrears || 0) > 0" style="color: var(--el-color-danger); font-weight: 600">
+            ¥{{ Number(row.arrears).toFixed(2) }}
+          </span>
+          <span v-else>—</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="最近上课" width="110">
+        <template #default="{ row }">{{ row.lastLessonDate || '—' }}</template>
+      </el-table-column>
+      <el-table-column label="合同状态" width="100">
+        <template #default="{ row }">
+          <el-tag :type="contractMeta(row.contractStatus).type" size="small">
+            {{ contractMeta(row.contractStatus).text }}
+          </el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="操作" width="220" fixed="right">
         <template #default="{ row }">
           <StudentRowActions
@@ -45,6 +78,9 @@
           />
         </template>
       </el-table-column>
+      <template #empty>
+        <EmptyState description="暂无符合条件的学员" action-text="重置筛选" @action="resetSearch" />
+      </template>
     </el-table>
     <el-pagination
       style="margin-top: 16px; justify-content: flex-end"
@@ -199,14 +235,16 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { showError } from '@/utils/error'
-import { studentApi, classApi } from '@/api/edu'
+import { studentApi, classApi, teacherApi } from '@/api/edu'
+import ExportButton from '@/components/ExportButton.vue'
+import EmptyState from '@/components/EmptyState.vue'
 import ImportDialog from './components/ImportDialog.vue'
 import StudentRowActions from './components/StudentRowActions.vue'
-import type { ClassGroup, ParentBinding, Student, UserInfo } from '@/types'
+import type { ClassGroup, ParentBinding, Student, TeacherInfo, UserInfo } from '@/types'
 
 const loading = ref(false)
 const router = useRouter()
@@ -234,6 +272,12 @@ const tableData = ref<Student[]>([])
 const pageNum = ref(1)
 const pageSize = ref(10)
 const total = ref(0)
+// 状态/班级/教师筛选（后端 /edu/students 已支持 status/classId/teacherId）
+const statusFilter = ref<number | undefined>(undefined)
+const classFilter = ref<number | undefined>(undefined)
+const teacherFilter = ref<number | undefined>(undefined)
+const classOptions = ref<ClassGroup[]>([])
+const teacherOptions = ref<TeacherInfo[]>([])
 const dialogVisible = ref(false)
 const bindVisible = ref(false)
 const transferVisible = ref(false)
@@ -264,15 +308,64 @@ async function loadUserOptions() {
 async function loadData() {
   loading.value = true
   try {
-    const res = await studentApi.list({ pageNum: pageNum.value, pageSize: pageSize.value, keyword: keyword.value || undefined, sortField: sortField.value || undefined, sortOrder: sortOrder.value || undefined })
+    const res = await studentApi.list({
+      pageNum: pageNum.value,
+      pageSize: pageSize.value,
+      keyword: keyword.value || undefined,
+      status: statusFilter.value,
+      classId: classFilter.value,
+      teacherId: teacherFilter.value,
+      sortField: sortField.value || undefined,
+      sortOrder: sortOrder.value || undefined,
+    })
     tableData.value = res.data.records
     total.value = res.data.total
   } catch (e) { showError(e, '加载学员列表失败') }
   finally { loading.value = false }
 }
 
+/** 班级/教师筛选下拉：用现有分页接口拉取，单路失败不影响另一路 */
+async function loadFilterOptions() {
+  const [cRes, tRes] = await Promise.allSettled([
+    classApi.list({ pageNum: 1, pageSize: 200 }),
+    teacherApi.list(),
+  ])
+  if (cRes.status === 'fulfilled') classOptions.value = cRes.value.data?.records || []
+  if (tRes.status === 'fulfilled') teacherOptions.value = tRes.value.data || []
+  if (cRes.status === 'rejected' || tRes.status === 'rejected') {
+    ElMessage.warning('部分筛选下拉数据加载失败')
+  }
+}
+
+/** 导出参数：与当前筛选保持一致 */
+const exportParams = computed(() => ({
+  keyword: keyword.value || '',
+  status: statusFilter.value ?? '',
+  classId: classFilter.value ?? '',
+  teacherId: teacherFilter.value ?? '',
+}))
+
+const CONTRACT_STATUS: Record<string, { text: string; type: 'success' | 'warning' | 'danger' | 'info' }> = {
+  SIGNED: { text: '已签署', type: 'success' },
+  PENDING: { text: '待签署', type: 'warning' },
+  TERMINATED: { text: '已终止', type: 'danger' },
+  NONE: { text: '无合同', type: 'info' },
+}
+function contractMeta(status?: string | null) {
+  return CONTRACT_STATUS[status || 'NONE'] || CONTRACT_STATUS.NONE
+}
+
 function handleSearch() { pageNum.value = 1; loadData() }
-function resetSearch() { keyword.value = ''; sortField.value = ''; sortOrder.value = ''; pageNum.value = 1; loadData() }
+function resetSearch() {
+  keyword.value = ''
+  statusFilter.value = undefined
+  classFilter.value = undefined
+  teacherFilter.value = undefined
+  sortField.value = ''
+  sortOrder.value = ''
+  pageNum.value = 1
+  loadData()
+}
 function handleSortChange({ prop, order }: { prop: string; order: string | null }) {
   sortField.value = order ? prop : ''
   sortOrder.value = order === 'ascending' ? 'asc' : order === 'descending' ? 'desc' : ''
@@ -457,7 +550,7 @@ async function handleWithdraw(row: Student) {
   } catch (e) { showError(e, '退班操作失败') }
 }
 
-onMounted(loadData)
+onMounted(() => { loadData(); loadFilterOptions() })
 </script>
 
 <style scoped>

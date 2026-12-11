@@ -1,5 +1,6 @@
 import request from './request'
 import type {
+  BatchOperationResult,
   CoursePackageItem,
   LessonAccount,
   LessonAdjustPayload,
@@ -118,6 +119,12 @@ export const salaryApi = {
     }>>('/finance/salaries/attendance-gaps', { params }),
   confirm: (id: number) => request.put<TeacherSalary>(`/finance/salaries/${id}/confirm`),
   pay: (id: number) => request.put<TeacherSalary>(`/finance/salaries/${id}/pay`),
+  /** 批量确认（仅待确认可确认，逐条返回失败原因） */
+  batchConfirm: (ids: number[]) =>
+    request.post<BatchOperationResult>('/finance/salaries/batch-confirm', { ids }),
+  /** 批量发放（仅已确认可发放） */
+  batchPay: (ids: number[]) =>
+    request.post<BatchOperationResult>('/finance/salaries/batch-pay', { ids }),
   void: (id: number) => request.put<TeacherSalary>(`/finance/salaries/${id}/void`),
   rules: (params?: PageParams) => request.get<PageData<SalaryRule>>('/finance/salaries/rules', { params }),
   createRule: (data: Partial<SalaryRule>) => request.post<SalaryRule>('/finance/salaries/rules', data),

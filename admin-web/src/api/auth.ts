@@ -80,6 +80,9 @@ export const menuApi = {
   create: (data: Partial<MenuItem>) => request.post<MenuItem>('/admin/menus', data),
   update: (id: number, data: Partial<MenuItem>) => request.put<MenuItem>(`/admin/menus/${id}`, data),
   delete: (id: number) => request.delete<void>(`/admin/menus/${id}`),
+  /** 同级菜单拖拽排序：{ items: [{ id, sortOrder }] } */
+  reorder: (items: Array<{ id: number; sortOrder: number }>) =>
+    request.put<void>('/admin/menus/reorder', { items }),
 }
 
 /** 机构配置 */

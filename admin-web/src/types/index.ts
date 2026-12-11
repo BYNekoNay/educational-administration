@@ -43,6 +43,14 @@ export interface Student {
   status?: number
   parentName?: string | null
   createTime?: string
+  /** 剩余课时合计（列表聚合） */
+  remainingLessons?: number | null
+  /** 欠费金额合计（列表聚合） */
+  arrears?: number | null
+  /** 最近上课日期（yyyy-MM-dd） */
+  lastLessonDate?: string | null
+  /** 合同状态：SIGNED / PENDING / TERMINATED / NONE */
+  contractStatus?: 'SIGNED' | 'PENDING' | 'TERMINATED' | 'NONE' | string | null
 }
 
 export interface Course {
@@ -61,6 +69,8 @@ export interface ClassGroup {
   courseId: number | null
   className: string
   teacherId: number | null
+  /** 1=1对1，2=小班，3=大班 */
+  classType?: number
   maxStudentCount?: number | null
   startDate?: string | null
   status?: number
@@ -89,6 +99,8 @@ export interface Enrollment {
   classId?: number | null
   /** 1=待审核，2=待缴费，3=已完成，4=已拒绝，5=已失效，6=已退费 */
   status?: number
+  /** 合同状态（非持久化，列表查询填充）：SIGNED/PENDING/TERMINATED/NONE，未知值前端兜底 */
+  contractStatus?: string | null
   auditorId?: number | null
   auditRemark?: string | null
   holdExpireTime?: string | null
@@ -282,6 +294,8 @@ export interface Homework {
   teacherId?: number | null
   content?: string | null
   attachmentUrl?: string | null
+  /** 作业截止时间（V37，yyyy-MM-dd HH:mm:ss） */
+  deadline?: string | null
   createTime?: string
 }
 
@@ -351,6 +365,15 @@ export interface TeacherListItem {
   statusLabel?: string
   /** success / warning / danger / info */
   statusType?: string
+  /** 1-对外展示，0-不展示 */
+  teacherPublic?: number | null
+  teacherBio?: string | null
+  teacherAvatarUrl?: string | null
+  teacherYears?: number | null
+  teacherEducation?: string | null
+  teacherQualification?: string | null
+  teacherStyle?: string | null
+  teacherHonors?: string | null
   specialtyCourseIds?: number[]
   specialties?: Course[]
 }
@@ -393,6 +416,24 @@ export interface SalaryAdjustment {
   reason: string
   operatorId?: number
   createTime?: string
+}
+
+/** 批量操作失败明细（报名批量通过 / 薪资批量确认/发放等共用） */
+export interface BatchFailureItem {
+  id?: number
+  message?: string
+  teacherId?: number
+  teacherName?: string
+  reason?: string
+}
+
+/** 批量操作结果统计（successCount 成功，failCount 失败；兼容 failedCount/errors 旧命名） */
+export interface BatchOperationResult {
+  successCount?: number
+  failCount?: number
+  failedCount?: number
+  failures?: BatchFailureItem[]
+  errors?: BatchFailureItem[]
 }
 
 /** 批量结算结果 */
@@ -538,6 +579,8 @@ export interface TeachingHomeworkRow {
   teacherName?: string
   content?: string
   attachmentUrl?: string | null
+  /** 作业截止时间（V37） */
+  deadline?: string | null
   createTime?: string
   expectedCount?: number
   submittedCount?: number

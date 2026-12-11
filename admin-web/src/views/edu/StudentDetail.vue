@@ -6,9 +6,19 @@
         <h3 class="title">{{ p?.student?.name || '学员详情' }}</h3>
         <el-tag v-if="p?.student" :type="statusType(p.student.status)" size="small">{{ statusText(p.student.status) }}</el-tag>
       </div>
+      <el-button v-if="p" type="primary" size="small" @click="exportArchive">导出档案</el-button>
     </div>
 
     <template v-if="p">
+      <!-- 出勤趋势（近 6 个月） -->
+      <el-card shadow="never" class="block">
+        <template #header>
+          <span class="card-title">出勤趋势（近 6 个月）</span>
+        </template>
+        <div v-if="!trendLoading && trend.length === 0" class="trend-empty">近 6 个月暂无考勤数据</div>
+        <div ref="trendChartRef" class="trend-chart" v-show="trend.length > 0" v-loading="trendLoading"></div>
+      </el-card>
+
       <!-- 基本信息 -->
       <el-card shadow="never" class="block">
         <el-descriptions :column="4" border size="small">
@@ -192,16 +202,131 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import * as echarts from 'echarts/core'
+import { BarChart } from 'echarts/charts'
+import { GridComponent, TooltipComponent } from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
 import { studentApi, type StudentPortrait } from '@/api/edu'
 import { showError } from '@/utils/error'
+
+// 按需注册：复用看板已引入的 echarts 模块，不新增依赖
+echarts.use([BarChart, GridComponent, TooltipComponent, CanvasRenderer])
 
 const route = useRoute()
 const router = useRouter()
 const loading = ref(false)
 const p = ref<StudentPortrait | null>(null)
 const activeTab = ref('enrollment')
+
+// ---- 出勤趋势（近 6 个月）----
+const trendChartRef = ref<HTMLElement>()
+const trendLoading = ref(false)
+const trend = ref<Array<{ month: string; rate: number }>>([])
+let trendChart: echarts.ECharts | null = null
+
+/** 兼容后端可能返回 rate（0-1 比例或 0-100 百分比）与 attendanceRate 两种字段 */
+function normalizeTrend(data: Array<Record<string, unknown>>): Array<{ month: string; rate: number }> {
+  const list = (data || []).map((item) => {
+    const raw = Number(item.rate ?? item.attendanceRate ?? item.value ?? 0)
+    return {
+      month: String(item.month ?? item.period ?? ''),
+      value: Number.isFinite(raw) ? raw : 0,
+    }
+  })
+  // 全部取值都不超过 1 时按比例处理，否则按百分比处理，避免把 1% 误放大成 100%
+  const asRatio = list.length > 0 && list.every(d => d.value <= 1)
+  return list.map(d => ({
+    month: d.month,
+    rate: Math.round((asRatio ? d.value * 100 : d.value) * 10) / 10,
+  }))
+}
+
+function renderTrend() {
+  if (!trendChartRef.value || !trend.value.length) return
+  trendChart?.dispose()
+  trendChart = echarts.init(trendChartRef.value)
+  trendChart.setOption({
+    tooltip: { trigger: 'axis', formatter: '{b}: {c}%' },
+    grid: { left: 40, right: 16, top: 24, bottom: 28 },
+    xAxis: { type: 'category', data: trend.value.map(d => d.month) },
+    yAxis: { type: 'value', name: '%', max: 100, min: 0 },
+    series: [{
+      type: 'bar',
+      data: trend.value.map(d => d.rate),
+      barMaxWidth: 36,
+      itemStyle: { color: '#0E7490', borderRadius: [4, 4, 0, 0] },
+      label: { show: true, position: 'top', formatter: '{c}%' },
+    }],
+  })
+}
+
+async function loadTrend() {
+  trendLoading.value = true
+  try {
+    const res = await studentApi.attendanceTrend(studentId, 6)
+    trend.value = normalizeTrend((res.data as Array<Record<string, unknown>>) || [])
+    await nextTick()
+    renderTrend()
+  } catch (e) {
+    // 老后端未提供该接口时降级为空趋势，不打断详情主体
+    trend.value = []
+    console.warn('出勤趋势加载失败', e)
+  } finally {
+    trendLoading.value = false
+  }
+}
+
+/** 导出档案：复用当前详情数据生成打印视图（浏览器可直接打印或另存为 PDF） */
+function esc(v: unknown): string {
+  return String(v ?? '-').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] as string))
+}
+function exportArchive() {
+  const data = p.value
+  if (!data) return
+  const win = window.open('', '_blank', 'width=960,height=1000')
+  if (!win) {
+    ElMessage.warning('浏览器拦截了打印窗口，请允许弹出窗口后重试')
+    return
+  }
+  const s = data.student
+  const parents = (data.parents || []).map(pa => `${esc(pa.realName || pa.username)}${pa.relation ? `（${esc(pa.relation)}）` : ''}`).join('、') || '未绑定'
+  const classes = (data.classes || []).map(c => `${esc(c.courseName)} · ${esc(c.className)}`).join('、') || '暂无在读班级'
+  const accounts = (data.lessonAccounts || []).map(a => `<tr><td>${esc(a.courseName)}</td><td>${esc(a.totalLessons)}</td><td>${esc(a.remainingLessons)}</td><td>${esc(a.expireDate)}</td></tr>`).join('')
+  const enrollments = (data.enrollments || []).slice(0, 20).map(e => `<tr><td>${esc(e.courseName)}</td><td>${esc(e.className)}</td><td>${esc(enrollStatusText(e.status))}</td><td>${esc(e.createTime)}</td></tr>`).join('')
+  win.document.write(`<!DOCTYPE html><html><head><title>学员档案 - ${esc(s.name)}</title>
+    <style>
+      body { font-family: 'Microsoft YaHei', sans-serif; margin: 28px; color: #2D2A26; }
+      h1 { font-size: 22px; margin: 0 0 6px; }
+      .meta { color: #8C7E74; font-size: 13px; margin-bottom: 18px; }
+      h2 { font-size: 15px; margin: 20px 0 8px; border-left: 4px solid #0E7490; padding-left: 8px; }
+      table { width: 100%; border-collapse: collapse; }
+      th, td { border: 1px solid #E8E0DA; padding: 6px 8px; font-size: 13px; text-align: left; }
+      th { background: #F7F3EE; color: #8C7E74; font-weight: 400; }
+    </style></head><body>
+    <h1>${esc(s.name)} · 学员档案</h1>
+    <div class="meta">导出时间：${esc(new Date().toLocaleString('zh-CN'))}</div>
+    <h2>基本信息</h2>
+    <table>
+      <tr><th>姓名</th><td>${esc(s.name)}</td><th>性别</th><td>${s.gender === 1 ? '男' : s.gender === 2 ? '女' : '-'}</td></tr>
+      <tr><th>出生日期</th><td>${esc(s.birthday)}</td><th>学校</th><td>${esc(s.school)}</td></tr>
+      <tr><th>联系电话</th><td>${esc(s.contactPhone)}</td><th>状态</th><td>${esc(statusText(s.status))}</td></tr>
+      <tr><th>绑定家长</th><td colspan="3">${parents}</td></tr>
+      <tr><th>在读班级</th><td colspan="3">${classes}</td></tr>
+    </table>
+    <h2>课时账户</h2>
+    <table><tr><th>课程</th><th>总课时</th><th>剩余课时</th><th>有效期至</th></tr>${accounts || '<tr><td colspan="4">暂无课时账户</td></tr>'}</table>
+    <h2>报名记录</h2>
+    <table><tr><th>课程</th><th>班级</th><th>状态</th><th>申请时间</th></tr>${enrollments || '<tr><td colspan="4">暂无报名记录</td></tr>'}</table>
+    </body></html>`)
+  win.document.close()
+  win.focus()
+  win.print()
+}
+
+function handleResize() { trendChart?.resize() }
 
 const studentId = Number(route.params.id)
 
@@ -292,6 +417,7 @@ async function load() {
   try {
     const res = await studentApi.portrait(studentId)
     p.value = res.data
+    await loadTrend()
   } catch (e) {
     showError(e, '加载学员详情失败')
   } finally {
@@ -299,13 +425,26 @@ async function load() {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  window.addEventListener('resize', handleResize)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', handleResize)
+  trendChart?.dispose()
+  trendChart = null
+})
 </script>
 
 <style scoped>
 .block { margin-top: 12px; }
 .header-left { display: flex; align-items: center; gap: 12px; }
 .title { margin: 0; }
+.page-header { display: flex; align-items: center; justify-content: space-between; }
+.card-title { font-size: 14px; font-weight: 600; }
+.trend-chart { width: 100%; height: 240px; }
+.trend-empty { padding: 48px 0; text-align: center; color: #909399; font-size: 13px; }
 .rel-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
 .rel-label { color: #909399; font-size: 13px; }
 .rel-tag { margin-right: 4px; }

@@ -2,10 +2,23 @@
   <div>
     <div class="page-header">
       <h3>班级管理</h3>
-      <el-button type="primary" @click="openDialog(null)">新增班级</el-button>
+      <div style="display:flex;gap:8px">
+        <ExportButton url="/export/classes" :params="exportParams" label="导出班级" />
+        <el-button type="primary" @click="openDialog(null)">新增班级</el-button>
+      </div>
     </div>
-    <div style="margin-bottom:12px;display:flex;gap:8px">
+    <div style="margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
       <el-input v-model="keyword" placeholder="搜索班级/课程/教师" clearable style="width:240px" @keyup.enter="handleSearch" />
+      <el-select v-model="courseFilter" placeholder="全部课程" clearable filterable style="width:160px" @change="handleSearch">
+        <el-option v-for="c in courses" :key="c.id" :label="c.name" :value="c.id" />
+      </el-select>
+      <el-select v-model="teacherFilter" placeholder="全部教师" clearable filterable style="width:150px" @change="handleSearch">
+        <el-option v-for="t in teachers" :key="t.id" :label="t.realName || t.username" :value="t.id" />
+      </el-select>
+      <el-select v-model="statusFilter" placeholder="全部状态" clearable style="width:120px" @change="handleSearch">
+        <el-option :value="1" label="启用" />
+        <el-option :value="0" label="停用" />
+      </el-select>
       <el-button type="primary" @click="handleSearch">搜索</el-button>
       <el-button @click="resetSearch">重置</el-button>
     </div>
@@ -15,6 +28,13 @@
       <el-table-column prop="className" label="班级名称" />
       <el-table-column prop="courseName" label="课程" min-width="120" />
       <el-table-column prop="teacherName" label="教师" min-width="100" />
+      <el-table-column label="班型" width="90">
+        <template #default="{ row }">
+          <el-tag size="small" :type="row.classType === 1 ? 'warning' : (row.classType === 3 ? 'info' : 'success')">
+            {{ classTypeText(row.classType) }}
+          </el-tag>
+        </template>
+      </el-table-column>
       <el-table-column prop="maxStudentCount" label="最大人数" width="80" />
       <el-table-column label="当前人数" width="100">
         <template #default="{ row }">
@@ -44,6 +64,9 @@
           </div>
         </template>
       </el-table-column>
+      <template #empty>
+        <EmptyState description="暂无符合条件的班级" action-text="重置筛选" @action="resetSearch" />
+      </template>
     </el-table>
     <el-pagination
       style="margin-top: 16px; justify-content: flex-end"
@@ -76,7 +99,19 @@
             </el-option>
           </el-select>
         </el-form-item>
-        <el-form-item label="最大人数"><el-input-number v-model="form.maxStudentCount" :min="1" /></el-form-item>
+        <el-form-item label="班型">
+          <el-select v-model="form.classType" style="width:100%" @change="onClassTypeChange">
+            <el-option :value="1" label="1对1（容量固定 1 人）" />
+            <el-option :value="2" label="小班" />
+            <el-option :value="3" label="大班" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="最大人数" v-if="form.classType !== 1">
+          <el-input-number v-model="form.maxStudentCount" :min="1" />
+        </el-form-item>
+        <el-form-item label="最大人数" v-else>
+          <span style="color:#909399">1对1班型容量固定为 1 人</span>
+        </el-form-item>
         <el-form-item label="开课日期">
           <el-date-picker v-model="form.startDate" type="date" placeholder="选择开课日期" value-format="YYYY-MM-DD" style="width:100%" />
         </el-form-item>
@@ -174,13 +209,18 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { showError } from '@/utils/error'
 import { classApi, studentApi, courseApi, teacherApi } from '@/api/edu'
+import ExportButton from '@/components/ExportButton.vue'
+import EmptyState from '@/components/EmptyState.vue'
 import type { ClassGroup, ClassStudent, Course, Student, TeacherInfo } from '@/types'
 
 const keyword = ref('')
+const courseFilter = ref<number | undefined>(undefined)
+const teacherFilter = ref<number | undefined>(undefined)
+const statusFilter = ref<number | undefined>(undefined)
 const loading = ref(false)
 const saving = ref(false)
 const adding = ref(false)
@@ -203,7 +243,7 @@ const teachers = ref<TeacherInfo[]>([])
 const targetClassId = ref<number | null>(null)
 const transferringStudentId = ref<number | null>(null)
 const transferringStudentName = ref<string>('')
-const form = reactive<Partial<ClassGroup>>({ className: '', courseId: null, teacherId: null, maxStudentCount: 15, startDate: '', status: 1 })
+const form = reactive<Partial<ClassGroup>>({ className: '', courseId: null, teacherId: null, classType: 2, maxStudentCount: 15, startDate: '', status: 1 })
 const addForm = reactive({ studentId: null as number | null })
 const studentOptions = ref<Student[]>([])
 const studentSearchLoading = ref(false)
@@ -212,20 +252,50 @@ let studentSearchTimer: number | null = null
 async function loadData() {
   loading.value = true
   try {
-    // keyword 目前被后端 pageClassGroups 丢弃（第八轮待办：后端补关键字过滤），保留传参以便后端支持后自动生效
-    const res = await classApi.list({ pageNum: pageNum.value, pageSize: pageSize.value, keyword: keyword.value || undefined })
+    const res = await classApi.list({
+      pageNum: pageNum.value,
+      pageSize: pageSize.value,
+      keyword: keyword.value || undefined,
+      courseId: courseFilter.value,
+      teacherId: teacherFilter.value,
+      status: statusFilter.value,
+    })
     tableData.value = res.data.records
     total.value = res.data.total
   } catch (e) { showError(e, '加载班级列表失败') }
   finally { loading.value = false }
 }
 
+/** 导出参数：与当前筛选保持一致 */
+const exportParams = computed(() => ({
+  keyword: keyword.value || '',
+  courseId: courseFilter.value ?? '',
+  teacherId: teacherFilter.value ?? '',
+  status: statusFilter.value ?? '',
+}))
+
 function handleSearch() { pageNum.value = 1; loadData() }
-function resetSearch() { keyword.value = ''; pageNum.value = 1; loadData() }
+function resetSearch() {
+  keyword.value = ''
+  courseFilter.value = undefined
+  teacherFilter.value = undefined
+  statusFilter.value = undefined
+  pageNum.value = 1
+  loadData()
+}
 
 function formatTime(t: string | undefined | null) {
   if (!t) return '-'
   return String(t).replace('T', ' ').substring(0, 16)
+}
+
+function classTypeText(classType?: number) {
+  return { 1: '1对1', 2: '小班', 3: '大班' }[classType || 2] || '小班'
+}
+
+function onClassTypeChange(value: number) {
+  if (value === 1) form.maxStudentCount = 1
+  else if (!form.maxStudentCount || form.maxStudentCount <= 1) form.maxStudentCount = 15
 }
 
 async function loadOptions() {
@@ -244,7 +314,7 @@ async function openDialog(row: ClassGroup | null) {
   isEdit.value = !!row
   await loadOptions()
   if (row) Object.assign(form, row)
-  else Object.assign(form, { className: '', courseId: null, teacherId: null, maxStudentCount: 15, startDate: '', status: 1 })
+  else Object.assign(form, { className: '', courseId: null, teacherId: null, classType: 2, maxStudentCount: 15, startDate: '', status: 1 })
   dialogVisible.value = true
 }
 
@@ -366,5 +436,5 @@ async function confirmTransfer() {
   } catch (e) { showError(e, '转班失败') } finally { transferring.value = false }
 }
 
-onMounted(loadData)
+onMounted(() => { loadData(); loadOptions() })
 </script>

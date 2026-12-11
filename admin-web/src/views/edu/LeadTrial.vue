@@ -23,7 +23,21 @@
           <el-button @click="resetLeadFilters">重置</el-button>
           <el-button type="primary" style="margin-left: auto" @click="showLeadDialog(null)">新增线索</el-button>
         </div>
-        <el-table :data="leads" v-loading="leadsLoading" border stripe>
+        <BatchActionBar :count="selectedLeadCount" @clear="clearLeadSelection">
+          <template v-if="canBatch">
+            <el-button type="primary" size="small" @click="exportSelectedLeads">导出选中</el-button>
+          </template>
+        </BatchActionBar>
+        <el-table
+          :ref="setLeadTableRef"
+          :data="leads"
+          row-key="id"
+          v-loading="leadsLoading"
+          border
+          stripe
+          @selection-change="handleLeadSelectionChange"
+        >
+          <el-table-column type="selection" width="44" />
           <el-table-column prop="id" label="ID" width="60" />
           <el-table-column prop="studentName" label="学员" width="90" />
           <el-table-column prop="parentName" label="家长" width="90" />
@@ -83,7 +97,21 @@
           <el-button type="primary" @click="loadTrials">搜索</el-button>
           <el-button style="margin-left: auto" @click="showTrialDialog">新增预约</el-button>
         </div>
-        <el-table :data="trials" v-loading="trialsLoading" border stripe>
+        <BatchActionBar :count="selectedTrialCount" @clear="clearTrialSelection">
+          <template v-if="canBatch">
+            <el-button type="primary" size="small" @click="exportSelectedTrials">导出选中</el-button>
+          </template>
+        </BatchActionBar>
+        <el-table
+          :ref="setTrialTableRef"
+          :data="trials"
+          row-key="id"
+          v-loading="trialsLoading"
+          border
+          stripe
+          @selection-change="handleTrialSelectionChange"
+        >
+          <el-table-column type="selection" width="44" />
           <el-table-column prop="id" label="ID" width="60" />
           <el-table-column prop="studentName" label="学员" width="90" />
           <el-table-column prop="parentName" label="家长" width="90" />
@@ -278,14 +306,76 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted, watch } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { leadApi, trialApi, courseApi, scheduleApi, classApi } from '@/api/edu'
 import { showError } from '@/utils/error'
+import { useAuthStore } from '@/stores/auth'
+import BatchActionBar from '@/components/BatchActionBar.vue'
+import { useTableSelection } from '@/composables/useTableSelection'
+import { exportCsv } from '@/utils/csv'
 import type { ClassGroup, Course, LeadFollowUpItem, LeadInfoItem, ScheduleLesson, ScheduleQueryParams, TrialBookingItem } from '@/types'
 
 const activeTab = ref('leads')
+
+// ---- 批量选择（无批量写接口，仅提供选中导出） ----
+const canBatch = computed(() => {
+  try { return useAuthStore().hasPermission('menu:lead-trial') } catch { return false }
+})
+const {
+  selectedRows: selectedLeads,
+  selectedCount: selectedLeadCount,
+  handleSelectionChange: handleLeadSelectionChange,
+  setTableRef: setLeadTableRef,
+  clear: clearLeadSelection,
+} = useTableSelection<LeadInfoItem>()
+const {
+  selectedRows: selectedTrials,
+  selectedCount: selectedTrialCount,
+  handleSelectionChange: handleTrialSelectionChange,
+  setTableRef: setTrialTableRef,
+  clear: clearTrialSelection,
+} = useTableSelection<TrialBookingItem>()
+
+function exportSelectedLeads() {
+  if (!canBatch.value) return
+  if (selectedLeads.value.length === 0) {
+    ElMessage.warning('请先选择要导出的线索')
+    return
+  }
+  exportCsv(`潜客线索_${new Date().toISOString().slice(0, 10)}.csv`, selectedLeads.value, [
+    { label: 'ID', value: (r) => r.id },
+    { label: '学员', value: (r) => r.studentName },
+    { label: '家长', value: (r) => r.parentName },
+    { label: '电话', value: (r) => r.parentPhone },
+    { label: '意向课程', value: (r) => r.courseName },
+    { label: '来源', value: (r) => channelText(r.sourceChannel) },
+    { label: '状态', value: (r) => leadStatusText(r.status) },
+    { label: '顾问', value: (r) => r.advisorName },
+    { label: '下次跟进', value: (r) => fmtTime(r.nextFollowUpAt) },
+  ])
+  ElMessage.success(`已导出 ${selectedLeads.value.length} 条`)
+}
+
+function exportSelectedTrials() {
+  if (!canBatch.value) return
+  if (selectedTrials.value.length === 0) {
+    ElMessage.warning('请先选择要导出的试听预约')
+    return
+  }
+  exportCsv(`试听预约_${new Date().toISOString().slice(0, 10)}.csv`, selectedTrials.value, [
+    { label: 'ID', value: (r) => r.id },
+    { label: '学员', value: (r) => r.studentName },
+    { label: '家长', value: (r) => r.parentName },
+    { label: '电话', value: (r) => r.parentPhone },
+    { label: '试听课程', value: (r) => courseNameOf(r.courseId) },
+    { label: '期望日期', value: (r) => r.preferredDate },
+    { label: '状态', value: (r) => trialStatusText(r.status) },
+    { label: '试听反馈', value: (r) => r.feedback },
+  ])
+  ElMessage.success(`已导出 ${selectedTrials.value.length} 条`)
+}
 
 // ---- 通用 ----
 const courseList = ref<Course[]>([])
@@ -340,6 +430,7 @@ async function loadLeads() {
     })
     leads.value = res.data.records
     leadTotal.value = res.data.total
+    clearLeadSelection()
   } catch (e) { showError(e, '线索加载失败') }
   finally { leadsLoading.value = false }
 }
@@ -523,6 +614,7 @@ async function loadTrials() {
     })
     trials.value = res.data.records
     trialTotal.value = res.data.total
+    clearTrialSelection()
   } catch (e) { showError(e, '试听预约加载失败') }
   finally { trialsLoading.value = false }
 }

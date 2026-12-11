@@ -2,6 +2,7 @@
   <div>
     <div class="page-header">
       <h3>排课管理</h3>
+      <ExportButton url="/export/schedules" :params="exportParams" label="导出课表" />
     </div>
 
     <el-tabs v-model="activeTab">
@@ -12,8 +13,30 @@
           <el-button @click="importVisible = true">批量导入</el-button>
           <el-button type="primary" @click="openDialog(null)">新增课次</el-button>
         </div>
-    <div style="margin-bottom:12px;display:flex;gap:8px">
-      <el-input v-model="keyword" placeholder="搜索班级/教师/教室" clearable style="width:240px" @keyup.enter="handleSearch" />
+    <div style="margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <el-input v-model="keyword" placeholder="搜索班级/教师/教室" clearable style="width:220px" @keyup.enter="handleSearch" />
+      <el-date-picker
+        v-model="dateRange"
+        type="daterange"
+        value-format="YYYY-MM-DD"
+        range-separator="至"
+        start-placeholder="开始日期"
+        end-placeholder="结束日期"
+        style="width:260px"
+        @change="handleSearch"
+      />
+      <el-select v-model="teacherFilter" placeholder="全部教师" clearable filterable style="width:150px" @change="handleSearch">
+        <el-option v-for="t in teacherList" :key="t.id" :label="t.realName || t.username" :value="t.id" />
+      </el-select>
+      <el-select v-model="classFilter" placeholder="全部班级" clearable filterable style="width:170px" @change="handleSearch">
+        <el-option v-for="c in classList" :key="c.id" :label="c.className" :value="c.id" />
+      </el-select>
+      <el-select v-model="statusFilter" placeholder="全部状态" clearable style="width:120px" @change="handleSearch">
+        <el-option :value="1" label="待上课" />
+        <el-option :value="2" label="已完成" />
+        <el-option :value="3" label="已取消" />
+        <el-option :value="4" label="已调课" />
+      </el-select>
       <el-button type="primary" @click="handleSearch">搜索</el-button>
       <el-button @click="resetSearch">重置</el-button>
     </div>
@@ -62,6 +85,9 @@
           </div>
         </template>
       </el-table-column>
+      <template #empty>
+        <EmptyState description="暂无符合条件的课次" action-text="重置筛选" @action="resetSearch" />
+      </template>
     </el-table>
     <el-pagination v-if="total > 0"
       style="margin-top:16px;justify-content:flex-end"
@@ -228,6 +254,8 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { showError } from '@/utils/error'
 import { scheduleApi, classApi, teacherApi, classroomApi, periodApi } from '@/api/edu'
+import ExportButton from '@/components/ExportButton.vue'
+import EmptyState from '@/components/EmptyState.vue'
 import ImportDialog from './components/ImportDialog.vue'
 import type { ClassGroup, Classroom, Period, ScheduleLesson, TeacherInfo } from '@/types'
 
@@ -242,6 +270,11 @@ const canEditPeriod = (() => {
 
 const loading = ref(false), saving = ref(false), batching = ref(false), autoScheduling = ref(false)
 const keyword = ref(''), sortField = ref(''), sortOrder = ref('')
+// 日期区间 / 教师 / 班级 / 状态筛选（后端 /edu/schedules 已支持 dateFrom/dateTo/teacherId/classId/status）
+const dateRange = ref<string[] | null>([])
+const teacherFilter = ref<number | undefined>(undefined)
+const classFilter = ref<number | undefined>(undefined)
+const statusFilter = ref<number | undefined>(undefined)
 const tableData = ref<ScheduleLesson[]>([]), pageNum = ref(1), pageSize = ref(10), total = ref(0)
 /** 本页已被代课子课次指向的旧课次（status=4 默认弱化展示，避免与代课新课次混淆） */
 const replacedLessonIds = computed(() =>
@@ -307,15 +340,46 @@ async function loadOptions() {
 async function loadData() {
   loading.value = true
   try {
-    const r = await scheduleApi.list({ pageNum: pageNum.value, pageSize: pageSize.value, keyword: keyword.value || undefined, sortField: sortField.value || undefined, sortOrder: sortOrder.value || undefined })
+    const r = await scheduleApi.list({
+      pageNum: pageNum.value,
+      pageSize: pageSize.value,
+      keyword: keyword.value || undefined,
+      dateFrom: dateRange.value?.[0] || undefined,
+      dateTo: dateRange.value?.[1] || undefined,
+      teacherId: teacherFilter.value,
+      classId: classFilter.value,
+      status: statusFilter.value,
+      sortField: sortField.value || undefined,
+      sortOrder: sortOrder.value || undefined,
+    })
     tableData.value = r.data?.records || []; total.value = r.data?.total || 0
   } catch (e) {
     showError(e, '加载课次失败')
   } finally { loading.value = false }
 }
 
+/** 导出参数：与当前筛选保持一致 */
+const exportParams = computed(() => ({
+  keyword: keyword.value || '',
+  dateFrom: dateRange.value?.[0] || '',
+  dateTo: dateRange.value?.[1] || '',
+  teacherId: teacherFilter.value ?? '',
+  classId: classFilter.value ?? '',
+  status: statusFilter.value ?? '',
+}))
+
 function handleSearch() { pageNum.value = 1; loadData() }
-function resetSearch() { keyword.value = ''; sortField.value = ''; sortOrder.value = ''; pageNum.value = 1; loadData() }
+function resetSearch() {
+  keyword.value = ''
+  dateRange.value = []
+  teacherFilter.value = undefined
+  classFilter.value = undefined
+  statusFilter.value = undefined
+  sortField.value = ''
+  sortOrder.value = ''
+  pageNum.value = 1
+  loadData()
+}
 function handleSortChange({ prop, order }: { prop: string; order: string | null }) {
   sortField.value = order ? prop : ''
   sortOrder.value = order === 'ascending' ? 'asc' : order === 'descending' ? 'desc' : ''

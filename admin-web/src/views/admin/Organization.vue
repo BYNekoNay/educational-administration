@@ -8,13 +8,13 @@
             <el-form-item label="机构名称" prop="orgName">
               <el-input v-model="form.orgName" placeholder="请输入机构名称" :disabled="!canSave" />
             </el-form-item>
-            <el-form-item label="校区">
+            <el-form-item label="校区" prop="campus">
               <el-input v-model="form.campus" placeholder="请输入校区" :disabled="!canSave" />
             </el-form-item>
-            <el-form-item label="联系电话">
+            <el-form-item label="联系电话" prop="contactPhone">
               <el-input v-model="form.contactPhone" placeholder="请输入联系电话" :disabled="!canSave" />
             </el-form-item>
-            <el-form-item label="地址">
+            <el-form-item label="地址" prop="address">
               <el-input v-model="form.address" placeholder="请输入地址" :disabled="!canSave" />
             </el-form-item>
             <el-form-item>
@@ -106,8 +106,13 @@ const rules = {
     { required: true, message: '请输入机构名称', trigger: 'blur' },
     { max: 50, message: '机构名称不超过 50 个字符', trigger: 'blur' },
   ],
+  campus: [{ max: 50, message: '校区名称不超过 50 个字符', trigger: 'blur' }],
   // 空值放行，填了必须是合法电话格式
-  contactPhone: [{ pattern: /^$|^[\d\-+() ]{6,20}$/, message: '请输入正确的联系电话', trigger: 'blur' }],
+  contactPhone: [
+    { max: 20, message: '联系电话不超过 20 个字符', trigger: 'blur' },
+    { pattern: /^$|^[\d\-+() ]{6,20}$/, message: '请输入正确的联系电话', trigger: 'blur' },
+  ],
+  address: [{ max: 200, message: '地址不超过 200 个字符', trigger: 'blur' }],
 }
 
 const configs = ref<SysConfigItem[]>([])
@@ -137,7 +142,7 @@ async function loadData() {
 
 async function handleSave() {
   const valid = await formRef.value?.validate().catch(() => false)
-  if (!valid) { ElMessage.warning('请检查机构名称与联系电话'); return }
+  if (!valid) { ElMessage.warning('请检查机构名称、电话与地址等字段'); return }
   saving.value = true
   try {
     await organizationApi.update({

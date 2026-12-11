@@ -9,7 +9,23 @@
       <el-button type="primary" @click="handleSearch">搜索</el-button>
       <el-button @click="resetSearch">重置</el-button>
     </div>
-    <el-table :data="tableData" v-loading="loading" border stripe @sort-change="handleSortChange">
+    <BatchActionBar :count="selectedCount" @clear="clear">
+      <template v-if="canBatch">
+        <el-button type="primary" size="small" @click="exportSelected">导出选中</el-button>
+        <el-button type="danger" size="small" :loading="batchDeleting" @click="batchDelete">批量删除</el-button>
+      </template>
+    </BatchActionBar>
+    <el-table
+      :ref="setTableRef"
+      :data="tableData"
+      row-key="id"
+      v-loading="loading"
+      border
+      stripe
+      @sort-change="handleSortChange"
+      @selection-change="handleSelectionChange"
+    >
+      <el-table-column type="selection" width="48" />
       <el-table-column prop="id" label="ID" width="60" sortable="custom" />
       <el-table-column prop="title" label="标题" min-width="180" sortable="custom" />
       <el-table-column prop="noticeType" label="类型" width="100">
@@ -74,10 +90,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { noticeApi } from '@/api/auth'
 import { showError } from '@/utils/error'
+import { useAuthStore } from '@/stores/auth'
+import BatchActionBar from '@/components/BatchActionBar.vue'
+import { useTableSelection } from '@/composables/useTableSelection'
+import { exportCsv } from '@/utils/csv'
 import type { Notice } from '@/types'
 
 const loading = ref(false), saving = ref(false)
@@ -87,6 +107,68 @@ const keyword = ref(''), sortField = ref(''), sortOrder = ref('')
 const dialogVisible = ref(false)
 const editing = ref<Notice | null>(null)
 const form = reactive<Partial<Notice>>({ title: '', content: '', noticeType: 1, receiverType: 'ALL', publishTime: undefined })
+
+// ---- 批量选择 ----
+const canBatch = computed(() => {
+  try { return useAuthStore().hasPermission('menu:notice') } catch { return false }
+})
+const {
+  selectedRows,
+  selectedCount,
+  handleSelectionChange,
+  setTableRef,
+  clear,
+} = useTableSelection<Notice>()
+const batchDeleting = ref(false)
+
+function exportSelected() {
+  if (!canBatch.value) return
+  if (selectedRows.value.length === 0) {
+    ElMessage.warning('请先选择要导出的公告')
+    return
+  }
+  exportCsv(`公告_${new Date().toISOString().slice(0, 10)}.csv`, selectedRows.value, [
+    { label: 'ID', value: (r) => r.id },
+    { label: '标题', value: (r) => r.title },
+    { label: '类型', value: (r) => noticeTypeLabel(r.noticeType) },
+    { label: '接收范围', value: (r) => receiverTypeLabel(r.receiverType) },
+    { label: '发布时间', value: (r) => r.publishTime },
+  ])
+  ElMessage.success(`已导出 ${selectedRows.value.length} 条`)
+}
+
+async function batchDelete() {
+  if (!canBatch.value) return
+  const targets = selectedRows.value.filter((row) => row.id != null)
+  if (targets.length === 0) {
+    ElMessage.warning('请先选择要删除的公告')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确认删除所选 ${targets.length} 条公告？删除后不可恢复。`,
+      '批量删除确认',
+      { type: 'warning' }
+    )
+  } catch {
+    return
+  }
+  batchDeleting.value = true
+  let success = 0
+  let failed = 0
+  for (const row of targets) {
+    try {
+      await noticeApi.delete(row.id!)
+      success++
+    } catch {
+      failed++
+    }
+  }
+  batchDeleting.value = false
+  if (success > 0) ElMessage.success(`已删除 ${success} 条公告`)
+  if (failed > 0) ElMessage.warning(`${failed} 条删除失败`)
+  loadData()
+}
 
 // ---- 枚举映射 ----
 
@@ -115,6 +197,7 @@ async function loadData() {
   try {
     const res = await noticeApi.list({ pageNum: pageNum.value, pageSize: pageSize.value, keyword: keyword.value || undefined, sortField: sortField.value || undefined, sortOrder: sortOrder.value || undefined })
     tableData.value = res.data?.records || []; total.value = res.data?.total || 0
+    clear()
   } catch (e) { showError(e, '加载公告失败') } finally { loading.value = false }
 }
 

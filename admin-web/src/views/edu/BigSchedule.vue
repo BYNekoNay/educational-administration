@@ -1,9 +1,12 @@
 <template>
-  <div>
+  <div class="bigschedule-page">
     <div class="page-header"><h3>大课表</h3></div>
 
+    <!-- 打印标题（仅打印时可见） -->
+    <div class="print-only print-title">大课表 · {{ rangeLabel }}</div>
+
     <!-- 过滤栏 -->
-    <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:12px 0">
+    <div class="no-print" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:12px 0">
       <el-input
         v-model="keyword"
         placeholder="搜索课程/班级/教师/教室"
@@ -34,12 +37,13 @@
     </div>
 
     <!-- 导航 + 模式切换 -->
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+    <div class="no-print" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
       <div style="display:flex;align-items:center;gap:8px">
         <el-button size="small" @click="prev" :icon="ArrowLeft" circle />
         <span style="font-size:16px;font-weight:600;min-width:160px;text-align:center">{{ rangeLabel }}</span>
         <el-button size="small" @click="next" :icon="ArrowRight" circle />
         <el-button size="small" @click="goToday">今天</el-button>
+        <el-button size="small" :icon="Printer" @click="printView">打印视图</el-button>
       </div>
       <el-radio-group v-model="viewMode" size="small" @change="onViewModeChange">
         <el-radio-button value="month">月</el-radio-button>
@@ -88,7 +92,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
-import { ArrowLeft, ArrowRight, Search } from '@element-plus/icons-vue'
+import { ArrowLeft, ArrowRight, Printer, Search } from '@element-plus/icons-vue'
 import { scheduleApi, courseApi, classApi, teacherApi, classroomApi } from '@/api/edu'
 import { showError } from '@/utils/error'
 import { useAuthStore } from '@/stores/auth'
@@ -281,6 +285,11 @@ function goToday() {
   loadLessons()
 }
 
+/** 打印当前视图：@media print 隐藏筛选/导航，保留课表网格并横向适配 A4 */
+function printView() {
+  window.print()
+}
+
 async function loadOptions() {
   try {
     const [cRes, clRes, tRes, rRes] = await Promise.all([
@@ -346,4 +355,46 @@ onMounted(async () => {
 .move-confirm { font-size: 14px; color: #303133; }
 .move-line { display: flex; gap: 8px; margin: 8px 0; line-height: 1.6; }
 .move-label { flex-shrink: 0; color: #909399; }
+.print-only { display: none; }
+</style>
+
+<style>
+/* 打印视图：隐藏侧栏/头部/筛选与导航，仅保留课表网格；横向页面避免列被压缩 */
+@media print {
+  .app-aside,
+  .app-header,
+  .no-print {
+    display: none !important;
+  }
+  .app-main {
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+  .el-container {
+    height: auto !important;
+    display: block !important;
+  }
+  .bigschedule-page {
+    width: 100%;
+  }
+  .bigschedule-page .print-only {
+    display: block !important;
+    margin: 0 0 8px;
+    font-size: 18px;
+    font-weight: 600;
+    text-align: center;
+  }
+  .bigschedule-page .monthly-cal,
+  .bigschedule-page .schedule-calendar,
+  .bigschedule-page .editable-week-grid {
+    width: 100% !important;
+    min-width: 0 !important;
+    /* 横向适配：A4 横向可容纳 7 列，缩放到 72% 避免溢出被裁切 */
+    zoom: 0.72;
+  }
+  @page {
+    size: A4 landscape;
+    margin: 8mm;
+  }
+}
 </style>
