@@ -6,6 +6,7 @@ import com.pzhu.eduadmin.common.Result;
 import com.pzhu.eduadmin.modules.user.dto.ResignTeacherRequest;
 import com.pzhu.eduadmin.modules.user.dto.TeacherDetailVO;
 import com.pzhu.eduadmin.modules.user.dto.TeacherListItemVO;
+import com.pzhu.eduadmin.modules.user.dto.TeacherProfileUpdateRequest;
 import com.pzhu.eduadmin.modules.user.service.TeacherAdminService;
 import com.pzhu.eduadmin.security.RequireRole;
 import com.pzhu.eduadmin.security.RequirePermission;
@@ -63,5 +64,15 @@ public class TeacherAdminController {
     public Result<Void> resign(@PathVariable Long id, @Valid @RequestBody ResignTeacherRequest request) {
         teacherAdminService.resign(id, request.getLeaveDate());
         return Result.success();
+    }
+
+    /**
+     * 编辑教师公开档案：简介 / 头像 / 教龄 / 学历资质 / 教学风格 / 荣誉 / 是否对外展示。
+     * <p>家长端只读取在职且开启对外展示的教师的公开字段。
+     */
+    @PutMapping("/{id}/profile")
+    public Result<TeacherDetailVO> updateProfile(@PathVariable Long id,
+                                                 @Valid @RequestBody TeacherProfileUpdateRequest request) {
+        return Result.success(teacherAdminService.updateProfile(id, request));
     }
 }

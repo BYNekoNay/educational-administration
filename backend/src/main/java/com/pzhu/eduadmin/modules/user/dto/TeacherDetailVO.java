@@ -27,6 +27,17 @@ public class TeacherDetailVO {
     private String statusLabel;
     private String statusType;
 
+    // ---- 公开档案 ----
+    private String teacherBio;
+    private String teacherAvatarUrl;
+    private Integer teacherYears;
+    private String teacherEducation;
+    private String teacherQualification;
+    private String teacherStyle;
+    private String teacherHonors;
+    /** 1-对外展示，0-不展示 */
+    private Integer teacherPublic;
+
     private List<Long> specialtyCourseIds;
     private List<Course> specialties;
 

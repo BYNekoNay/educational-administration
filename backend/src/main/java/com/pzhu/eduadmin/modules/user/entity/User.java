@@ -54,6 +54,30 @@ public class User {
     /** 离职生效日；NULL=在职，<=今天 视为已离职（仅 TEACHER 使用） */
     private java.time.LocalDate leaveDate;
 
+    /** 教师简介（家长可见） */
+    private String teacherBio;
+
+    /** 教师头像（/api/files 受保护文件地址） */
+    private String teacherAvatarUrl;
+
+    /** 教龄（年） */
+    private Integer teacherYears;
+
+    /** 学历 */
+    private String teacherEducation;
+
+    /** 资质/证书 */
+    private String teacherQualification;
+
+    /** 教学风格 */
+    private String teacherStyle;
+
+    /** 荣誉 */
+    private String teacherHonors;
+
+    /** 1-对外展示，0-不展示 */
+    private Integer teacherPublic;
+
     // ---- 关联数据（不持久化） ----
 
     /** 教学特长课程ID列表（仅 TEACHER 角色使用） */

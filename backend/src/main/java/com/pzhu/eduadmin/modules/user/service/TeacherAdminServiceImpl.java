@@ -13,9 +13,11 @@ import com.pzhu.eduadmin.modules.course.mapper.ClassStudentMapper;
 import com.pzhu.eduadmin.modules.course.mapper.CourseMapper;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
 import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
+import com.pzhu.eduadmin.modules.file.service.FileAssetService;
 import com.pzhu.eduadmin.modules.statistics.service.OperationLogService;
 import com.pzhu.eduadmin.modules.user.dto.TeacherDetailVO;
 import com.pzhu.eduadmin.modules.user.dto.TeacherListItemVO;
+import com.pzhu.eduadmin.modules.user.dto.TeacherProfileUpdateRequest;
 import com.pzhu.eduadmin.modules.user.entity.User;
 import com.pzhu.eduadmin.modules.user.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
@@ -49,6 +51,7 @@ public class TeacherAdminServiceImpl implements TeacherAdminService {
     private final CourseMapper courseMapper;
     private final UserService userService;
     private final OperationLogService operationLogService;
+    private final FileAssetService fileAssetService;
 
     @Override
     public PageResult<TeacherListItemVO> pageTeachers(int pageNum, int pageSize, String keyword, Integer statusFilter) {
@@ -102,6 +105,14 @@ public class TeacherAdminServiceImpl implements TeacherAdminService {
         vo.setLeaveDate(teacher.getLeaveDate());
         vo.setStatus(teacher.getStatus());
         vo.setMustChangePassword(teacher.getMustChangePassword());
+        vo.setTeacherBio(teacher.getTeacherBio());
+        vo.setTeacherAvatarUrl(teacher.getTeacherAvatarUrl());
+        vo.setTeacherYears(teacher.getTeacherYears());
+        vo.setTeacherEducation(teacher.getTeacherEducation());
+        vo.setTeacherQualification(teacher.getTeacherQualification());
+        vo.setTeacherStyle(teacher.getTeacherStyle());
+        vo.setTeacherHonors(teacher.getTeacherHonors());
+        vo.setTeacherPublic(teacher.getTeacherPublic());
 
         String[] status = describeStatus(teacher.getStatus(), teacher.getLeaveDate());
         vo.setStatusLabel(status[0]);
@@ -213,6 +224,54 @@ public class TeacherAdminServiceImpl implements TeacherAdminService {
                 "USER", teacherId);
     }
 
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public TeacherDetailVO updateProfile(Long teacherId, TeacherProfileUpdateRequest request) {
+        User teacher = userMapper.selectById(teacherId);
+        if (teacher == null) {
+            throw new BusinessException(404, "教师不存在");
+        }
+        if (!ROLE_TEACHER.equals(teacher.getRoleCode())) {
+            throw new BusinessException(400, "该用户不是教师");
+        }
+
+        String avatarUrl = trimToNull(request.getAvatarUrl());
+        if (avatarUrl != null && FileAssetService.storedNameOf(avatarUrl) == null) {
+            throw new BusinessException(400, "头像地址不合法");
+        }
+
+        // 逐字段 set：MyBatis-Plus updateById 默认忽略 null，无法把「清空」落库
+        userMapper.update(null, new LambdaUpdateWrapper<User>()
+                .eq(User::getId, teacherId)
+                .set(User::getTeacherBio, trimToNull(request.getBio()))
+                .set(User::getTeacherAvatarUrl, avatarUrl)
+                .set(User::getTeacherYears, request.getYears())
+                .set(User::getTeacherEducation, trimToNull(request.getEducation()))
+                .set(User::getTeacherQualification, trimToNull(request.getQualification()))
+                .set(User::getTeacherStyle, trimToNull(request.getStyle()))
+                .set(User::getTeacherHonors, trimToNull(request.getHonors()))
+                .set(User::getTeacherPublic, Boolean.TRUE.equals(request.getPublicVisible()) ? 1 : 0));
+
+        // 头像为受保护文件：回填归属，家长端读取时才能通过 FileAssetService 鉴权
+        if (avatarUrl != null) {
+            fileAssetService.bind(avatarUrl, FileAssetService.BIZ_TEACHER_AVATAR, teacherId);
+        }
+
+        operationLogService.log("教师管理",
+                "更新教师公开档案（教师=" + teacher.getRealName()
+                        + "，对外展示=" + (Boolean.TRUE.equals(request.getPublicVisible()) ? "是" : "否") + "）",
+                "USER", teacherId);
+        return getDetail(teacherId);
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
     // ==================== 内部方法 ====================
 
     private TeacherListItemVO toListItem(User user) {
@@ -225,6 +284,7 @@ public class TeacherAdminServiceImpl implements TeacherAdminService {
         vo.setLeaveDate(user.getLeaveDate());
         vo.setStatus(user.getStatus());
         vo.setMustChangePassword(user.getMustChangePassword());
+        vo.setTeacherPublic(user.getTeacherPublic());
         vo.setSpecialtyCourseIds(user.getSpecialtyCourseIds());
         vo.setSpecialties(user.getSpecialties());
 

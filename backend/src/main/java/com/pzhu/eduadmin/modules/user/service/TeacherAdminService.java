@@ -30,4 +30,10 @@ public interface TeacherAdminService {
      * 使用户已签发的 token 立即失效。
      */
     void resign(Long teacherId, LocalDate leaveDate);
+
+    /**
+     * 更新教师公开档案（简介/头像/教龄/学历资质/教学风格/荣誉/是否对外展示）。
+     * <p>头像若为受保护文件，会同步回填 file_asset 归属，供家长端读取。
+     */
+    TeacherDetailVO updateProfile(Long teacherId, com.pzhu.eduadmin.modules.user.dto.TeacherProfileUpdateRequest request);
 }

@@ -71,6 +71,23 @@ public class FileStorageService {
         return "/api/files/" + storedName;
     }
 
+    /** 保存系统生成的 PDF（电子合同归档等），返回受保护访问地址。 */
+    public String storeGeneratedPdf(byte[] content) {
+        if (content == null || content.length == 0) {
+            throw new BusinessException(500, "PDF 内容为空");
+        }
+        String storedName = UUID.randomUUID().toString().replace("-", "") + ".pdf";
+        Path target = uploadRoot.resolve(storedName).normalize();
+        if (!target.startsWith(uploadRoot)) throw new BusinessException(400, "非法文件路径");
+        try {
+            Files.createDirectories(uploadRoot);
+            Files.write(target, content);
+        } catch (IOException e) {
+            throw new BusinessException(500, "PDF 保存失败");
+        }
+        return "/api/files/" + storedName;
+    }
+
     private void validateContentType(MultipartFile file, String extension) {
         String contentType = file.getContentType();
         if (contentType == null) {

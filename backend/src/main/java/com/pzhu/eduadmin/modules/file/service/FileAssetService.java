@@ -48,6 +48,7 @@ public class FileAssetService {
     public static final String BIZ_CERTIFICATE = "EXAM_CERTIFICATE";
     public static final String BIZ_CLASS_MOMENT = "CLASS_MOMENT";
     public static final String BIZ_ENROLLMENT_CONTRACT = "ENROLLMENT_CONTRACT";
+    public static final String BIZ_TEACHER_AVATAR = "TEACHER_AVATAR";
 
     private final FileAssetMapper fileAssetMapper;
     private final HomeworkSubmissionMapper homeworkSubmissionMapper;
@@ -58,6 +59,7 @@ public class FileAssetService {
     private final ClassGroupMapper classGroupMapper;
     private final ParentStudentMapper parentStudentMapper;
     private final com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper scheduleLessonMapper;
+    private final com.pzhu.eduadmin.modules.user.mapper.UserMapper userMapper;
 
     /** 合同归属为可选依赖，避免既有单测构造器变更；生产由 Spring 注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -134,6 +136,9 @@ public class FileAssetService {
         if (bizType == null) {
             return false;
         }
+        if (BIZ_TEACHER_AVATAR.equals(bizType)) {
+            return canReadTeacherAvatar(asset, user);
+        }
         if ("TEACHER".equals(user.getRoleCode())) {
             return canTeacherRead(asset, user.getUserId());
         }
@@ -141,6 +146,29 @@ public class FileAssetService {
             return canParentRead(asset, user.getUserId());
         }
         return false;
+    }
+
+    /**
+     * 教师头像：本人可读；家长仅在教师「在职且开启对外展示」时可读。
+     * 这样管理端关闭展示后，历史头像链接会同步失效。
+     */
+    private boolean canReadTeacherAvatar(FileAsset asset, LoginUser user) {
+        if (asset.getBizId() == null) {
+            return false;
+        }
+        if ("TEACHER".equals(user.getRoleCode()) && Objects.equals(asset.getBizId(), user.getUserId())) {
+            return true;
+        }
+        if (!"PARENT".equals(user.getRoleCode())) {
+            return false;
+        }
+        com.pzhu.eduadmin.modules.user.entity.User teacher = userMapper.selectById(asset.getBizId());
+        if (teacher == null || !Integer.valueOf(1).equals(teacher.getStatus())
+                || !Integer.valueOf(1).equals(teacher.getTeacherPublic())) {
+            return false;
+        }
+        java.time.LocalDate leaveDate = teacher.getLeaveDate();
+        return leaveDate == null || leaveDate.isAfter(java.time.LocalDate.now());
     }
 
     private boolean canTeacherRead(FileAsset asset, Long teacherId) {

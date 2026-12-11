@@ -29,7 +29,22 @@
     </div>
 
     <!-- 列表 -->
-    <el-table :data="tableData" border stripe v-loading="loading">
+    <BatchActionBar :count="selectedCount" @clear="clear">
+      <template v-if="canExport">
+        <el-button type="primary" size="small" @click="exportSelected">批量导出选中</el-button>
+      </template>
+    </BatchActionBar>
+
+    <el-table
+      :ref="setTableRef"
+      :data="tableData"
+      row-key="id"
+      border
+      stripe
+      v-loading="loading"
+      @selection-change="handleSelectionChange"
+    >
+      <el-table-column type="selection" width="48" />
       <el-table-column prop="realName" label="姓名" width="110" />
       <el-table-column prop="username" label="账号" width="120" />
       <el-table-column label="手机" width="130">
@@ -50,6 +65,12 @@
         <template #default="{ row }">
           <el-tag v-if="row.mustChangePassword === 1" type="warning" size="small">待改密</el-tag>
           <span v-else class="muted">正常</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="家长端" width="92">
+        <template #default="{ row }">
+          <el-tag v-if="row.teacherPublic === 1" type="success" size="small">展示中</el-tag>
+          <span v-else class="muted">未展示</span>
         </template>
       </el-table-column>
       <el-table-column label="可授课程" min-width="180">
@@ -118,6 +139,48 @@
                 <span v-else class="muted">未设置</span>
               </el-descriptions-item>
             </el-descriptions>
+          </el-tab-pane>
+
+          <el-tab-pane label="家长端展示" name="public">
+            <div class="public-head">
+              <div class="avatar-box">
+                <span class="avatar-label">头像</span>
+                <el-button
+                  v-if="detail.teacherAvatarUrl"
+                  link
+                  type="primary"
+                  @click="previewAvatar(detail.teacherAvatarUrl)"
+                >查看头像</el-button>
+                <span v-else class="muted">未上传</span>
+              </div>
+              <el-switch
+                v-model="publicEnabled"
+                inline-prompt
+                active-text="展示"
+                inactive-text="隐藏"
+                @change="togglePublic"
+              />
+            </div>
+            <el-descriptions :column="2" border size="small">
+              <el-descriptions-item label="教龄">
+                {{ detail.teacherYears != null ? detail.teacherYears + ' 年' : '未填写' }}
+              </el-descriptions-item>
+              <el-descriptions-item label="学历">{{ detail.teacherEducation || '未填写' }}</el-descriptions-item>
+              <el-descriptions-item label="资质">{{ detail.teacherQualification || '未填写' }}</el-descriptions-item>
+              <el-descriptions-item label="擅长课程">
+                <template v-if="detail.specialties && detail.specialties.length">
+                  {{ detail.specialties.map(sp => sp.name).join('、') }}
+                </template>
+                <span v-else class="muted">未设置</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="教学风格" :span="2">{{ detail.teacherStyle || '未填写' }}</el-descriptions-item>
+              <el-descriptions-item label="荣誉" :span="2">{{ detail.teacherHonors || '未填写' }}</el-descriptions-item>
+              <el-descriptions-item label="简介" :span="2">
+                <div class="bio-text">{{ detail.teacherBio || '未填写' }}</div>
+              </el-descriptions-item>
+            </el-descriptions>
+            <p class="hint">家长端仅展示「在职且开启展示」的教师，且只返回以上公开字段。</p>
+            <el-button type="primary" style="margin-top: 12px" @click="openProfileEdit">编辑公开档案</el-button>
           </el-tab-pane>
 
           <el-tab-pane :label="`当前任教（${detail.currentClasses?.length || 0}）`" name="current">
@@ -205,6 +268,45 @@
         <el-button type="danger" :loading="resignSaving" @click="submitResign">确认离职</el-button>
       </template>
     </el-dialog>
+    <!-- 公开档案编辑弹窗 -->
+    <el-dialog v-model="profileVisible" title="编辑公开档案" width="640px" destroy-on-close>
+      <el-form :model="profileForm" label-width="100px">
+        <el-form-item label="头像">
+          <UploadFile
+            v-model="profileForm.avatarUrls"
+            action="/files/upload"
+            accept=".jpg,.jpeg,.png,.webp"
+            :limit="1"
+            tip="建议正方形图片；家长端展示时会做圆形裁剪"
+          />
+        </el-form-item>
+        <el-form-item label="教龄（年）">
+          <el-input-number v-model="profileForm.years" :min="0" :max="80" controls-position="right" />
+        </el-form-item>
+        <el-form-item label="学历">
+          <el-input v-model="profileForm.education" maxlength="100" placeholder="如：中央美术学院 本科" />
+        </el-form-item>
+        <el-form-item label="资质/证书">
+          <el-input v-model="profileForm.qualification" maxlength="200" placeholder="如：高级中学教师资格证" />
+        </el-form-item>
+        <el-form-item label="教学风格">
+          <el-input v-model="profileForm.style" type="textarea" :rows="2" maxlength="500" show-word-limit />
+        </el-form-item>
+        <el-form-item label="荣誉">
+          <el-input v-model="profileForm.honors" type="textarea" :rows="2" maxlength="500" show-word-limit />
+        </el-form-item>
+        <el-form-item label="简介">
+          <el-input v-model="profileForm.bio" type="textarea" :rows="4" maxlength="1000" show-word-limit />
+        </el-form-item>
+        <el-form-item label="对外展示">
+          <el-switch v-model="profileForm.publicVisible" active-text="家长端可见" inactive-text="隐藏" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="profileVisible = false">取消</el-button>
+        <el-button type="primary" :loading="profileSaving" @click="submitProfile">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -212,6 +314,12 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { teacherApi } from '@/api/edu'
+import UploadFile from '@/components/UploadFile.vue'
+import BatchActionBar from '@/components/BatchActionBar.vue'
+import { useTableSelection } from '@/composables/useTableSelection'
+import { useAuthStore } from '@/stores/auth'
+import { exportCsv } from '@/utils/csv'
+import { openProtectedFile } from '@/utils/protectedFile'
 import type { TeacherDetail, TeacherInfo, TeacherListItem, TeachingClassVO } from '@/types'
 
 const loading = ref(false)
@@ -223,11 +331,69 @@ const pageSize = ref(10)
 const keyword = ref('')
 const statusFilter = ref<number | undefined>(undefined)
 
+// ---- 批量选择（无批量写接口，仅提供选中导出） ----
+const canExport = computed(() => {
+  try { return useAuthStore().hasPermission('menu:teacher') } catch { return false }
+})
+const {
+  selectedRows,
+  selectedCount,
+  handleSelectionChange,
+  setTableRef,
+  clear,
+} = useTableSelection<TeacherListItem>()
+
+function exportSelected() {
+  if (!canExport.value) return
+  if (selectedRows.value.length === 0) {
+    ElMessage.warning('请先选择要导出的教师')
+    return
+  }
+  exportCsv(
+    `教师_${new Date().toISOString().slice(0, 10)}.csv`,
+    selectedRows.value,
+    [
+      { label: '姓名', value: (r) => r.realName },
+      { label: '账号', value: (r) => r.username },
+      { label: '手机', value: (r) => r.phone },
+      { label: '入职日', value: (r) => r.hireDate },
+      { label: '离职日', value: (r) => r.leaveDate },
+      { label: '状态', value: (r) => r.statusLabel },
+      { label: '可授课程', value: (r) => (r.specialties || []).map((sp) => sp.name).join('、') },
+    ]
+  )
+  ElMessage.success(`已导出 ${selectedRows.value.length} 条`)
+}
+
 // ---- 详情 ----
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detailTab = ref('profile')
 const detail = ref<TeacherDetail | null>(null)
+const publicEnabled = ref(false)
+
+// ---- 公开档案编辑 ----
+const profileVisible = ref(false)
+const profileSaving = ref(false)
+const profileForm = reactive<{
+  avatarUrls: string[]
+  years?: number
+  education: string
+  qualification: string
+  style: string
+  honors: string
+  bio: string
+  publicVisible: boolean
+}>({
+  avatarUrls: [],
+  years: undefined,
+  education: '',
+  qualification: '',
+  style: '',
+  honors: '',
+  bio: '',
+  publicVisible: false,
+})
 
 // ---- 换师 ----
 const transferVisible = ref(false)
@@ -259,6 +425,7 @@ async function loadData() {
     })
     tableData.value = res.data?.records || []
     total.value = res.data?.total || 0
+    clear()
   } catch (e: any) {
     ElMessage.error(e?.message || '加载教师列表失败')
   } finally {
@@ -286,11 +453,87 @@ async function openDetail(row: TeacherListItem) {
   try {
     const res = await teacherApi.getDetail(row.id)
     detail.value = res.data || null
+    publicEnabled.value = detail.value?.teacherPublic === 1
   } catch (e: any) {
     ElMessage.error(e?.message || '加载教师详情失败')
     detailVisible.value = false
   } finally {
     detailLoading.value = false
+  }
+}
+
+async function previewAvatar(url: string) {
+  try {
+    await openProtectedFile(url)
+  } catch (e: any) {
+    ElMessage.error(e?.message || '头像打开失败')
+  }
+}
+
+function openProfileEdit() {
+  const current = detail.value
+  if (!current) return
+  profileForm.avatarUrls = current.teacherAvatarUrl ? [current.teacherAvatarUrl] : []
+  profileForm.years = current.teacherYears ?? undefined
+  profileForm.education = current.teacherEducation || ''
+  profileForm.qualification = current.teacherQualification || ''
+  profileForm.style = current.teacherStyle || ''
+  profileForm.honors = current.teacherHonors || ''
+  profileForm.bio = current.teacherBio || ''
+  profileForm.publicVisible = current.teacherPublic === 1
+  profileVisible.value = true
+}
+
+async function submitProfile() {
+  const current = detail.value
+  if (!current) return
+  profileSaving.value = true
+  try {
+    const res = await teacherApi.updateProfile(current.id, {
+      avatarUrl: profileForm.avatarUrls[0] || null,
+      years: profileForm.years ?? null,
+      education: profileForm.education.trim() || null,
+      qualification: profileForm.qualification.trim() || null,
+      style: profileForm.style.trim() || null,
+      honors: profileForm.honors.trim() || null,
+      bio: profileForm.bio.trim() || null,
+      publicVisible: profileForm.publicVisible,
+    })
+    detail.value = res.data || null
+    publicEnabled.value = detail.value?.teacherPublic === 1
+    profileVisible.value = false
+    ElMessage.success('公开档案已保存')
+    loadData()
+  } catch (e: any) {
+    ElMessage.error(e?.message || '保存失败')
+  } finally {
+    profileSaving.value = false
+  }
+}
+
+/** 详情页快速切换展示开关：必须带上现有档案字段，后端整包覆盖 */
+async function togglePublic(value: boolean | string | number) {
+  const current = detail.value
+  if (!current) return
+  const visible = Boolean(value)
+  try {
+    const res = await teacherApi.updateProfile(current.id, {
+      avatarUrl: current.teacherAvatarUrl || null,
+      years: current.teacherYears ?? null,
+      education: current.teacherEducation || null,
+      qualification: current.teacherQualification || null,
+      style: current.teacherStyle || null,
+      honors: current.teacherHonors || null,
+      bio: current.teacherBio || null,
+      publicVisible: visible,
+    })
+    detail.value = res.data || null
+    publicEnabled.value = detail.value?.teacherPublic === 1
+    ElMessage.success(visible ? '已开启家长端展示' : '已关闭家长端展示')
+    loadData()
+  } catch (e: any) {
+    publicEnabled.value = !visible
+    ElMessage.error(e?.message || '操作失败')
   }
 }
 
@@ -432,5 +675,28 @@ async function submitResign() {
   color: #909399;
   font-size: 12px;
   line-height: 1.6;
+}
+
+.public-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.avatar-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.avatar-label {
+  color: #606266;
+  font-size: 13px;
+}
+
+.bio-text {
+  white-space: pre-wrap;
+  line-height: 1.7;
 }
 </style>

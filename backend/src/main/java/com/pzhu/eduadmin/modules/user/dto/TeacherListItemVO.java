@@ -36,6 +36,9 @@ public class TeacherListItemVO {
     /** ElTag 类型：success / warning / danger / info */
     private String statusType;
 
+    /** 1-对外展示，0-不展示 */
+    private Integer teacherPublic;
+
     private List<Long> specialtyCourseIds;
     private List<Course> specialties;
 }
