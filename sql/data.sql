@@ -18,7 +18,8 @@ INSERT INTO `role` (role_code, role_name) VALUES
 ('EDU_ADMIN', '教务管理员'),
 ('FINANCE', '财务管理员'),
 ('TEACHER', '授课教师'),
-('PARENT', '学员家长');
+('PARENT', '学员家长'),
+('ADMIN', '普通管理员（只读）');
 
 INSERT INTO `permission` (permission_code, path, type) VALUES
 ('menu:dashboard', '/admin/dashboard', 1),
@@ -52,6 +53,10 @@ INSERT INTO `permission` (permission_code, path, type) VALUES
 INSERT INTO `role_permission` (role_code, permission_code)
 SELECT 'SUPER_ADMIN', permission_code FROM `permission`;
 
+-- 普通管理员（只读）：菜单可见范围与 SUPER_ADMIN 一致，写操作由 JwtInterceptor 统一拒绝
+INSERT INTO `role_permission` (role_code, permission_code)
+SELECT 'ADMIN', permission_code FROM `permission`;
+
 INSERT INTO `role_permission` (role_code, permission_code) VALUES
 ('EDU_ADMIN', 'menu:dashboard'),
 ('EDU_ADMIN', 'menu:course'),
@@ -84,6 +89,8 @@ INSERT INTO `user` (id, username, password, real_name, phone, role_code, status)
 (1, 'admin',    '$2b$10$ZWjPz0H2FscQDKbdG1CO0OtFX91epUXwabKSLffP3zUmnLhAPDJpu', '超级管理员',    '13800000001', 'SUPER_ADMIN', 1),
 (10, 'admin2',  '$2b$10$ZWjPz0H2FscQDKbdG1CO0OtFX91epUXwabKSLffP3zUmnLhAPDJpu', '系统管理员陈明', '13800000010', 'SUPER_ADMIN', 1),
 (11, 'admin3',  '$2b$10$ZWjPz0H2FscQDKbdG1CO0OtFX91epUXwabKSLffP3zUmnLhAPDJpu', '系统管理员黄丽', '13800000011', 'SUPER_ADMIN', 1),
+-- 普通管理员（全站只读，1人）
+(23, 'readonly', '$2b$10$ZWjPz0H2FscQDKbdG1CO0OtFX91epUXwabKSLffP3zUmnLhAPDJpu', '只读管理员', '13800000030', 'ADMIN', 1),
 -- 教务管理员 (3人)
 (2, 'edu',      '$2b$10$ZWjPz0H2FscQDKbdG1CO0OtFX91epUXwabKSLffP3zUmnLhAPDJpu', '教务小李',       '13800000002', 'EDU_ADMIN', 1),
 (12, 'edu2',    '$2b$10$ZWjPz0H2FscQDKbdG1CO0OtFX91epUXwabKSLffP3zUmnLhAPDJpu', '教务小张',       '13800000012', 'EDU_ADMIN', 1),
@@ -93,8 +100,7 @@ INSERT INTO `user` (id, username, password, real_name, phone, role_code, status)
 (14, 'finance2', '$2b$10$ZWjPz0H2FscQDKbdG1CO0OtFX91epUXwabKSLffP3zUmnLhAPDJpu', '财务小周',      '13800000014', 'FINANCE', 1),
 (15, 'finance3', '$2b$10$ZWjPz0H2FscQDKbdG1CO0OtFX91epUXwabKSLffP3zUmnLhAPDJpu', '财务小吴',      '13800000015', 'FINANCE', 1),
 -- 授课教师 (6人)
-(4, 'teacher1', '$2b$10$ZWjPz0H2FscQDKbdG1CO0OtFX91epUXwabKSLffP3zUmnLhAPDJpu', '张老师',   '13800000004', 'TEACHER', 1),
-(5, 'teacher2', '$2b$10$ZWjPz0H2FscQDKbdG1CO0OtFX91epUXwabKSLffP3zUmnLhAPDJpu', '李老师',   '13800000005', 'TEACHER', 1),
+(4, 'teacher1', '$2b$10$ZWjPz0H2FscQDKbdG1CO0OtFX91epUXwabKSLffP3zUmnLhAPDJpu', '张老师',   '13800000004', 'TEACHER', 1),(5, 'teacher2', '$2b$10$ZWjPz0H2FscQDKbdG1CO0OtFX91epUXwabKSLffP3zUmnLhAPDJpu', '李老师',   '13800000005', 'TEACHER', 1),
 (6, 'teacher3', '$2b$10$ZWjPz0H2FscQDKbdG1CO0OtFX91epUXwabKSLffP3zUmnLhAPDJpu', '王老师',   '13800000006', 'TEACHER', 1),
 (16, 'teacher4', '$2b$10$ZWjPz0H2FscQDKbdG1CO0OtFX91epUXwabKSLffP3zUmnLhAPDJpu', '周老师',   '13800000016', 'TEACHER', 1),
 (17, 'teacher5', '$2b$10$ZWjPz0H2FscQDKbdG1CO0OtFX91epUXwabKSLffP3zUmnLhAPDJpu', '孙老师',   '13800000017', 'TEACHER', 1),
