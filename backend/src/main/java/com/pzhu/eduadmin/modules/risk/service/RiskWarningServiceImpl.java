@@ -19,6 +19,8 @@ import com.pzhu.eduadmin.modules.risk.RiskRuleProperties;
 import com.pzhu.eduadmin.modules.risk.RiskScoreResult;
 import com.pzhu.eduadmin.modules.risk.RiskScoringEngine;
 import com.pzhu.eduadmin.modules.risk.RiskStudentFacts;
+import com.pzhu.eduadmin.modules.risk.RiskBacktestCalculator;
+import com.pzhu.eduadmin.modules.risk.dto.RiskBacktestVO;
 import com.pzhu.eduadmin.modules.risk.dto.RiskStudentVO;
 import com.pzhu.eduadmin.modules.risk.dto.RiskSummaryVO;
 import com.pzhu.eduadmin.modules.risk.entity.StudentRiskFollowup;
@@ -378,6 +380,196 @@ public class RiskWarningServiceImpl implements RiskWarningService {
         byLevel.add(RiskSummaryVO.LevelCount.of("LOW", low));
         summaryVO.setByLevel(byLevel);
         return summaryVO;
+    }
+
+    /** 回测样本：一条 class_student 记录 + 计算基准日 + 是否退班 */
+    private record BacktestRecord(ClassStudent member, LocalDate asOf, boolean churned) {
+    }
+
+    @Override
+    public RiskBacktestVO backtest() {
+        LocalDate today = LocalDate.now();
+        List<ClassStudent> churnRecords = classStudentMapper.selectList(
+                new LambdaQueryWrapper<ClassStudent>()
+                        .eq(ClassStudent::getStatus, 3)
+                        .isNotNull(ClassStudent::getLeaveTime));
+        List<ClassStudent> activeRecords = classStudentMapper.selectList(
+                new LambdaQueryWrapper<ClassStudent>()
+                        .eq(ClassStudent::getStatus, 1));
+        List<BacktestRecord> records = new ArrayList<>();
+        for (ClassStudent cs : churnRecords) {
+            if (cs.getLeaveTime() != null) {
+                records.add(new BacktestRecord(cs, cs.getLeaveTime().toLocalDate(), true));
+            }
+        }
+        for (ClassStudent cs : activeRecords) {
+            records.add(new BacktestRecord(cs, today, false));
+        }
+        if (records.isEmpty()) {
+            return RiskBacktestCalculator.evaluate(Collections.emptyList(),
+                    RiskBacktestCalculator.DEFAULT_MIN_CHURN_SAMPLE);
+        }
+
+        Set<Long> classIds = records.stream().map(r -> r.member().getClassId())
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Set<Long> studentIds = records.stream().map(r -> r.member().getStudentId())
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, ClassGroup> classMap = classIds.isEmpty() ? Collections.emptyMap()
+                : toMap(classGroupMapper.selectBatchIds(classIds), ClassGroup::getId);
+        Map<Long, Student> studentMap = studentIds.isEmpty() ? Collections.emptyMap()
+                : toMap(studentMapper.selectBatchIds(studentIds), Student::getId);
+
+        LocalDate minAsOf = records.stream().map(BacktestRecord::asOf)
+                .min(LocalDate::compareTo).orElse(today);
+        LocalDate maxAsOf = records.stream().map(BacktestRecord::asOf)
+                .max(LocalDate::compareTo).orElse(today);
+        int absenceLookback = Math.max(1, ruleProperties.getAbsenceLookbackDays());
+        int queryLookback = Math.max(90, Math.max(absenceLookback, 56));
+        List<ScheduleLesson> lessons = classIds.isEmpty() ? Collections.emptyList()
+                : scheduleLessonMapper.selectList(new LambdaQueryWrapper<ScheduleLesson>()
+                        .in(ScheduleLesson::getClassId, classIds)
+                        .ge(ScheduleLesson::getLessonDate, minAsOf.minusDays(queryLookback))
+                        .le(ScheduleLesson::getLessonDate, maxAsOf)
+                        .in(ScheduleLesson::getStatus, 1, 2));
+        Map<Long, List<ScheduleLesson>> lessonsByClass = lessons.stream()
+                .filter(l -> l.getClassId() != null)
+                .collect(Collectors.groupingBy(ScheduleLesson::getClassId));
+        Map<Long, ScheduleLesson> lessonById = lessons.stream()
+                .filter(l -> l.getId() != null)
+                .collect(Collectors.toMap(ScheduleLesson::getId, Function.identity(), (a, b) -> a));
+
+        Map<Long, Map<Long, List<AttendEvent>>> eventsByStudentClass = new HashMap<>();
+        if (!lessonById.isEmpty()) {
+            List<Attendance> attendances = attendanceMapper.selectList(
+                    new LambdaQueryWrapper<Attendance>().in(Attendance::getLessonId, lessonById.keySet()));
+            for (Attendance att : attendances) {
+                if (att.getStudentId() == null || att.getStatus() == null
+                        || att.getStatus() < 1 || att.getStatus() > 4) {
+                    continue;
+                }
+                ScheduleLesson lesson = lessonById.get(att.getLessonId());
+                if (lesson == null || lesson.getClassId() == null || lesson.getLessonDate() == null) {
+                    continue;
+                }
+                eventsByStudentClass
+                        .computeIfAbsent(att.getStudentId(), k -> new HashMap<>())
+                        .computeIfAbsent(lesson.getClassId(), k -> new ArrayList<>())
+                        .add(new AttendEvent(lesson.getLessonDate(), att.getStatus(), att.getLessonId()));
+            }
+        }
+
+        Map<Long, List<LessonAccount>> accountsByStudent = studentIds.isEmpty() ? Collections.emptyMap()
+                : lessonAccountMapper.selectList(new LambdaQueryWrapper<LessonAccount>()
+                        .in(LessonAccount::getStudentId, studentIds))
+                .stream().filter(a -> a.getStudentId() != null)
+                .collect(Collectors.groupingBy(LessonAccount::getStudentId));
+
+        // 回测观察窗口：退班前 30 天（F2）；F5 仍按 8 周（56 天）
+        final int observationDays = 30;
+        List<RiskBacktestCalculator.Sample> samples = new ArrayList<>();
+        for (BacktestRecord record : records) {
+            ClassStudent cs = record.member();
+            ClassGroup cg = classMap.get(cs.getClassId());
+            Student st = studentMap.get(cs.getStudentId());
+            LocalDate asOf = record.asOf();
+
+            boolean classHasRecentSchedule = lessonsByClass
+                    .getOrDefault(cs.getClassId(), Collections.emptyList()).stream()
+                    .anyMatch(l -> l.getLessonDate() != null
+                            && !l.getLessonDate().isAfter(asOf)
+                            && !l.getLessonDate().isBefore(asOf.minusDays(absenceLookback)));
+
+            List<AttendEvent> events = eventsByStudentClass
+                    .getOrDefault(cs.getStudentId(), Collections.emptyMap())
+                    .getOrDefault(cs.getClassId(), Collections.emptyList()).stream()
+                    .filter(e -> e.lessonDate() != null && !e.lessonDate().isAfter(asOf))
+                    .toList();
+            LocalDate lastAttend = events.stream()
+                    .filter(e -> e.status() != null && (e.status() == 1 || e.status() == 2))
+                    .map(AttendEvent::lessonDate)
+                    .max(LocalDate::compareTo)
+                    .orElse(null);
+
+            LocalDate windowStart = asOf.minusDays(observationDays);
+            int scheduledCount = 0;
+            int absentCount = 0;
+            for (AttendEvent e : events) {
+                if (e.lessonDate().isBefore(windowStart)) {
+                    continue;
+                }
+                if (e.status() == 1 || e.status() == 2 || e.status() == 4) {
+                    scheduledCount++;
+                    if (e.status() == 4) {
+                        absentCount++;
+                    }
+                }
+            }
+
+            LocalDate week8Start = asOf.minusDays(56);
+            List<AttendEvent> recent8w = events.stream()
+                    .filter(e -> !e.lessonDate().isBefore(week8Start))
+                    .sorted(Comparator.comparing(AttendEvent::lessonDate).thenComparing(AttendEvent::lessonId))
+                    .toList();
+            boolean consecutiveAbsenceStreak = false;
+            int approvedLeaveCount8w = 0;
+            int run = 0;
+            for (AttendEvent e : recent8w) {
+                if (e.status() == 3) {
+                    approvedLeaveCount8w++;
+                    run = 0;
+                } else if (e.status() == 4) {
+                    run++;
+                    if (run >= 2) {
+                        consecutiveAbsenceStreak = true;
+                    }
+                } else if (e.status() == 1 || e.status() == 2) {
+                    run = 0;
+                }
+            }
+
+            List<RiskStudentFacts.AccountSnapshot> accountSnapshots = accountsByStudent
+                    .getOrDefault(cs.getStudentId(), Collections.emptyList()).stream()
+                    .map(a -> RiskStudentFacts.AccountSnapshot.builder()
+                            .remainingLessons(a.getRemainingLessons())
+                            .totalLessons(a.getTotalLessons())
+                            .expireDate(a.getExpireDate())
+                            .build())
+                    .collect(Collectors.toList());
+
+            RiskStudentFacts facts = RiskStudentFacts.builder()
+                    .classHasRecentSchedule(classHasRecentSchedule)
+                    .lastAttendDate(lastAttend)
+                    .scheduledCount28d(scheduledCount)
+                    .absentCount28d(absentCount)
+                    .accounts(accountSnapshots)
+                    .consecutiveAbsenceStreak(consecutiveAbsenceStreak)
+                    .approvedLeaveCount8w(approvedLeaveCount8w)
+                    .asOfDate(asOf)
+                    .build();
+            RiskScoreResult score = scoringEngine.score(facts, ruleProperties);
+
+            samples.add(RiskBacktestCalculator.Sample.builder()
+                    .studentId(cs.getStudentId())
+                    .studentName(st != null ? st.getName() : "")
+                    .classId(cs.getClassId())
+                    .className(cg != null ? cg.getClassName() : "")
+                    .referenceDate(asOf)
+                    .churned(record.churned())
+                    .riskScore(score.getTotal())
+                    .riskLevel(score.getRiskLevel())
+                    .f1(score.getF1())
+                    .f2(score.getF2())
+                    .f3(score.getF3())
+                    .f4(score.getF4())
+                    .f5(score.getF5())
+                    .lastAttendDate(lastAttend)
+                    .scheduledCount(scheduledCount)
+                    .absentCount(absentCount)
+                    .remainingLessons(score.getWorstRemainingLessons())
+                    .expireDate(score.getWorstExpireDate())
+                    .build());
+        }
+        return RiskBacktestCalculator.evaluate(samples, RiskBacktestCalculator.DEFAULT_MIN_CHURN_SAMPLE);
     }
 
     @Override

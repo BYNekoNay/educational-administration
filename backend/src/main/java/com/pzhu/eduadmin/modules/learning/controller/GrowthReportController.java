@@ -5,6 +5,7 @@ import com.pzhu.eduadmin.common.BusinessException;
 import com.pzhu.eduadmin.common.Result;
 import com.pzhu.eduadmin.common.dto.BatchResult;
 import com.pzhu.eduadmin.modules.learning.dto.GrowthReportBatchGenerateRequest;
+import com.pzhu.eduadmin.modules.learning.dto.GrowthReportCommentDraftVO;
 import com.pzhu.eduadmin.modules.learning.dto.GrowthReportCommentRequest;
 import com.pzhu.eduadmin.modules.learning.dto.GrowthReportGenerateRequest;
 import com.pzhu.eduadmin.modules.learning.dto.GrowthReportRegenerateRequest;
@@ -141,6 +142,15 @@ public class GrowthReportController {
         requireTeacherAccess(user, report.getStudentId());
         return Result.success(growthReportService.saveComment(id, request.getComment(),
                 "TEACHER".equals(user.getRoleCode()) ? user.getUserId() : null));
+    }
+
+    /** 按六维统计生成总评初稿（只读，不落库；返回初稿 + 命中规则） */
+    @GetMapping("/teacher/growth-reports/{id}/comment-draft")
+    @RequireRole({"TEACHER", "SUPER_ADMIN", "EDU_ADMIN"})
+    public Result<GrowthReportCommentDraftVO> commentDraft(@PathVariable Long id) {
+        StudentGrowthReport report = growthReportService.getById(id);
+        requireTeacherAccess(CurrentUserHolder.get(), report.getStudentId());
+        return Result.success(growthReportService.generateCommentDraft(id));
     }
 
     @PutMapping("/teacher/growth-reports/{id}/publish")

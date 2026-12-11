@@ -7,6 +7,7 @@ import com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
 import com.pzhu.eduadmin.modules.schedule.dto.AdjustRequestVO;
 import com.pzhu.eduadmin.modules.schedule.dto.AutoScheduleRequest;
+import com.pzhu.eduadmin.modules.schedule.dto.AutoScheduleResultVO;
 import com.pzhu.eduadmin.modules.schedule.dto.QuickAdjustRequest;
 
 import java.time.LocalDate;
@@ -40,7 +41,7 @@ public interface ScheduleService {
 
     void batchCreate(List<ScheduleLesson> lessons);
 
-    List<ScheduleLesson> autoSchedule(AutoScheduleRequest request);
+    AutoScheduleResultVO autoSchedule(AutoScheduleRequest request);
 
     // 教室
     Page<Classroom> pageClassrooms(int pageNum, int pageSize, String keyword, String sortField, String sortOrder);

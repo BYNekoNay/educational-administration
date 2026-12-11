@@ -100,6 +100,13 @@
           >{{ t.label }}</text>
         </view>
       </view>
+      <button class="btn-secondary draft-btn" :disabled="busy" @click="generateDraft">
+        按统计生成初稿
+      </button>
+      <view v-if="draftRules.length" class="draft-rules">
+        <text class="draft-rules-title">命中规则</text>
+        <text v-for="(r, i) in draftRules" :key="i" class="draft-rule">{{ r.sentence }}</text>
+      </view>
       <textarea
         v-model="comment"
         class="comment-textarea"
@@ -217,6 +224,7 @@ const report = ref(null)
 const reports = ref([])
 const comment = ref('')
 const busy = ref(false)
+const draftRules = ref([])
 
 const commentTemplates = [
   { label: '进步明显', text: '本阶段进步明显，基本功更加扎实，课堂专注度与表现力都有提升。' },
@@ -371,12 +379,14 @@ function onStudentChange(e) {
   studentIndex.value = Number(e.detail.value)
   report.value = null
   comment.value = ''
+  draftRules.value = []
   loadReports()
 }
 
 function selectReport(r) {
   report.value = r
   comment.value = r.teacherComment || ''
+  draftRules.value = []
   periodType.value = Number(r.periodType) || 1
   periodStart.value = r.periodStart || periodStart.value
   periodEnd.value = r.periodEnd || periodEnd.value
@@ -471,6 +481,26 @@ async function saveComment() {
   }
 }
 
+/** 按六维统计生成总评初稿（只读接口，不落库；保留上方静态模板） */
+async function generateDraft() {
+  if (busy.value || !report.value) return
+  busy.value = true
+  try {
+    const res = await api({ url: `/api/teacher/growth-reports/${report.value.id}/comment-draft` })
+    const draft = res.data?.draft || ''
+    draftRules.value = res.data?.rules || []
+    if (!draft) {
+      return uni.showToast({ title: '暂无足够统计数据生成初稿', icon: 'none' })
+    }
+    comment.value = comment.value.trim() ? `${comment.value}\n${draft}` : draft
+    uni.showToast({ title: `已生成初稿（命中${draftRules.value.length}条规则）`, icon: 'none' })
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '生成初稿失败'), icon: 'none' })
+  } finally {
+    busy.value = false
+  }
+}
+
 async function publish() {
   if (busy.value || !report.value) return
   if (!comment.value.trim()) {
@@ -549,6 +579,13 @@ onMounted(() => {
   font-size: 24rpx;
 }
 .template-chip.active { background: #0E7490; color: #FFF; }
+.draft-btn { margin-top: 14rpx; }
+.draft-rules {
+  margin-top: 12rpx; padding: 14rpx 18rpx;
+  background: #F7FBFC; border-radius: 10rpx;
+}
+.draft-rules-title { display: block; font-size: 22rpx; color: #0E7490; font-weight: 600; }
+.draft-rule { display: block; margin-top: 4rpx; font-size: 22rpx; color: #8C7E74; line-height: 1.5; }
 
 /* 批量生成弹层 */
 .overlay {

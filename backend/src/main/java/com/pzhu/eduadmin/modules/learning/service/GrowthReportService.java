@@ -1,5 +1,6 @@
 package com.pzhu.eduadmin.modules.learning.service;
 
+import com.pzhu.eduadmin.modules.learning.dto.GrowthReportCommentDraftVO;
 import com.pzhu.eduadmin.modules.learning.dto.GrowthReportGenerateRequest;
 import com.pzhu.eduadmin.modules.learning.entity.StudentGrowthReport;
 
@@ -17,6 +18,9 @@ public interface GrowthReportService {
 
     /** 保存教师总评（不改变 version） */
     StudentGrowthReport saveComment(Long id, String comment, Long teacherId);
+
+    /** 按六维统计生成总评初稿（只读，不落库；返回初稿与命中规则） */
+    GrowthReportCommentDraftVO generateCommentDraft(Long id);
 
     /** 发布（status=2 + published_at；同版本重复发布幂等） */
     StudentGrowthReport publish(Long id);

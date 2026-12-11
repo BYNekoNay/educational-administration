@@ -11,6 +11,7 @@ import com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
 import com.pzhu.eduadmin.modules.schedule.dto.AdjustRequestVO;
 import com.pzhu.eduadmin.modules.schedule.dto.AutoScheduleRequest;
+import com.pzhu.eduadmin.modules.schedule.dto.AutoScheduleResultVO;
 import com.pzhu.eduadmin.modules.schedule.dto.QuickAdjustRequest;
 import com.pzhu.eduadmin.modules.schedule.service.ScheduleImportService;
 import com.pzhu.eduadmin.modules.schedule.service.LessonCompletionService;
@@ -129,7 +130,7 @@ public class ScheduleController {
     @PostMapping("/schedules/auto")
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
     @RequirePermission({"menu:schedule"})
-    public Result<List<ScheduleLesson>> autoSchedule(@Valid @RequestBody AutoScheduleRequest request) {
+    public Result<AutoScheduleResultVO> autoSchedule(@Valid @RequestBody AutoScheduleRequest request) {
         return Result.success(scheduleService.autoSchedule(request));
     }
 

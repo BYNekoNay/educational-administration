@@ -5,6 +5,7 @@ import com.pzhu.eduadmin.common.PageResult;
 import com.pzhu.eduadmin.common.Result;
 import com.pzhu.eduadmin.modules.risk.dto.FollowUpRequest;
 import com.pzhu.eduadmin.modules.risk.dto.NotifyRequest;
+import com.pzhu.eduadmin.modules.risk.dto.RiskBacktestVO;
 import com.pzhu.eduadmin.modules.risk.dto.RiskStudentVO;
 import com.pzhu.eduadmin.modules.risk.dto.RiskSummaryVO;
 import com.pzhu.eduadmin.modules.risk.entity.StudentRiskFollowup;
@@ -47,6 +48,13 @@ public class RiskWarningController {
     @GetMapping("/summary")
     public Result<RiskSummaryVO> summary() {
         return Result.success(riskWarningService.summary());
+    }
+
+    /** 流失评分回测（只读）：历史退班前 30 天重算命中率/前 20% 召回率 */
+    @GetMapping("/backtest")
+    @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
+    public Result<RiskBacktestVO> backtest() {
+        return Result.success(riskWarningService.backtest());
     }
 
     @PutMapping("/{studentId}/follow-up")

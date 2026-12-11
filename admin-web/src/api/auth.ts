@@ -12,6 +12,7 @@ import type {
   PageParams,
   PermissionItem,
   RiskStudentRow,
+  RiskBacktest,
   RiskFollowupLogItem,
   RiskSummary,
   RoleInfo,
@@ -112,6 +113,8 @@ export const statisticsApi = {
     request.get<PageData<RiskStudentRow>>('/admin/risk-warnings', { params }),
   /** 流失预警风险分布汇总 */
   riskSummary: () => request.get<RiskSummary>('/admin/risk-warnings/summary'),
+  /** 流失评分回测（只读）：退班前 30 天重算命中率/前 20% 召回率 */
+  riskBacktest: () => request.get<RiskBacktest>('/admin/risk-warnings/backtest'),
   /** 标记跟进状态 { status, remark, resultType?, nextFollowUpAt? } */
   riskFollowUp: (studentId: number, data: { status: number; remark?: string; resultType?: string; nextFollowUpAt?: string }) =>
     request.put<void>(`/admin/risk-warnings/${studentId}/follow-up`, data),

@@ -37,6 +37,12 @@ public class RiskStudentFacts {
     /** F5：近 8 周已批准请假 >= 3 次 */
     private int approvedLeaveCount8w;
 
+    /**
+     * 计算基准日：null=今天（实时预警）；回测时传入历史时点（如退班日），
+     * 使 F1 沉寂度 / F4 到期紧迫度按该时点计算。公式与阈值保持不变。
+     */
+    private LocalDate asOfDate;
+
     /** 单个课时账户快照 */
     @Data
     @Builder

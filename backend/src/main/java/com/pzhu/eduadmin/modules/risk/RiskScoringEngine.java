@@ -47,6 +47,8 @@ public class RiskScoringEngine {
         int f4 = Math.min(scoreF4(facts), capF4);
         int f5 = p.isF5ExtraEnabled() ? Math.min(scoreF5(facts), capF5) : 0;
 
+        LocalDate asOf = facts.getAsOfDate() != null ? facts.getAsOfDate() : LocalDate.now();
+
         int total = Math.min(f1 + f2 + f3 + f4 + f5, 100);
 
         String level = resolveLevel(total, p);
@@ -67,7 +69,7 @@ public class RiskScoringEngine {
                 .worstTotalLessons(worst.total)
                 .worstExpireDate(worst.expireDate)
                 .daysToExpire(worst.expireDate != null
-                        ? ChronoUnit.DAYS.between(LocalDate.now(), worst.expireDate)
+                        ? ChronoUnit.DAYS.between(asOf, worst.expireDate)
                         : null)
                 .build();
     }
@@ -81,7 +83,8 @@ public class RiskScoringEngine {
             // 从未到课但班级在近期运转 → 视为高沉默
             return 70;
         }
-        long days = ChronoUnit.DAYS.between(facts.getLastAttendDate(), LocalDate.now());
+        LocalDate asOf = facts.getAsOfDate() != null ? facts.getAsOfDate() : LocalDate.now();
+        long days = ChronoUnit.DAYS.between(facts.getLastAttendDate(), asOf);
         if (days <= 7) return 0;
         if (days <= 14) return 10;
         if (days <= 21) return 20;
@@ -138,20 +141,21 @@ public class RiskScoringEngine {
     /** F4 到期紧迫度：取学员账户中最高分项 */
     int scoreF4(RiskStudentFacts facts) {
         int worst = 0;
+        LocalDate asOf = facts.getAsOfDate() != null ? facts.getAsOfDate() : LocalDate.now();
         if (facts.getAccounts() != null) {
             for (RiskStudentFacts.AccountSnapshot account : facts.getAccounts()) {
-                int s = scoreAccountF4(account);
+                int s = scoreAccountF4(account, asOf);
                 if (s > worst) worst = s;
             }
         }
         return worst;
     }
 
-    private int scoreAccountF4(RiskStudentFacts.AccountSnapshot account) {
+    private int scoreAccountF4(RiskStudentFacts.AccountSnapshot account, LocalDate asOf) {
         if (account.getExpireDate() == null) {
             return 0;
         }
-        long days = ChronoUnit.DAYS.between(LocalDate.now(), account.getExpireDate());
+        long days = ChronoUnit.DAYS.between(asOf, account.getExpireDate());
         boolean hasRemaining = account.getRemainingLessons() != null
                 && account.getRemainingLessons().compareTo(BigDecimal.ZERO) > 0;
         if (days < 0) {

@@ -20,6 +20,7 @@ import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
 import com.pzhu.eduadmin.modules.schedule.entity.Period;
 import com.pzhu.eduadmin.modules.schedule.dto.AdjustRequestVO;
 import com.pzhu.eduadmin.modules.schedule.dto.AutoScheduleRequest;
+import com.pzhu.eduadmin.modules.schedule.dto.AutoScheduleResultVO;
 import com.pzhu.eduadmin.modules.schedule.mapper.*;
 import com.pzhu.eduadmin.common.EntityNameResolver;
 import com.pzhu.eduadmin.modules.course.entity.ClassStudent;
@@ -553,7 +554,7 @@ public class ScheduleServiceImpl implements ScheduleService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
-    public List<ScheduleLesson> autoSchedule(AutoScheduleRequest request) {
+    public AutoScheduleResultVO autoSchedule(AutoScheduleRequest request) {
         if (scheduleLessonMapper.lockAutoSchedule() == null) {
             throw new BusinessException(500, "智能排课事务锁未初始化");
         }
@@ -608,12 +609,16 @@ public class ScheduleServiceImpl implements ScheduleService {
                     .forEach(lesson -> teacherDailyLoad.merge(lesson.getLessonDate(), 1L, Long::sum));
         }
         List<ScheduleLesson> generated = new ArrayList<>();
+        List<AutoScheduleResultVO.Item> items = new ArrayList<>();
+        int postponedDays = 0;
+        int avoidedConflicts = 0;
         LocalDate date = request.getStartDate();
         while (!date.isAfter(request.getEndDate()) && generated.size() < request.getLessonCount()) {
             if (weekdays.contains(date.getDayOfWeek().getValue())) {
                 // 候选日该教师课次已达上限：跳过该日期，把课次顺延到后续可用日期
                 if (request.getMaxLessonsPerDay() != null
                         && teacherDailyLoad.getOrDefault(date, 0L) >= request.getMaxLessonsPerDay()) {
+                    postponedDays++;
                     date = date.plusDays(1);
                     continue;
                 }
@@ -626,10 +631,17 @@ public class ScheduleServiceImpl implements ScheduleService {
                     candidate.setStartTime(request.getStartTime());
                     candidate.setEndTime(request.getEndTime());
                     candidate.setStatus(1);
-                    if (scheduleConflictService.checkConflict(candidate).isEmpty()) {
+                    List<String> conflicts = scheduleConflictService.checkConflict(candidate);
+                    if (conflicts.isEmpty()) {
                         generated.add(candidate);
+                        items.add(AutoScheduleResultVO.Item.of(candidate,
+                                buildAutoScheduleReason(request, classGroup, room,
+                                        postponedDays, avoidedConflicts)));
+                        postponedDays = 0;
+                        avoidedConflicts = 0;
                         break;
                     }
+                    avoidedConflicts += conflicts.size();
                 }
             }
             date = date.plusDays(1);
@@ -639,7 +651,37 @@ public class ScheduleServiceImpl implements ScheduleService {
             throw new BusinessException(409, "指定日期范围内无法生成足够的无冲突课次");
         }
         batchCreate(generated);
-        return generated;
+
+        AutoScheduleResultVO result = new AutoScheduleResultVO();
+        result.setRequestedCount(request.getLessonCount());
+        result.setGeneratedCount(generated.size());
+        result.setItems(items);
+        return result;
+    }
+
+    /** 生成单条课次的可解释排课依据（容量最省教室 / 避开 N 个冲突 / 教师单日上限顺延） */
+    private String buildAutoScheduleReason(AutoScheduleRequest request, ClassGroup classGroup,
+                                           Classroom room, int postponedDays, int avoidedConflicts) {
+        StringBuilder reason = new StringBuilder();
+        if (postponedDays > 0) {
+            reason.append("教师单日上限已满，顺延").append(postponedDays).append("个候选日后排入；");
+        }
+        String classCapacity = classGroup.getMaxStudentCount() == null
+                ? "未设置" : classGroup.getMaxStudentCount() + "人";
+        if (request.getClassroomId() != null) {
+            reason.append("使用指定教室「").append(room.getName()).append("」（容量")
+                    .append(room.getCapacity()).append("人，班级").append(classCapacity).append("）；");
+        } else {
+            reason.append("选择容量最省的可用教室「").append(room.getName()).append("」（容量")
+                    .append(room.getCapacity()).append("人，班级").append(classCapacity).append("）；");
+        }
+        if (avoidedConflicts > 0) {
+            reason.append("已避开").append(avoidedConflicts).append("个冲突；");
+        } else {
+            reason.append("无冲突；");
+        }
+        reason.append("排入课表");
+        return reason.toString();
     }
 
     @Override

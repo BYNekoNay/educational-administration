@@ -4,6 +4,7 @@ import type {
   AffectedLesson,
   Attendance,
   AutoScheduleRequest,
+  AutoScheduleResult,
   BatchOperationResult,
   ClassGroup,
   ClassStudent,
@@ -108,6 +109,9 @@ export const makeupApi = {
   create: (data: { leaveRequestId: number; targetScheduleId: number; remark?: string }) =>
     request.post<MakeupItem>('/edu/makeups', data),
   complete: (id: number) => request.put<MakeupItem>(`/edu/makeups/${id}/complete`),
+  // 撤销补课完成：已完成 → 待补课，不影响考勤与课时；原因必填
+  uncomplete: (id: number, reason: string) =>
+    request.put<MakeupItem>(`/edu/makeups/${id}/uncomplete`, { reason }),
   cancel: (id: number) => request.put<MakeupItem>(`/edu/makeups/${id}/cancel`),
 }
 
@@ -177,10 +181,13 @@ export const scheduleApi = {
   update: (id: number, data: Partial<ScheduleLesson>) => request.put<ScheduleLesson>(`/edu/schedules/${id}`, data),
   delete: (id: number) => request.delete<void>(`/edu/schedules/${id}`),
   complete: (id: number) => request.post<ScheduleLesson>(`/edu/schedules/${id}/complete`),
+  // 撤销结课：已完成 → 待上课，薪资已确认/发放时后端拒绝；原因必填
+  uncomplete: (id: number, reason: string) =>
+    request.post<ScheduleLesson>(`/edu/schedules/${id}/uncomplete`, { reason }),
   checkConflict: (data: Partial<ScheduleLesson>) =>
     request.post<ConflictCheckResult>('/edu/schedules/check-conflict', data),
   batchCreate: (data: Array<Partial<ScheduleLesson>>) => request.post<void>('/edu/schedules/batch', data),
-  autoSchedule: (data: AutoScheduleRequest) => request.post<ScheduleLesson[]>('/edu/schedules/auto', data),
+  autoSchedule: (data: AutoScheduleRequest) => request.post<AutoScheduleResult>('/edu/schedules/auto', data),
   /** 教务快速调课（拖拽）：{ lessonDate, startTime, endTime, reason } */
   quickAdjust: (id: number, data: QuickAdjustPayload) =>
     request.post<ScheduleLesson>(`/edu/schedules/${id}/quick-adjust`, data),
@@ -288,6 +295,10 @@ export const teacherApi = {
   resign: (id: number, leaveDate: string) =>
     request.put<void>(`/edu/teachers/${id}/resign`, { leaveDate }),
 
+  /** 撤销离职：清离职日、恢复在职与账号可用，version+1 使旧 token 失效；原因必填 */
+  restoreResignation: (id: number, reason: string) =>
+    request.put<void>(`/edu/teachers/${id}/resign/restore`, { reason }),
+
   /** 编辑教师公开档案（简介/头像/教龄/学历资质/教学风格/荣誉/是否对外展示） */
   updateProfile: (id: number, data: {
     bio?: string | null
@@ -391,6 +402,9 @@ export const examApi = {
   /** 颁发/更换电子证书（V16）：{ certificateNo?, certificateFileUrl? }，状态置为已发证并通知家长 */
   issueCertificate: (id: number, data: { certificateNo?: string; certificateFileUrl?: string }) =>
     request.put<ExamSignup>(`/edu/exams/signups/${id}/certificate`, data),
+  /** 撤销发证：证书失效、公开校验同步无效；原因必填 */
+  revokeCertificate: (id: number, reason: string) =>
+    request.post<ExamSignup>(`/edu/exams/signups/${id}/certificate/revoke`, { reason }),
   /** 批量录成绩：{ items: [{ signupId, score }] } */
   batchScore: (items: Array<{ signupId: number; score: number }>) =>
     request.post<BatchOperationResult>('/edu/exams/batch-score', { items }),
@@ -421,4 +435,7 @@ export const leaveRequestApi = {
   list: (params?: PageParams) => request.get<PageData<LeaveRequest>>('/edu/leave-requests', { params }),
   audit: (id: number, data: { status: number; remark?: string }) =>
     request.put<LeaveRequest>(`/edu/leave-requests/${id}/audit`, null, { params: { status: data.status, remark: data.remark } }),
+  // 撤销请假审批：恢复考勤为未录并扣回审批时回冲的课时，原因必填
+  revoke: (id: number, reason: string) =>
+    request.put<LeaveRequest>(`/edu/leave-requests/${id}/revoke`, { reason }),
 }

@@ -140,6 +140,11 @@ export interface PaymentRecord {
   operatorId?: number | null
   operatorRole?: string | null
   remark?: string | null
+  /** 1-正常，2-已作废（V38） */
+  status?: number | null
+  voidReason?: string | null
+  voidTime?: string | null
+  voidOperatorId?: number | null
   studentName?: string
   courseName?: string
   createTime?: string
@@ -553,6 +558,50 @@ export interface RiskStudentRow {
   followUpRemark?: string | null
 }
 
+/** 流失评分回测明细（后端 RiskBacktestItemVO） */
+export interface RiskBacktestItem {
+  rank: number
+  studentId?: number
+  studentName?: string
+  classId?: number | null
+  className?: string
+  churned: boolean
+  referenceDate?: string | null
+  riskScore?: number
+  riskLevel?: string
+  f1?: number
+  f2?: number
+  f3?: number
+  f4?: number
+  f5?: number
+  lastAttendDate?: string | null
+  scheduledCount?: number
+  absentCount?: number
+  remainingLessons?: number
+  expireDate?: string | null
+}
+
+/** 流失评分回测结果（后端 RiskBacktestVO） */
+export interface RiskBacktest {
+  churnSampleSize: number
+  activeSampleSize: number
+  totalSampleSize: number
+  sampleStartDate?: string | null
+  sampleEndDate?: string | null
+  sufficient: boolean
+  minChurnSampleSize: number
+  message?: string
+  highRiskHitRate?: number | null
+  highRiskCoverage?: number | null
+  top20Recall?: number | null
+  highRiskCount: number
+  highRiskChurnCount: number
+  top20Count: number
+  top20ChurnCount: number
+  items: RiskBacktestItem[]
+  methodology?: string
+}
+
 /** 风险跟进历史流水（V26） */
 export interface RiskFollowupLogItem {
   id?: number
@@ -744,6 +793,8 @@ export interface ExamSignup {
   certificateIssuedAt?: string | null
   /** 1=已报名，2=已考试，3=已发证 */
   status?: number
+  /** 证书状态：1-有效，2-已撤销（V38） */
+  certificateStatus?: number | null
   studentName?: string
   examName?: string
 }
@@ -1122,6 +1173,20 @@ export interface LeaveDispatchResult {
   endTime: string
   weekdays?: number[]
   lessonCount: number
+}
+
+/** 智能排课单条结果：课次 + 排课依据 */
+export interface AutoScheduleItem {
+  lesson: ScheduleLesson
+  /** 容量最省教室 / 避开 N 个冲突 / 教师单日上限顺延 */
+  reason: string
+}
+
+/** 智能排课结果（后端 AutoScheduleResultVO） */
+export interface AutoScheduleResult {
+  requestedCount: number
+  generatedCount: number
+  items: AutoScheduleItem[]
 }
 
 /** 拖拽快速调课请求（后端 QuickAdjustRequest） */

@@ -99,6 +99,25 @@ class RiskScoringEngineTest {
     }
 
     @Test
+    @DisplayName("回测基准日：F1/F4 按 asOfDate 计算，而非今天")
+    void asOfDate_usedForHistoricalBacktest() {
+        LocalDate asOf = LocalDate.of(2026, 1, 31);
+        RiskStudentFacts facts = RiskStudentFacts.builder()
+                .classHasRecentSchedule(true)
+                .lastAttendDate(asOf.minusDays(10))
+                .asOfDate(asOf)
+                .accounts(List.of(account(new BigDecimal("20"), new BigDecimal("20"), asOf.plusDays(10))))
+                .build();
+
+        RiskScoreResult result = engine.score(facts, new RiskRuleProperties());
+
+        assertThat(result.getF1()).isEqualTo(10);
+        assertThat(result.getF4()).isEqualTo(20);
+        assertThat(result.getDaysToExpire()).isEqualTo(10);
+    }
+
+
+    @Test
     @DisplayName("F2 缺勤倾向分档：0→0；≤25→8；≤50→16；>50→30")
     void f2_banding() {
         RiskRuleProperties props = new RiskRuleProperties();

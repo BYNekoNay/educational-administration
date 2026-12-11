@@ -70,7 +70,7 @@
           </template>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="200" fixed="right">
+      <el-table-column label="操作" width="300" fixed="right">
         <template #default="{ row }">
           <div style="display: flex; gap: 4px; white-space: nowrap; align-items: center">
             <el-tooltip :content="row.status !== 1 ? '仅待上课课次可编辑' : ''" :disabled="row.status === 1">
@@ -78,6 +78,9 @@
             </el-tooltip>
             <el-tooltip :content="row.status !== 1 ? '仅待上课课次可结课' : ''" :disabled="row.status === 1">
               <el-button size="small" type="success" :disabled="row.status !== 1" @click="handleComplete(row)">结课</el-button>
+            </el-tooltip>
+            <el-tooltip :content="row.status !== 2 ? '仅已完成课次可撤销结课' : ''" :disabled="row.status === 2">
+              <el-button size="small" type="warning" :disabled="row.status !== 2" @click="handleUncomplete(row)">撤销结课</el-button>
             </el-tooltip>
             <el-tooltip :content="row.status !== 1 ? '仅待上课课次可删除' : ''" :disabled="row.status === 1">
               <el-button size="small" type="danger" :disabled="row.status !== 1" @click="handleDelete(row)">删除</el-button>
@@ -179,6 +182,41 @@
       </template>
     </el-dialog>
 
+    <!-- 智能排课结果：逐条展示排课依据（可展开查看完整原因） -->
+    <el-dialog title="智能排课结果" v-model="autoResultVisible" width="760px">
+      <div v-if="autoResult" style="margin-bottom:12px">
+        请求生成 <b>{{ autoResult.requestedCount }}</b> 节，实际生成
+        <b style="color:#67c23a">{{ autoResult.generatedCount }}</b> 节
+        <span style="color:#909399;font-size:12px;margin-left:8px">点击行首箭头可展开完整排课依据</span>
+      </div>
+      <el-table :data="autoResult?.items || []" border size="small" max-height="420">
+        <el-table-column type="expand">
+          <template #default="{ row }">
+            <div class="auto-reason-detail">{{ row.reason }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="日期" width="110">
+          <template #default="{ row }">{{ row.lesson.lessonDate }}</template>
+        </el-table-column>
+        <el-table-column label="时间" width="130">
+          <template #default="{ row }">{{ row.lesson.startTime?.slice(0, 5) }} - {{ row.lesson.endTime?.slice(0, 5) }}</template>
+        </el-table-column>
+        <el-table-column label="教室" width="110">
+          <template #default="{ row }">
+            {{ roomList.find(r => r.id === row.lesson.classroomId)?.name || row.lesson.classroomId }}
+          </template>
+        </el-table-column>
+        <el-table-column label="排课依据" min-width="300">
+          <template #default="{ row }">
+            <span class="auto-reason-text">{{ row.reason }}</span>
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button type="primary" @click="autoResultVisible = false">知道了</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 批量排课弹窗 -->
     <el-dialog title="批量排课" v-model="batchVisible" width="700px">
       <div v-for="(item,idx) in batchItems" :key="idx" style="margin-bottom:12px;display:flex;gap:8px;align-items:center">
@@ -257,7 +295,7 @@ import { scheduleApi, classApi, teacherApi, classroomApi, periodApi } from '@/ap
 import ExportButton from '@/components/ExportButton.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ImportDialog from './components/ImportDialog.vue'
-import type { ClassGroup, Classroom, Period, ScheduleLesson, TeacherInfo } from '@/types'
+import type { AutoScheduleResult, ClassGroup, Classroom, Period, ScheduleLesson, TeacherInfo } from '@/types'
 
 const activeTab = ref('lessons')
 const canEditPeriod = (() => {
@@ -283,6 +321,8 @@ function rowClassName({ row }: { row: ScheduleLesson }) {
   return row.status === 4 && row.id != null && replacedLessonIds.value.has(row.id) ? 'replaced-row' : ''
 }
 const dialogVisible = ref(false), batchVisible = ref(false), autoVisible = ref(false), isEdit = ref(false)
+const autoResultVisible = ref(false)
+const autoResult = ref<AutoScheduleResult | null>(null)
 const importVisible = ref(false)
 const periods = ref<Period[]>([]), periodLoading = ref(false)
 const periodDialogVisible = ref(false), periodIsEdit = ref(false), periodSaving = ref(false)
@@ -450,6 +490,29 @@ async function handleComplete(row: ScheduleLesson) {
   }
 }
 
+/** 撤销结课：二次确认 + 必填原因；薪资已确认/发放时后端会拒绝并给出提示 */
+async function handleUncomplete(row: ScheduleLesson) {
+  try {
+    const { value } = await ElMessageBox.prompt(
+      '撤销后课次回到待上课，可重新录入考勤；若该月薪资已确认或已发放将无法撤销。请填写撤销原因：',
+      '撤销结课',
+      {
+        inputPlaceholder: '请输入撤销原因（必填）',
+        inputValidator: (v: string) => (v && v.trim() ? true : '撤销原因不能为空'),
+        confirmButtonText: '确认撤销',
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
+    )
+    await scheduleApi.uncomplete(row.id!, value.trim())
+    ElMessage.success('已撤销结课')
+    loadData()
+  } catch (e) {
+    if (e === 'cancel' || e === 'close') return
+    showError(e, '撤销结课失败')
+  }
+}
+
 async function handleDelete(row: ScheduleLesson) {
   try {
     await ElMessageBox.confirm('确定删除？', '提示', { type: 'warning' })
@@ -485,15 +548,17 @@ async function handleAutoSchedule() {
   autoScheduling.value = true
   try {
     // classId/teacherId 已由上方必选校验保证非空，显式取值为满足接口类型
-    await scheduleApi.autoSchedule({
+    const res = await scheduleApi.autoSchedule({
       ...autoForm,
       classId: autoForm.classId,
       teacherId: autoForm.teacherId,
       startDate: autoDateRange.value[0],
       endDate: autoDateRange.value[1]
     })
-    ElMessage.success('智能排课完成')
+    autoResult.value = res.data || null
     autoVisible.value = false
+    autoResultVisible.value = true
+    ElMessage.success(`智能排课完成，共生成 ${res.data?.generatedCount ?? 0} 节`)
     loadData()
   } catch (e) {
     showError(e, '智能排课失败')
@@ -557,5 +622,21 @@ onMounted(() => { loadOptions(); loadData(); loadPeriods() })
 }
 :deep(.replaced-row td) {
   background: var(--neutral-50, #fafafa) !important;
+}
+.auto-reason-detail {
+  padding: 8px 12px;
+  color: #606266;
+  font-size: 13px;
+  line-height: 1.6;
+  background: #fafafa;
+  border-radius: 4px;
+}
+.auto-reason-text {
+  display: block;
+  color: #606266;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: normal;
+  word-break: break-all;
 }
 </style>

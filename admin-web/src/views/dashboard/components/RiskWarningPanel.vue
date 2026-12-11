@@ -50,6 +50,7 @@
       <el-button type="success" size="small" :disabled="!selectedRows.length" @click="handleMarkFollowed">
         标记为已跟进
       </el-button>
+      <el-button type="warning" plain size="small" @click="openBacktest">评分回测</el-button>
     </div>
 
     <!-- 名单表格 -->
@@ -165,6 +166,68 @@
         </div>
       </div>
     </el-dialog>
+
+    <!-- 流失评分回测：退班前 30 天按现有五因子重算，只读 -->
+    <el-dialog title="流失评分回测" v-model="backtestVisible" width="920px">
+      <div v-if="backtestLoading" style="padding:20px;text-align:center;color:#909399">计算中…</div>
+      <template v-else-if="backtest">
+        <el-alert v-if="!backtest.sufficient" :title="backtest.message" type="warning"
+                  :closable="false" show-icon style="margin-bottom:12px" />
+        <div class="backtest-summary">
+          <div class="backtest-metric">
+            <span class="metric-value">{{ fmtPercent(backtest.highRiskHitRate) }}</span>
+            <span class="metric-label">高风险命中率</span>
+          </div>
+          <div class="backtest-metric">
+            <span class="metric-value">{{ fmtPercent(backtest.top20Recall) }}</span>
+            <span class="metric-label">前 20% 召回率</span>
+          </div>
+          <div class="backtest-metric">
+            <span class="metric-value">{{ fmtPercent(backtest.highRiskCoverage) }}</span>
+            <span class="metric-label">高风险覆盖率</span>
+          </div>
+          <div class="backtest-metric">
+            <span class="metric-value">{{ backtest.churnSampleSize }}/{{ backtest.activeSampleSize }}</span>
+            <span class="metric-label">退班样本 / 在班对照</span>
+          </div>
+        </div>
+        <div class="backtest-scope">
+          时间范围：{{ backtest.sampleStartDate || '—' }} 至 {{ backtest.sampleEndDate || '—' }}；
+          总样本 {{ backtest.totalSampleSize }}；
+          高风险 {{ backtest.highRiskChurnCount }}/{{ backtest.highRiskCount }} 为退班；
+          前 20%（{{ backtest.top20Count }} 人）中命中 {{ backtest.top20ChurnCount }} 名退班学员。
+        </div>
+        <el-table :data="backtest.items" border size="small" max-height="420" style="margin-top:10px">
+          <el-table-column prop="rank" label="#" width="50" />
+          <el-table-column prop="studentName" label="学员" width="90" />
+          <el-table-column prop="className" label="班级" width="110" />
+          <el-table-column label="样本" width="80">
+            <template #default="{ row }">
+              <el-tag :type="row.churned ? 'danger' : 'success'" size="small">
+                {{ row.churned ? '退班' : '在班' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="referenceDate" label="基准日" width="105" />
+          <el-table-column prop="riskScore" label="风险分" width="70" />
+          <el-table-column label="档位" width="70">
+            <template #default="{ row }">
+              <el-tag :type="tagType(row.riskLevel)" size="small">{{ levelLabel(row.riskLevel) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="五因子" min-width="130">
+            <template #default="{ row }">
+              F1{{ row.f1 }} F2{{ row.f2 }} F3{{ row.f3 }} F4{{ row.f4 }} F5{{ row.f5 }}
+            </template>
+          </el-table-column>
+          <el-table-column prop="lastAttendDate" label="最近到课" width="105" />
+        </el-table>
+        <div class="backtest-method">{{ backtest.methodology }}</div>
+      </template>
+      <template #footer>
+        <el-button type="primary" @click="backtestVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -176,7 +239,7 @@ import { classApi, courseApi } from '@/api/edu'
 import ExportButton from '@/components/ExportButton.vue'
 import { useAuthStore } from '@/stores/auth'
 import { showError } from '@/utils/error'
-import type { ClassGroup, Course, PageParams, RiskFollowupLogItem, RiskStudentRow } from '@/types'
+import type { ClassGroup, Course, PageParams, RiskBacktest, RiskFollowupLogItem, RiskStudentRow } from '@/types'
 
 const authStore = useAuthStore()
 // 跟进/通知动作仅教务管理员、超级管理员可操作（财务管理员仅查看统计口径）
@@ -217,6 +280,9 @@ const followUpForm = reactive<{ status: number; resultType: string; nextFollowUp
 const historyVisible = ref(false), historyLoading = ref(false)
 const history = ref<RiskFollowupLogItem[]>([])
 
+const backtestVisible = ref(false), backtestLoading = ref(false)
+const backtest = ref<RiskBacktest | null>(null)
+
 const exportParams = computed(() => ({
   level: filters.level || undefined,
   classId: filters.classId ?? undefined,
@@ -239,6 +305,23 @@ function tagType(level: string): string {
 function followLabel(status: number | null): string {
   const map: Record<number, string> = { 0: '待跟进', 1: '已跟进', 2: '暂不跟进' }
   return status == null ? '待跟进' : map[status] || '待跟进'
+}
+function fmtPercent(value?: number | null): string {
+  return value == null ? '—' : `${value}%`
+}
+
+async function openBacktest() {
+  backtestVisible.value = true
+  backtestLoading.value = true
+  backtest.value = null
+  try {
+    const res = await statisticsApi.riskBacktest()
+    backtest.value = res.data || null
+  } catch (e) {
+    showError(e, '评分回测加载失败')
+  } finally {
+    backtestLoading.value = false
+  }
 }
 
 async function loadSummary() {
@@ -417,4 +500,13 @@ onMounted(() => {
 .history-time { margin-left: auto; font-size: 12px; color: #909399; }
 .history-remark { margin-top: 6px; font-size: 13px; color: #303133; }
 .history-next { margin-top: 4px; font-size: 12px; color: #e6a23c; }
+.backtest-summary { display: flex; gap: 12px; flex-wrap: wrap; }
+.backtest-metric {
+  flex: 1; min-width: 140px; padding: 12px; text-align: center;
+  background: #f5f7fa; border-radius: 8px;
+}
+.metric-value { display: block; font-size: 24px; font-weight: 700; color: #0E7490; }
+.metric-label { display: block; margin-top: 4px; font-size: 12px; color: #909399; }
+.backtest-scope { margin-top: 10px; font-size: 12px; color: #606266; line-height: 1.6; }
+.backtest-method { margin-top: 10px; font-size: 12px; color: #909399; line-height: 1.5; }
 </style>

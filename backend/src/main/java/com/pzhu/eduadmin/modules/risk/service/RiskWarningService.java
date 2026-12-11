@@ -1,6 +1,7 @@
 package com.pzhu.eduadmin.modules.risk.service;
 
 import com.pzhu.eduadmin.common.PageResult;
+import com.pzhu.eduadmin.modules.risk.dto.RiskBacktestVO;
 import com.pzhu.eduadmin.modules.risk.dto.RiskStudentVO;
 import com.pzhu.eduadmin.modules.risk.dto.RiskSummaryVO;
 import com.pzhu.eduadmin.modules.risk.entity.StudentRiskFollowup;
@@ -33,6 +34,12 @@ public interface RiskWarningService {
 
     /** 机构维度风险分布汇总（全量，不随筛选变化） */
     RiskSummaryVO summary();
+
+    /**
+     * 流失评分回测（只读）：历史退班学员取退班前 30 天数据，按现有五因子重算，
+     * 并纳入当前在班学员作为对照，输出命中率、前 20% 召回率、样本量与逐人明细。
+     */
+    RiskBacktestVO backtest();
 
     /**
      * 更新/新增学员跟进状态（单学员 upsert）。

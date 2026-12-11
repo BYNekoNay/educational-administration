@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.pzhu.eduadmin.modules.course.entity.ClassGroup;
 import com.pzhu.eduadmin.modules.course.entity.Course;
 import com.pzhu.eduadmin.modules.schedule.dto.AutoScheduleRequest;
+import com.pzhu.eduadmin.modules.schedule.dto.AutoScheduleResultVO;
 import com.pzhu.eduadmin.modules.schedule.entity.Classroom;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
 import com.pzhu.eduadmin.modules.schedule.mapper.ClassroomMapper;
@@ -79,12 +80,21 @@ class AutoScheduleIntegrationTest extends IntegrationTestSupport {
         AutoScheduleRequest request = baseRequest(classGroup.getId(), teacherId, firstMonday);
         request.setLessonCount(3);
 
-        List<ScheduleLesson> generated = scheduleService.autoSchedule(request);
+        AutoScheduleResultVO result = scheduleService.autoSchedule(request);
+        List<ScheduleLesson> generated = result.getItems().stream()
+                .map(AutoScheduleResultVO.Item::getLesson).toList();
 
+        assertThat(result.getRequestedCount()).isEqualTo(3);
+        assertThat(result.getGeneratedCount()).isEqualTo(3);
         assertThat(generated).hasSize(3);
         assertThat(generated).extracting(ScheduleLesson::getLessonDate)
                 .containsExactly(firstMonday, firstMonday.plusWeeks(1), firstMonday.plusWeeks(2));
         assertThat(generated).allSatisfy(lesson -> assertThat(lesson.getStatus()).isEqualTo(1));
+        // 排课依据：容量最省教室 + 无冲突
+        assertThat(result.getItems()).allSatisfy(item -> {
+            assertThat(item.getReason()).contains("容量最省").contains("集成教室-A").contains("无冲突");
+            assertThat(item.getReason()).doesNotContain("顺延");
+        });
 
         // 真实落库：仅本班级 3 条课次
         assertThat(scheduleLessonMapper.selectCount(new LambdaQueryWrapper<ScheduleLesson>()
@@ -115,9 +125,50 @@ class AutoScheduleIntegrationTest extends IntegrationTestSupport {
         request.setLessonCount(1);
         request.setMaxLessonsPerDay(1);
 
-        List<ScheduleLesson> generated = scheduleService.autoSchedule(request);
+        AutoScheduleResultVO result = scheduleService.autoSchedule(request);
 
-        assertThat(generated).hasSize(1);
-        assertThat(generated.get(0).getLessonDate()).isEqualTo(firstMonday.plusWeeks(1));
+        assertThat(result.getItems()).hasSize(1);
+        ScheduleLesson generated = result.getItems().get(0).getLesson();
+        assertThat(generated.getLessonDate()).isEqualTo(firstMonday.plusWeeks(1));
+        // 三种原因之一：教师单日上限顺延
+        assertThat(result.getItems().get(0).getReason())
+                .contains("教师单日上限已满，顺延1个候选日");
+    }
+
+    @Test
+    @DisplayName("排课依据：最小教室冲突时自动改选次小教室并给出避开冲突原因")
+    void autoScheduleSkipsConflictingRoomAndExplains() {
+        Course course = givenCourse("集成课程-避冲突", 10, "1500.00");
+        ClassGroup classGroup = givenClassGroup(course.getId(), 8);
+        Long teacherId = givenTeacher();
+        Long smallRoomId = givenClassroom("集成小教室", 8);
+        Long largeRoomId = givenClassroom("集成大教室", 12);
+
+        LocalDate firstMonday = LocalDate.now().plusWeeks(1).with(DayOfWeek.MONDAY);
+        // 小教室同一时段已被其他教师/班级占用（只触发教室冲突）
+        Long otherTeacherId = givenTeacher();
+        ClassGroup otherClass = givenClassGroup(givenCourse("集成课程-占用", 10, "1000.00").getId(), 5);
+        ScheduleLesson occupied = new ScheduleLesson();
+        occupied.setClassId(otherClass.getId());
+        occupied.setTeacherId(otherTeacherId);
+        occupied.setClassroomId(smallRoomId);
+        occupied.setLessonDate(firstMonday);
+        occupied.setStartTime(LocalTime.of(10, 0));
+        occupied.setEndTime(LocalTime.of(11, 0));
+        occupied.setStatus(1);
+        scheduleLessonMapper.insert(occupied);
+
+        AutoScheduleRequest request = baseRequest(classGroup.getId(), teacherId, firstMonday);
+        request.setLessonCount(1);
+
+        AutoScheduleResultVO result = scheduleService.autoSchedule(request);
+
+        assertThat(result.getItems()).hasSize(1);
+        ScheduleLesson generated = result.getItems().get(0).getLesson();
+        assertThat(generated.getClassroomId()).isEqualTo(largeRoomId);
+        // 三种原因之一：避开 N 个冲突
+        assertThat(result.getItems().get(0).getReason())
+                .contains("避开").contains("冲突")
+                .contains("集成大教室");
     }
 }

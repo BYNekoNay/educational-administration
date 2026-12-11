@@ -15,6 +15,7 @@ import com.pzhu.eduadmin.modules.course.mapper.CourseMapper;
 import com.pzhu.eduadmin.modules.schedule.entity.*;
 import com.pzhu.eduadmin.modules.schedule.dto.AdjustRequestVO;
 import com.pzhu.eduadmin.modules.schedule.dto.AutoScheduleRequest;
+import com.pzhu.eduadmin.modules.schedule.dto.AutoScheduleResultVO;
 import com.pzhu.eduadmin.modules.schedule.mapper.*;
 import com.pzhu.eduadmin.modules.schedule.service.*;
 import com.pzhu.eduadmin.common.EntityNameResolver;
@@ -116,10 +117,12 @@ class ScheduleServiceMockTest {
 
         Classroom smallRoom = new Classroom();
         smallRoom.setId(1L);
+        smallRoom.setName("smallRoom");
         smallRoom.setCapacity(5);
         smallRoom.setStatus(1);
         Classroom suitableRoom = new Classroom();
         suitableRoom.setId(2L);
+        suitableRoom.setName("suitableRoom");
         suitableRoom.setCapacity(20);
         suitableRoom.setStatus(1);
 
@@ -140,11 +143,13 @@ class ScheduleServiceMockTest {
         when(scheduleConflictService.checkConflict(any())).thenReturn(Collections.emptyList());
         when(scheduleLessonMapper.insert(any(ScheduleLesson.class))).thenReturn(1);
 
-        List<ScheduleLesson> result = scheduleService.autoSchedule(request);
+        AutoScheduleResultVO result = scheduleService.autoSchedule(request);
 
-        assertThat(result).hasSize(2);
-        assertThat(result).allMatch(lesson -> lesson.getClassroomId().equals(2L));
-        assertThat(result).allMatch(lesson -> lesson.getLessonDate().getDayOfWeek() == DayOfWeek.MONDAY);
+        assertThat(result.getItems()).hasSize(2);
+        assertThat(result.getItems()).allMatch(item -> item.getLesson().getClassroomId().equals(2L));
+        assertThat(result.getItems()).allMatch(item -> item.getLesson().getLessonDate().getDayOfWeek() == DayOfWeek.MONDAY);
+        assertThat(result.getItems()).allSatisfy(item ->
+                assertThat(item.getReason()).contains("容量最省").contains("suitableRoom"));
         verify(scheduleLessonMapper, times(2)).insert(any(ScheduleLesson.class));
         verify(scheduleLessonMapper).lockAutoSchedule();
     }

@@ -15,6 +15,7 @@ import com.pzhu.eduadmin.modules.exam.entity.ExamSignup;
 import com.pzhu.eduadmin.modules.exam.mapper.ExamSignupMapper;
 import com.pzhu.eduadmin.modules.finance.entity.LessonFlow;
 import com.pzhu.eduadmin.modules.finance.mapper.LessonFlowMapper;
+import com.pzhu.eduadmin.modules.learning.dto.GrowthReportCommentDraftVO;
 import com.pzhu.eduadmin.modules.learning.dto.GrowthReportGenerateRequest;
 import com.pzhu.eduadmin.modules.learning.entity.Homework;
 import com.pzhu.eduadmin.modules.learning.entity.HomeworkSubmission;
@@ -194,9 +195,14 @@ public class GrowthReportServiceImpl implements GrowthReportService {
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
-    public StudentGrowthReport publish(Long id) {
+    public GrowthReportCommentDraftVO generateCommentDraft(Long id) {
         StudentGrowthReport report = requireReport(id);
+        return GrowthCommentDraftBuilder.build(parseStats(report.getStatsJson()));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public StudentGrowthReport publish(Long id) {        StudentGrowthReport report = requireReport(id);
         if (Integer.valueOf(STATUS_PUBLISHED).equals(report.getStatus())) {
             fillDisplayNames(List.of(report));
             return report;
