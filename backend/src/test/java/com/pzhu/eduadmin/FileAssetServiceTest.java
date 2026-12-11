@@ -61,6 +61,7 @@ class FileAssetServiceTest {
     @Mock private ClassGroupMapper classGroupMapper;
     @Mock private ParentStudentMapper parentStudentMapper;
     @Mock private ScheduleLessonMapper scheduleLessonMapper;
+    @Mock private com.pzhu.eduadmin.modules.user.mapper.UserMapper userMapper;
 
     private FileAssetService service;
 
@@ -77,7 +78,7 @@ class FileAssetServiceTest {
     void setUp() {
         service = new FileAssetService(fileAssetMapper, homeworkSubmissionMapper, homeworkMapper,
                 classMomentMapper, examSignupMapper, classStudentMapper, classGroupMapper,
-                parentStudentMapper, scheduleLessonMapper);
+                parentStudentMapper, scheduleLessonMapper, userMapper);
     }
 
     private LoginUser user(Long id, String roleCode) {

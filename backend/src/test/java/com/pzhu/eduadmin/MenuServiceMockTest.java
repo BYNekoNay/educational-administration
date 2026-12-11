@@ -7,6 +7,7 @@ import com.pzhu.eduadmin.common.BusinessException;
 import com.pzhu.eduadmin.common.IpUtil;
 import com.pzhu.eduadmin.common.EntityNameResolver;
 import com.pzhu.eduadmin.modules.statistics.service.OperationLogService;
+import com.pzhu.eduadmin.modules.user.dto.MenuSortItem;
 import com.pzhu.eduadmin.modules.user.entity.Menu;
 import com.pzhu.eduadmin.modules.user.entity.Permission;
 import com.pzhu.eduadmin.modules.user.mapper.MenuMapper;
@@ -151,6 +152,53 @@ class MenuServiceMockTest {
         Menu result = menuService.update(m);
 
         assertThat(result.getMenuName()).isEqualTo("旧菜单");
+    }
+
+    @Test
+    @DisplayName("拖拽排序：逐条更新 sort_order 并记录操作日志")
+    void reorder_updatesEachItemAndLogs() {
+        Menu m1 = new Menu();
+        m1.setId(1L);
+        Menu m2 = new Menu();
+        m2.setId(2L);
+        when(menuMapper.selectById(1L)).thenReturn(m1);
+        when(menuMapper.selectById(2L)).thenReturn(m2);
+        when(menuMapper.update(any(), any())).thenReturn(1);
+
+        MenuSortItem i1 = new MenuSortItem();
+        i1.setId(1L);
+        i1.setSortOrder(0);
+        MenuSortItem i2 = new MenuSortItem();
+        i2.setId(2L);
+        i2.setSortOrder(1);
+
+        menuService.reorder(List.of(i1, i2));
+
+        verify(menuMapper, times(2)).update(eq(null),
+                any(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class));
+        verify(operationLogService).log(eq("菜单管理"), contains("拖拽排序菜单：2 项"));
+    }
+
+    @Test
+    @DisplayName("拖拽排序：菜单不存在时 404，不产生任何更新")
+    void reorder_notFound() {
+        when(menuMapper.selectById(99L)).thenReturn(null);
+        MenuSortItem item = new MenuSortItem();
+        item.setId(99L);
+        item.setSortOrder(0);
+
+        assertThatThrownBy(() -> menuService.reorder(List.of(item)))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("菜单不存在");
+        verify(menuMapper, never()).update(any(), any());
+    }
+
+    @Test
+    @DisplayName("拖拽排序：空列表 400")
+    void reorder_emptyRejected() {
+        assertThatThrownBy(() -> menuService.reorder(List.of()))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("排序列表不能为空");
     }
 
     @Test

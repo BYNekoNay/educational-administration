@@ -70,6 +70,7 @@ class FileDownloadAccessTest {
     @Mock private ClassGroupMapper classGroupMapper;
     @Mock private ParentStudentMapper parentStudentMapper;
     @Mock private ScheduleLessonMapper scheduleLessonMapper;
+    @Mock private com.pzhu.eduadmin.modules.user.mapper.UserMapper userMapper;
 
     private MockMvc mockMvc;
     private String storedName;
@@ -91,7 +92,7 @@ class FileDownloadAccessTest {
         storedName = url.substring(url.lastIndexOf('/') + 1);
         FileAssetService assetService = new FileAssetService(fileAssetMapper, homeworkSubmissionMapper,
                 homeworkMapper, classMomentMapper, examSignupMapper, classStudentMapper,
-                classGroupMapper, parentStudentMapper, scheduleLessonMapper);
+                classGroupMapper, parentStudentMapper, scheduleLessonMapper, userMapper);
         mockMvc = MockMvcBuilders
                 .standaloneSetup(new FileController(storage, assetService))
                 .build();

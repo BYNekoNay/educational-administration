@@ -65,6 +65,8 @@ class ParentEnrollmentSnapshotServiceTest {
     @Mock private ScheduleLessonMapper scheduleLessonMapper;
     @Mock private ParentStudentMapper parentStudentMapper;
     @Mock private com.pzhu.eduadmin.modules.system.service.SysConfigService sysConfigService;
+    @Mock private com.pzhu.eduadmin.modules.user.service.UserService userService;
+    @Mock private com.pzhu.eduadmin.modules.user.service.TeacherPublicProfileService teacherPublicProfileService;
 
     @InjectMocks
     private EnrollmentServiceImpl enrollmentService;

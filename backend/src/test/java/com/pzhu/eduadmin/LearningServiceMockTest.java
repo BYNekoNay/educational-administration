@@ -23,6 +23,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +31,8 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -96,6 +99,81 @@ class LearningServiceMockTest {
         Homework result = learningService.createHomework(hw);
 
         assertThat(result.getId()).isEqualTo(100L);
+    }
+
+    @Test
+    @DisplayName("创建作业带截止时间 — deadline 随实体持久化")
+    void createHomework_deadlinePersisted() {
+        LocalDateTime deadline = LocalDateTime.now().plusDays(1).withNano(0);
+        Homework hw = new Homework();
+        hw.setLessonId(10L);
+        hw.setContent("练习曲");
+        hw.setDeadline(deadline);
+        when(homeworkMapper.insert(any(Homework.class))).thenReturn(1);
+
+        Homework result = learningService.createHomework(hw);
+
+        assertThat(result.getDeadline()).isEqualTo(deadline);
+        verify(homeworkMapper).insert(argThat((Homework saved) -> deadline.equals(saved.getDeadline())));
+    }
+
+    @Test
+    @DisplayName("创建作业截止时间早于当前时间 — 抛出 400 且不落库")
+    void createHomework_pastDeadlineRejected() {
+        Homework hw = new Homework();
+        hw.setLessonId(10L);
+        hw.setContent("练习曲");
+        hw.setDeadline(LocalDateTime.now().minusMinutes(1));
+
+        assertThatThrownBy(() -> learningService.createHomework(hw))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("截止时间不能早于当前时间");
+        verify(homeworkMapper, never()).insert(any(Homework.class));
+    }
+
+    @Test
+    @DisplayName("更新作业截止时间 — 通过 LambdaUpdateWrapper 写入")
+    void updateHomework_deadlinePersisted() {
+        LocalDateTime deadline = LocalDateTime.now().plusDays(2).withNano(0);
+        Homework existing = new Homework();
+        existing.setId(1L);
+        existing.setLessonId(10L);
+        Homework updated = new Homework();
+        updated.setId(1L);
+        updated.setLessonId(10L);
+        updated.setDeadline(deadline);
+        when(homeworkMapper.selectById(1L)).thenReturn(existing, updated);
+        when(homeworkMapper.update(eq(null), any(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class)))
+                .thenReturn(1);
+
+        Homework req = new Homework();
+        req.setId(1L);
+        req.setDeadline(deadline);
+        Homework result = learningService.updateHomework(req);
+
+        assertThat(result.getDeadline()).isEqualTo(deadline);
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper>
+                captor = org.mockito.ArgumentCaptor.forClass(
+                        com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
+        verify(homeworkMapper).update(eq(null), captor.capture());
+        assertThat(captor.getValue().getSqlSet()).contains("deadline");
+    }
+
+    @Test
+    @DisplayName("更新作业截止时间为过去 — 抛出 400 且不写库")
+    void updateHomework_pastDeadlineRejected() {
+        Homework existing = new Homework();
+        existing.setId(1L);
+        when(homeworkMapper.selectById(1L)).thenReturn(existing);
+
+        Homework req = new Homework();
+        req.setId(1L);
+        req.setDeadline(LocalDateTime.now().minusMinutes(1));
+
+        assertThatThrownBy(() -> learningService.updateHomework(req))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("截止时间不能早于当前时间");
+        verify(homeworkMapper, never()).update(any(), any());
     }
 
     @Test

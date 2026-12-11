@@ -11,6 +11,7 @@ import com.pzhu.eduadmin.modules.course.mapper.ClassGroupMapper;
 import com.pzhu.eduadmin.modules.course.mapper.ClassStudentMapper;
 import com.pzhu.eduadmin.modules.course.mapper.CourseMapper;
 import com.pzhu.eduadmin.modules.enrollment.entity.Enrollment;
+import com.pzhu.eduadmin.modules.enrollment.mapper.EnrollmentContractMapper;
 import com.pzhu.eduadmin.modules.enrollment.mapper.EnrollmentMapper;
 import com.pzhu.eduadmin.modules.enrollment.service.EnrollmentServiceImpl;
 import com.pzhu.eduadmin.modules.finance.entity.PaymentRecord;
@@ -50,6 +51,7 @@ import java.util.*;
 class EnrollmentServiceMockTest {
 
     @Mock private EnrollmentMapper enrollmentMapper;
+    @Mock private EnrollmentContractMapper contractMapper;
     @Mock private OperationLogService operationLogService;
     @Mock private EntityNameResolver nameResolver;
     @Mock private StudentMapper studentMapper;

@@ -9,6 +9,7 @@ import com.pzhu.eduadmin.modules.exam.entity.ExamSignup;
 import com.pzhu.eduadmin.modules.finance.entity.LessonAccount;
 import com.pzhu.eduadmin.modules.finance.entity.RefundRecord;
 import com.pzhu.eduadmin.modules.finance.mapper.LessonAccountMapper;
+import com.pzhu.eduadmin.modules.learning.entity.Homework;
 import com.pzhu.eduadmin.modules.learning.entity.HomeworkSubmission;
 import com.pzhu.eduadmin.modules.notification.entity.Notification;
 import com.pzhu.eduadmin.modules.notification.service.NotificationService;
@@ -221,6 +222,51 @@ class ParentNotifyServiceTest {
                 contains("HOMEWORK_REVIEW:101:"));
         verify(notificationService).sendOnce(eq(7L), any(Notification.class),
                 eq("HOMEWORK_REVIEW:101:7"));
+    }
+
+    // ==================== 作业布置（V37 截止时间提醒） ====================
+
+    @Test
+    @DisplayName("作业布置：deadline 非空时通知该班级绑定家长，dedupe 含作业 ID")
+    void notifyHomeworkAssigned_sendsToClassParentsOnce() {
+        Homework homework = new Homework();
+        homework.setId(123L);
+        homework.setLessonId(8L);
+        homework.setDeadline(java.time.LocalDateTime.of(2026, 12, 20, 18, 0));
+        ScheduleLesson lesson = new ScheduleLesson();
+        lesson.setId(8L);
+        lesson.setClassId(100L);
+        com.pzhu.eduadmin.modules.course.entity.ClassStudent cs =
+                new com.pzhu.eduadmin.modules.course.entity.ClassStudent();
+        cs.setClassId(100L);
+        cs.setStudentId(5L);
+        cs.setStatus(1);
+        when(scheduleLessonMapper.selectById(8L)).thenReturn(lesson);
+        when(classStudentMapper.selectList(any())).thenReturn(List.of(cs));
+        when(nameResolver.getClassName(100L)).thenReturn("美术周末A班");
+
+        service.notifyHomeworkAssigned(homework);
+
+        verify(notificationService, times(2)).sendOnce(anyLong(), any(Notification.class),
+                org.mockito.ArgumentMatchers.startsWith("HOMEWORK_ASSIGN:123:"));
+        org.mockito.ArgumentCaptor<Notification> captor =
+                org.mockito.ArgumentCaptor.forClass(Notification.class);
+        verify(notificationService, atLeastOnce()).sendOnce(anyLong(), captor.capture(), anyString());
+        assertThat(captor.getAllValues().get(0).getContent())
+                .contains("美术周末A班").contains("2026-12-20 18:00");
+        assertThat(captor.getAllValues().get(0).getType()).isEqualTo("HOMEWORK_ASSIGNED");
+    }
+
+    @Test
+    @DisplayName("作业布置：deadline 为空时不发送提醒")
+    void notifyHomeworkAssigned_skipsWithoutDeadline() {
+        Homework homework = new Homework();
+        homework.setId(124L);
+        homework.setLessonId(8L);
+
+        service.notifyHomeworkAssigned(homework);
+
+        verify(notificationService, never()).sendOnce(anyLong(), any(Notification.class), anyString());
     }
 
     // ==================== 考级发证（1B） ====================
