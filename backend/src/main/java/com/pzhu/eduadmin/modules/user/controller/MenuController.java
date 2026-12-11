@@ -2,6 +2,7 @@ package com.pzhu.eduadmin.modules.user.controller;
 
 import com.pzhu.eduadmin.common.BusinessException;
 import com.pzhu.eduadmin.common.Result;
+import com.pzhu.eduadmin.modules.user.dto.MenuReorderRequest;
 import com.pzhu.eduadmin.modules.user.entity.Menu;
 import com.pzhu.eduadmin.modules.user.service.MenuService;
 import com.pzhu.eduadmin.security.RequireRole;
@@ -80,6 +81,13 @@ public class MenuController {
         menu.setCreateTime(null);
         menu.setUpdateTime(null);
         return Result.success(menuService.update(menu));
+    }
+
+    /** 拖拽排序：批量更新 sort_order，权限与菜单 CRUD 一致（menu:menu）。 */
+    @PutMapping("/reorder")
+    public Result<Void> reorder(@Valid @RequestBody MenuReorderRequest request) {
+        menuService.reorder(request == null ? null : request.getItems());
+        return Result.success();
     }
 
     @DeleteMapping("/{id}")

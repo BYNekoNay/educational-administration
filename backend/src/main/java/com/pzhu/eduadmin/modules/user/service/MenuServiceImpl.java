@@ -1,7 +1,9 @@
 package com.pzhu.eduadmin.modules.user.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.pzhu.eduadmin.common.BusinessException;
+import com.pzhu.eduadmin.modules.user.dto.MenuSortItem;
 import com.pzhu.eduadmin.modules.user.entity.Menu;
 import com.pzhu.eduadmin.modules.user.entity.Permission;
 import com.pzhu.eduadmin.modules.user.mapper.MenuMapper;
@@ -92,6 +94,42 @@ public class MenuServiceImpl implements MenuService {
         operationLogService.log("菜单管理", "编辑菜单：" + menu.getMenuName());
 
         return getById(menu.getId());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void reorder(List<MenuSortItem> items) {
+        if (items == null || items.isEmpty()) {
+            throw new BusinessException(400, "排序列表不能为空");
+        }
+        if (items.size() > 500) {
+            throw new BusinessException(400, "单次排序不能超过500条");
+        }
+        Set<Long> seen = new HashSet<>();
+        for (MenuSortItem item : items) {
+            if (item == null || item.getId() == null) {
+                throw new BusinessException(400, "菜单ID不能为空");
+            }
+            if (item.getSortOrder() == null) {
+                throw new BusinessException(400, "排序值不能为空");
+            }
+            if (item.getSortOrder() < 0) {
+                throw new BusinessException(400, "排序值不能为负数");
+            }
+            if (!seen.add(item.getId())) {
+                throw new BusinessException(400, "菜单ID重复：" + item.getId());
+            }
+            if (menuMapper.selectById(item.getId()) == null) {
+                throw new BusinessException(404, "菜单不存在(id=" + item.getId() + ")");
+            }
+        }
+        for (MenuSortItem item : items) {
+            menuMapper.update(null, new LambdaUpdateWrapper<Menu>()
+                    .eq(Menu::getId, item.getId())
+                    .set(Menu::getSortOrder, item.getSortOrder())
+                    .set(Menu::getUpdateTime, java.time.LocalDateTime.now()));
+        }
+        operationLogService.log("菜单管理", "拖拽排序菜单：" + items.size() + " 项");
     }
 
     @Override

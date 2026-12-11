@@ -4,7 +4,15 @@
       <span style="color: #606266; font-size: 14px">菜单树管理（调整层级、排序、图标、路由）</span>
       <el-button type="primary" @click="showDialog()" :icon="Plus">新增顶级菜单</el-button>
     </div>
+    <div class="drag-tip">拖拽行首 ⠿ 图标可调整同级菜单顺序，松开后自动保存</div>
 
+    <div
+      class="menu-drag-wrap"
+      @dragstart="onDragStart"
+      @dragover="onDragOver"
+      @drop="onDrop"
+      @dragend="onDragEnd"
+    >
     <el-table
       :data="menuTree"
       row-key="id"
@@ -13,8 +21,14 @@
       v-loading="loading"
       size="small"
       default-expand-all
+      :row-class-name="rowClassName"
       :tree-props="{ children: 'children', hasChildren: 'hasChildren' }"
     >
+      <el-table-column label="排序" width="60" align="center">
+        <template #default>
+          <span class="drag-handle" draggable="true" title="拖拽调整同级排序">⠿</span>
+        </template>
+      </el-table-column>
       <el-table-column prop="menuName" label="菜单名称" min-width="140" />
       <el-table-column prop="icon" label="图标" width="100" align="center">
         <template #default="{ row }">
@@ -60,6 +74,7 @@
         </template>
       </el-table-column>
     </el-table>
+    </div>
 
     <!-- 菜单表单弹窗 -->
     <el-dialog
@@ -228,5 +243,114 @@ async function handleDelete(id: number) {
   }
 }
 
+// ---- 同级菜单拖拽排序（HTML5 draggable，无新依赖） ----
+const draggingId = ref<number | null>(null)
+const dragOverId = ref<number | null>(null)
+
+function rowClassName({ row }: { row: MenuItem }) {
+  return `menu-row menu-row-${row.id}${dragOverId.value === row.id ? ' drag-over' : ''}`
+}
+
+function rowIdFromEl(target: EventTarget | null): number | null {
+  const tr = (target as HTMLElement | null)?.closest?.('tr')
+  if (!tr) return null
+  const cls = Array.from(tr.classList).find(c => c.startsWith('menu-row-'))
+  if (!cls) return null
+  const id = Number(cls.slice('menu-row-'.length))
+  return Number.isFinite(id) ? id : null
+}
+
+function onDragStart(e: DragEvent) {
+  const target = e.target as HTMLElement | null
+  // 仅拖拽手柄可发起排序，避免误拖整行
+  if (!target?.classList?.contains('drag-handle')) {
+    e.preventDefault()
+    return
+  }
+  const id = rowIdFromEl(target)
+  if (id == null) { e.preventDefault(); return }
+  draggingId.value = id
+  e.dataTransfer?.setData('text/plain', String(id))
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
+}
+
+function onDragOver(e: DragEvent) {
+  if (draggingId.value == null) return
+  const id = rowIdFromEl(e.target)
+  if (id == null) return
+  e.preventDefault()
+  if (dragOverId.value !== id) dragOverId.value = id
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+}
+
+function onDragEnd() {
+  draggingId.value = null
+  dragOverId.value = null
+}
+
+function findNodeWithSiblings(id: number): { list: MenuItem[]; index: number } | null {
+  const walk = (nodes: MenuItem[]): { list: MenuItem[]; index: number } | null => {
+    for (let i = 0; i < nodes.length; i += 1) {
+      if (nodes[i].id === id) return { list: nodes, index: i }
+      const children = nodes[i].children || []
+      const hit = walk(children)
+      if (hit) return hit
+    }
+    return null
+  }
+  return walk(menuTree.value)
+}
+
+async function onDrop(e: DragEvent) {
+  e.preventDefault()
+  const sourceId = draggingId.value
+  const targetId = rowIdFromEl(e.target)
+  onDragEnd()
+  if (sourceId == null || targetId == null || sourceId === targetId) return
+  const src = findNodeWithSiblings(sourceId)
+  const dst = findNodeWithSiblings(targetId)
+  if (!src || !dst) return
+  if (src.list !== dst.list) {
+    ElMessage.warning('仅支持同级菜单排序，跨层级请使用「编辑 / 新增子菜单」')
+    return
+  }
+  const [moved] = src.list.splice(src.index, 1)
+  // 拖到目标行位置：向下拖时目标下标因移除前移一位
+  const insertIndex = src.index < dst.index ? dst.index - 1 : dst.index
+  dst.list.splice(insertIndex, 0, moved)
+  const items = dst.list.map((m, i) => ({ id: m.id, sortOrder: i }))
+  try {
+    await menuApi.reorder(items)
+    ElMessage.success('菜单排序已保存')
+    await loadTree()
+  } catch (err) {
+    showError(err, '菜单排序保存失败')
+    // 保存失败时以服务端数据回滚前端乐观更新
+    await loadTree()
+  }
+}
+
 onMounted(() => loadTree())
 </script>
+
+<style scoped>
+.drag-tip {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: 4px;
+  background: #f4f4f5;
+  color: #606266;
+  font-size: 13px;
+}
+.drag-handle {
+  cursor: grab;
+  color: #909399;
+  font-size: 16px;
+  letter-spacing: -2px;
+  user-select: none;
+}
+.drag-handle:active { cursor: grabbing; }
+:deep(.menu-row.drag-over) > td {
+  background: #ecf5ff !important;
+}
+</style>
