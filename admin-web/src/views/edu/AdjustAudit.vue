@@ -33,28 +33,72 @@
            class="audit-card" :class="{ 'audit-pending': item.status === 1 }">
         <!-- 主行：课程/班级 + 时间链路 + 操作 -->
         <div class="audit-main">
-          <div class="audit-info">
-            <div class="audit-title">
-              <span class="audit-course">{{ item.courseName || '未知课程' }}</span>
-              <span class="audit-sep">·</span>
-              <span>{{ item.className || '-' }}</span>
-              <span class="audit-teacher">{{ item.teacherName || '-' }}</span>
-              <el-tag v-if="item.leaveId" size="small" type="info">来源：教师请假</el-tag>
-              <el-tag v-else-if="item.targetTeacherId" size="small" type="success">
-                代课 → {{ item.targetTeacherName || '指定教师' }}
-              </el-tag>
+          <el-popover
+            placement="bottom-start"
+            trigger="hover"
+            :show-after="250"
+            :hide-after="120"
+            :width="miniWidth(item)"
+            popper-class="mini-schedule-popper"
+            @show="ensureMini(item)"
+          >
+            <template #reference>
+              <div class="audit-info">
+                <div class="audit-title">
+                  <span class="audit-course">{{ item.courseName || '未知课程' }}</span>
+                  <span class="audit-sep">·</span>
+                  <span>{{ item.className || '-' }}</span>
+                  <span class="audit-teacher">{{ item.teacherName || '-' }}</span>
+                  <el-tag v-if="item.leaveId" size="small" type="info">来源：教师请假</el-tag>
+                  <el-tag v-else-if="item.targetTeacherId" size="small" type="success">
+                    代课 → {{ item.targetTeacherName || '指定教师' }}
+                  </el-tag>
+                </div>
+                <div class="audit-time">
+                  <span class="time-old">{{ item.lessonDate }} {{ item.startTime?.slice(0,5) }}-{{ item.endTime?.slice(0,5) }}</span>
+                  <span v-if="item.periodName" class="audit-period">{{ item.periodName }}</span>
+                  <el-icon class="time-arrow"><Right /></el-icon>
+                  <span class="time-new">{{ fmtExpect(item.expectTime) }}</span>
+                </div>
+                <div class="audit-reason" v-if="item.reason || item.auditRemark">
+                  <span v-if="item.reason">原因：{{ item.reason }}</span>
+                  <span v-if="item.auditRemark" class="remark">备注：{{ item.auditRemark }}</span>
+                </div>
+              </div>
+            </template>
+
+            <!-- 悬浮小课表：原日期 + 期望日期两列，免去跳转排课页核对 -->
+            <div class="mini-schedule">
+              <div class="mini-head">
+                <span class="mini-title">{{ item.className || '本班' }} 课表</span>
+                <span class="mini-sub">{{ item.courseName }}</span>
+                <span class="mini-flow">{{ fmtExpect(item.expectTime) }}</span>
+              </div>
+              <div v-if="miniOf(item).loading" class="mini-hint">课表加载中…</div>
+              <div v-else-if="miniOf(item).error" class="mini-hint mini-error">{{ miniOf(item).error }}</div>
+              <template v-else>
+                <div class="mini-columns" :class="{ single: miniOf(item).sameDay }">
+                  <div v-for="col in miniOf(item).columns" :key="col.date" class="mini-col">
+                    <div class="mini-col-head">
+                      <span>{{ col.date }}</span>
+                      <small>{{ col.weekday }}</small>
+                      <span class="mini-count">{{ col.slots.length }} 节</span>
+                    </div>
+                    <div v-for="(slot, idx) in col.slots" :key="`${col.date}-${idx}`"
+                         class="mini-slot" :class="[slot.kind, { clash: slot.conflict }]">
+                      <span class="mini-slot-time">{{ slot.time }}</span>
+                      <span v-if="slot.periodName" class="mini-slot-period">{{ slot.periodName }}</span>
+                      <span class="mini-slot-meta">{{ [slot.teacherName, slot.classroomName].filter(Boolean).join(' · ') || '—' }}</span>
+                      <el-tag size="small" :type="miniTagType(slot)">{{ slot.tag }}</el-tag>
+                    </div>
+                    <div v-if="col.slots.length === 0" class="mini-empty">当天本班无排课</div>
+                  </div>
+                </div>
+                <div v-if="miniOf(item).conflict" class="mini-hint mini-warn">⚠ {{ miniOf(item).conflictText }}</div>
+                <div v-else class="mini-foot">按原课时长推算调课后时段，仅供审核参考</div>
+              </template>
             </div>
-            <div class="audit-time">
-              <span class="time-old">{{ item.lessonDate }} {{ item.startTime?.slice(0,5) }}-{{ item.endTime?.slice(0,5) }}</span>
-              <span v-if="item.periodName" class="audit-period">{{ item.periodName }}</span>
-              <el-icon class="time-arrow"><Right /></el-icon>
-              <span class="time-new">{{ fmtExpect(item.expectTime) }}</span>
-            </div>
-            <div class="audit-reason" v-if="item.reason || item.auditRemark">
-              <span v-if="item.reason">原因：{{ item.reason }}</span>
-              <span v-if="item.auditRemark" class="remark">备注：{{ item.auditRemark }}</span>
-            </div>
-          </div>
+          </el-popover>
 
           <div class="audit-side">
             <el-checkbox
@@ -108,8 +152,9 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Right } from '@element-plus/icons-vue'
-import { adjustApi } from '@/api/edu'
+import { adjustApi, scheduleApi } from '@/api/edu'
 import { showError } from '@/utils/error'
+import { buildMiniSchedule, splitExpect, type MiniColumn, type MiniSlot } from '@/utils/miniSchedule'
 import { useAuthStore } from '@/stores/auth'
 import BatchActionBar from '@/components/BatchActionBar.vue'
 import { useTableSelection } from '@/composables/useTableSelection'
@@ -201,6 +246,73 @@ function fmtExpect(t: string | null | undefined) {
   return s.length >= 16 ? s.slice(0, 16) : s
 }
 
+// ---- 悬浮小课表：按 班级 + 两个日期 拉课表，缓存避免重复请求 ----
+interface MiniState {
+  loading: boolean
+  error: string
+  columns: MiniColumn[]
+  sameDay: boolean
+  conflict: boolean
+  conflictText: string
+}
+
+const EMPTY_MINI: MiniState = { loading: true, error: '', columns: [], sameDay: false, conflict: false, conflictText: '' }
+const miniCache = ref<Record<string, MiniState>>({})
+
+function miniKey(item: AdjustRequestVO) {
+  const target = splitExpect(item.expectTime)?.date || item.lessonDate || ''
+  return `${item.classId ?? 'x'}|${item.lessonId ?? 'x'}|${item.lessonDate || ''}|${target}`
+}
+
+function miniOf(item: AdjustRequestVO): MiniState {
+  return miniCache.value[miniKey(item)] || EMPTY_MINI
+}
+
+function miniWidth(item: AdjustRequestVO) {
+  const target = splitExpect(item.expectTime)?.date
+  return target && item.lessonDate && target !== item.lessonDate ? 520 : 340
+}
+
+function miniTagType(slot: MiniSlot): 'primary' | 'success' | 'info' | 'warning' | 'danger' {
+  if (slot.conflict) return 'danger'
+  if (slot.kind === 'moved') return 'primary'
+  if (slot.kind === 'orig') return 'warning'
+  if (slot.status === 2) return 'success'
+  return 'info'
+}
+
+async function ensureMini(item: AdjustRequestVO) {
+  const key = miniKey(item)
+  const cached = miniCache.value[key]
+  if (cached && !cached.error) return
+  if (!item.classId) {
+    miniCache.value[key] = { ...EMPTY_MINI, loading: false, error: '课次缺少班级信息，无法生成小课表' }
+    return
+  }
+  const range = buildMiniSchedule([], item)
+  miniCache.value[key] = { ...EMPTY_MINI, loading: true }
+  try {
+    const res = await scheduleApi.list({
+      classId: item.classId,
+      dateFrom: range.from,
+      dateTo: range.to,
+      pageNum: 1,
+      pageSize: 100,
+    })
+    const built = buildMiniSchedule(res.data?.records || [], item)
+    miniCache.value[key] = {
+      loading: false,
+      error: '',
+      columns: built.columns,
+      sameDay: built.sameDay,
+      conflict: built.conflict,
+      conflictText: built.conflictText,
+    }
+  } catch {
+    miniCache.value[key] = { ...EMPTY_MINI, loading: false, error: '课表加载失败，鼠标移开后再试' }
+  }
+}
+
 async function loadPendingTotal() {
   try {
     const res = await adjustApi.list({ pageNum: 1, pageSize: 1, status: 1 })
@@ -226,6 +338,7 @@ async function loadData() {
     const res = await adjustApi.list(params)
     records.value = res.data?.records || []
     total.value = res.data?.total || 0
+    miniCache.value = {}
     clear()
     if (filters.status === 1) pendingTotal.value = total.value
     else loadPendingTotal()
@@ -344,4 +457,44 @@ onMounted(() => { loadData() })
   gap: 8px;
   flex-shrink: 0;
 }
+
+/* ---- 悬浮小课表 ---- */
+.mini-schedule { font-size: 12px; line-height: 1.5; color: var(--neutral-600); }
+.mini-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.mini-title { font-size: 13px; font-weight: var(--font-semibold); color: var(--neutral-700); }
+.mini-sub { color: var(--neutral-400); }
+.mini-flow { margin-left: auto; color: var(--brand-primary); font-weight: var(--font-semibold); }
+
+.mini-columns { display: grid; grid-template-columns: 1fr; gap: 10px; }
+.mini-columns:not(.single) { grid-template-columns: 1fr 1fr; }
+.mini-col { border: 1px solid var(--neutral-200); border-radius: var(--radius-sm); padding: 6px 8px; background: var(--neutral-50, #fafafa); }
+.mini-col-head {
+  display: flex; align-items: baseline; gap: 6px;
+  padding-bottom: 4px; margin-bottom: 4px;
+  border-bottom: 1px dashed var(--neutral-200);
+  color: var(--neutral-700); font-weight: var(--font-semibold);
+}
+.mini-col-head small { color: var(--neutral-400); font-weight: var(--font-normal); }
+.mini-count { margin-left: auto; color: var(--neutral-400); font-weight: var(--font-normal); }
+
+.mini-slot {
+  display: flex; align-items: center; gap: 6px;
+  padding: 3px 2px;
+}
+.mini-slot-time { font-variant-numeric: tabular-nums; color: var(--neutral-700); white-space: nowrap; }
+.mini-slot-period { color: var(--neutral-400); }
+.mini-slot-meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--neutral-400); }
+.mini-slot.orig { background: var(--el-color-warning-light-9); border-radius: 4px; padding-left: 4px; }
+.mini-slot.moved { background: var(--el-color-primary-light-9); border-radius: 4px; padding-left: 4px; }
+.mini-slot.clash .mini-slot-time { color: var(--el-color-danger); font-weight: var(--font-semibold); }
+
+.mini-hint { padding: 6px 0; color: var(--neutral-500); }
+.mini-error, .mini-warn { color: var(--el-color-danger); }
+.mini-foot { margin-top: 6px; color: var(--neutral-400); font-size: 11px; }
+.mini-empty { color: var(--neutral-400); padding: 4px 0; }
+</style>
+
+<style>
+/* 弹出层本身由 ElPopover 创建，不在 scoped 范围内 */
+.mini-schedule-popper { padding: 12px 14px; }
 </style>

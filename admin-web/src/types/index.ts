@@ -1080,6 +1080,10 @@ export interface AdjustRequestVO {
   status?: number
   auditRemark?: string | null
   createTime?: string
+  /** 课次所属班级/教师/教室（悬浮小课表按班级+日期查询） */
+  classId?: number
+  teacherId?: number
+  classroomId?: number
   lessonDate?: string
   startTime?: string
   endTime?: string
