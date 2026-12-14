@@ -20,6 +20,25 @@
       </view>
 
       <view class="form-row">
+        <text class="form-label">请假课次</text>
+        <view v-if="!form.lessonDate" class="date-placeholder">请先选择日期</view>
+        <view v-else-if="dateLessons.length === 0" class="date-placeholder">当天没有可请假的待上课次</view>
+        <view v-else class="lesson-list">
+          <view
+            v-for="l in dateLessons"
+            :key="l.id"
+            class="lesson-option"
+            :class="{ active: form.scheduleId === l.id }"
+            @click="form.scheduleId = l.id"
+          >
+            <view class="lesson-time">{{ l.startTime }}-{{ l.endTime }}</view>
+            <view class="lesson-name">{{ l.courseName || '课程' }}{{ l.className ? ' · ' + l.className : '' }}</view>
+            <view v-if="l.teacherName" class="lesson-teacher">教师：{{ l.teacherName }}</view>
+          </view>
+        </view>
+      </view>
+
+      <view class="form-row">
         <text class="form-label">请假原因</text>
         <textarea
           class="wx-textarea"
@@ -85,7 +104,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { api, getCurrentStudentId } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
 import StudentSwitcher from '@/components/StudentSwitcher.vue'
@@ -93,6 +112,7 @@ import StudentSwitcher from '@/components/StudentSwitcher.vue'
 const studentId = ref(getCurrentStudentId())
 const records = ref([])
 const makeups = ref([])
+const lessons = ref([])
 const submitting = ref(false)
 
 // 日期选择器最早可选今天（历史课次不可请假）
@@ -101,13 +121,22 @@ const today = `${_now.getFullYear()}-${String(_now.getMonth() + 1).padStart(2, '
 
 const form = reactive({
   lessonDate: '',
+  scheduleId: null,
   reason: '',
 })
 
+const dateLessons = computed(() => lessons.value.filter((l) =>
+  l.lessonDate === form.lessonDate
+  && Number(l.status) === 1
+  && (!l.startTime || new Date(`${l.lessonDate}T${l.startTime}`) > new Date())
+))
+
 function onStudentChange(id) {
   studentId.value = id
+  form.scheduleId = null
   fetchRecords()
   fetchMakeups()
+  fetchLessons()
 }
 
 function makeupText(s) {
@@ -132,6 +161,19 @@ async function fetchMakeups() {
 
 function onDateChange(e) {
   form.lessonDate = e.detail.value
+  form.scheduleId = null
+}
+
+async function fetchLessons() {
+  const sid = studentId.value
+  if (!sid) return
+  try {
+    const res = await api({ url: `/api/parent/students/${sid}/schedule` })
+    if (sid !== studentId.value) return
+    lessons.value = res.data || []
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: '课表加载失败', icon: 'none' })
+  }
 }
 
 function statusText(s) {
@@ -192,6 +234,10 @@ async function handleSubmit() {
     uni.showToast({ title: '请选择请假日期', icon: 'none' })
     return
   }
+  if (!form.scheduleId) {
+    uni.showToast({ title: '请选择要请假的课次', icon: 'none' })
+    return
+  }
   if (!form.reason.trim()) {
     uni.showToast({ title: '请输入请假原因', icon: 'none' })
     return
@@ -200,11 +246,12 @@ async function handleSubmit() {
   submitting.value = true
   try {
     await api({
-      url: `/api/parent/leave-requests?studentId=${studentId.value}&lessonDate=${form.lessonDate}&reason=${encodeURIComponent(form.reason.trim())}`,
+      url: `/api/parent/leave-requests?studentId=${studentId.value}&scheduleId=${form.scheduleId}&lessonDate=${form.lessonDate}&reason=${encodeURIComponent(form.reason.trim())}`,
       method: 'POST',
     })
     uni.showToast({ title: '提交成功', icon: 'success' })
     form.lessonDate = ''
+    form.scheduleId = null
     form.reason = ''
     fetchRecords()
   } catch (e) {
@@ -215,7 +262,7 @@ async function handleSubmit() {
   }
 }
 
-onMounted(() => { fetchRecords(); fetchMakeups() })
+onMounted(() => { fetchRecords(); fetchMakeups(); fetchLessons() })
 </script>
 
 <style scoped>
@@ -315,5 +362,35 @@ onMounted(() => { fetchRecords(); fetchMakeups() })
   padding: 0 16rpx;
   font-size: 24rpx;
   color: #DC2626;
+}
+.lesson-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+}
+.lesson-option {
+  border: 2rpx solid #E8E0DA;
+  border-radius: 16rpx;
+  padding: 18rpx 22rpx;
+  background: #FFFFFF;
+}
+.lesson-option.active {
+  border-color: #0E7490;
+  background: #EAF6F8;
+}
+.lesson-time {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #2D2A26;
+}
+.lesson-name {
+  margin-top: 4rpx;
+  font-size: 24rpx;
+  color: #4D4139;
+}
+.lesson-teacher {
+  margin-top: 2rpx;
+  font-size: 22rpx;
+  color: #8C7E74;
 }
 </style>
