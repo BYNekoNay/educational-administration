@@ -192,7 +192,7 @@ class ExportListExportTest {
         exportService.exportStudents(mockResponse(), "张三", 1, 2L, 3L);
         assertThat(headerRow()).containsExactly(
                 "学号", "姓名", "性别", "学校", "联系电话", "状态",
-                "剩余课时", "欠费", "最近上课", "合同状态");
+                "剩余课时", "欠课时", "最近上课", "合同状态");
     }
 
     @Test

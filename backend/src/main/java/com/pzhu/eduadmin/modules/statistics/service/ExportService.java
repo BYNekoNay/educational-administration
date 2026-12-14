@@ -310,7 +310,7 @@ public class ExportService {
                 col("联系电话", null, Student::getContactPhone),
                 col("状态", null, s -> studentStatusLabel(s.getStatus())),
                 col("剩余课时", "0.##", Student::getRemainingLessons),
-                col("欠费", "0.##", Student::getArrears),
+                col("欠课时", "0.##", Student::getArrears),
                 col("最近上课", null, Student::getLastLessonDate),
                 col("合同状态", null, s -> contractStatusLabel(s.getContractStatus()))
         );
