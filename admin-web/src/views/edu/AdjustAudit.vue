@@ -67,11 +67,11 @@
               </div>
             </template>
 
-            <!-- 悬浮小课表：原日期 + 期望日期两列，免去跳转排课页核对 -->
+            <!-- 悬浮小课表：原日期 + 期望日期两列整日课表（含其他班级），免去跳转排课页核对 -->
             <div class="mini-schedule">
               <div class="mini-head">
-                <span class="mini-title">{{ item.className || '本班' }} 课表</span>
-                <span class="mini-sub">{{ item.courseName }}</span>
+                <span class="mini-title">两日课表</span>
+                <span class="mini-sub">{{ item.className || '本班' }} · {{ item.courseName }}</span>
                 <span class="mini-flow">{{ fmtExpect(item.expectTime) }}</span>
               </div>
               <div v-if="miniOf(item).loading" class="mini-hint">课表加载中…</div>
@@ -84,18 +84,22 @@
                       <small>{{ col.weekday }}</small>
                       <span class="mini-count">{{ col.slots.length }} 节</span>
                     </div>
-                    <div v-for="(slot, idx) in col.slots" :key="`${col.date}-${idx}`"
-                         class="mini-slot" :class="[slot.kind, { clash: slot.conflict }]">
-                      <span class="mini-slot-time">{{ slot.time }}</span>
-                      <span v-if="slot.periodName" class="mini-slot-period">{{ slot.periodName }}</span>
-                      <span class="mini-slot-meta">{{ [slot.teacherName, slot.classroomName].filter(Boolean).join(' · ') || '—' }}</span>
-                      <el-tag size="small" :type="miniTagType(slot)">{{ slot.tag }}</el-tag>
+                    <div class="mini-body">
+                      <div v-for="(slot, idx) in col.slots" :key="`${col.date}-${idx}`"
+                           class="mini-slot" :class="[slot.kind, { clash: slot.conflict, focus: slot.focus }]">
+                        <span class="mini-slot-time">{{ slot.time }}</span>
+                        <span class="mini-slot-class" :title="slot.className">{{ slot.className || '—' }}</span>
+                        <span class="mini-slot-meta" :title="slot.teacherName">{{ [slot.teacherName, slot.classroomName].filter(Boolean).join(' · ') }}</span>
+                        <el-tag size="small" :type="miniTagType(slot)">
+                          {{ slot.conflict ? slot.conflictTags.join('+') : slot.tag }}
+                        </el-tag>
+                      </div>
+                      <div v-if="col.slots.length === 0" class="mini-empty">当天无排课</div>
                     </div>
-                    <div v-if="col.slots.length === 0" class="mini-empty">当天本班无排课</div>
                   </div>
                 </div>
                 <div v-if="miniOf(item).conflict" class="mini-hint mini-warn">⚠ {{ miniOf(item).conflictText }}</div>
-                <div v-else class="mini-foot">按原课时长推算调课后时段，仅供审核参考</div>
+                <div v-else class="mini-foot">按原课时长推算调课后时段；课表含全校其他班级，便于核对教室与教师占用</div>
               </template>
             </div>
           </el-popover>
@@ -270,7 +274,7 @@ function miniOf(item: AdjustRequestVO): MiniState {
 
 function miniWidth(item: AdjustRequestVO) {
   const target = splitExpect(item.expectTime)?.date
-  return target && item.lessonDate && target !== item.lessonDate ? 520 : 340
+  return target && item.lessonDate && target !== item.lessonDate ? 620 : 460
 }
 
 function miniTagType(slot: MiniSlot): 'primary' | 'success' | 'info' | 'warning' | 'danger' {
@@ -292,14 +296,31 @@ async function ensureMini(item: AdjustRequestVO) {
   const range = buildMiniSchedule([], item)
   miniCache.value[key] = { ...EMPTY_MINI, loading: true }
   try {
-    const res = await scheduleApi.list({
-      classId: item.classId,
-      dateFrom: range.from,
-      dateTo: range.to,
+    // 逐日整日拉取（含其他班级），单日课次控制在 200 条以内；两天最多两次请求
+    const dates = Array.from(new Set([range.from, range.to]))
+    const pages = await Promise.all(dates.map((date) => scheduleApi.list({
+      dateFrom: date,
+      dateTo: date,
       pageNum: 1,
-      pageSize: 100,
+      pageSize: 200,
+    })))
+    const lessons = pages.flatMap((p) => p.data?.records || [])
+    const built = buildMiniSchedule(lessons, {
+      lessonId: item.lessonId,
+      classId: item.classId,
+      teacherId: item.teacherId,
+      classroomId: item.classroomId,
+      targetTeacherId: item.targetTeacherId ?? undefined,
+      lessonDate: item.lessonDate,
+      startTime: item.startTime,
+      endTime: item.endTime,
+      expectTime: item.expectTime,
+      className: item.className,
+      courseName: item.courseName,
+      classroomName: item.classroomName,
+      teacherName: item.targetTeacherName || item.teacherName,
+      periodName: item.periodName,
     })
-    const built = buildMiniSchedule(res.data?.records || [], item)
     miniCache.value[key] = {
       loading: false,
       error: '',
@@ -477,15 +498,23 @@ onMounted(() => { loadData() })
 .mini-col-head small { color: var(--neutral-400); font-weight: var(--font-normal); }
 .mini-count { margin-left: auto; color: var(--neutral-400); font-weight: var(--font-normal); }
 
+.mini-body { max-height: 320px; overflow-y: auto; margin: 0 -2px; padding: 0 2px; }
+
 .mini-slot {
   display: flex; align-items: center; gap: 6px;
   padding: 3px 2px;
 }
-.mini-slot-time { font-variant-numeric: tabular-nums; color: var(--neutral-700); white-space: nowrap; }
-.mini-slot-period { color: var(--neutral-400); }
+.mini-slot-time { font-variant-numeric: tabular-nums; color: var(--neutral-700); white-space: nowrap; flex-shrink: 0; }
+.mini-slot-class {
+  width: 108px; flex-shrink: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--neutral-500);
+}
 .mini-slot-meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--neutral-400); }
+.mini-slot.focus .mini-slot-class { color: var(--brand-primary); font-weight: var(--font-semibold); }
 .mini-slot.orig { background: var(--el-color-warning-light-9); border-radius: 4px; padding-left: 4px; }
 .mini-slot.moved { background: var(--el-color-primary-light-9); border-radius: 4px; padding-left: 4px; }
+.mini-slot.clash { background: var(--el-color-danger-light-9); border-radius: 4px; padding-left: 4px; }
 .mini-slot.clash .mini-slot-time { color: var(--el-color-danger); font-weight: var(--font-semibold); }
 
 .mini-hint { padding: 6px 0; color: var(--neutral-500); }

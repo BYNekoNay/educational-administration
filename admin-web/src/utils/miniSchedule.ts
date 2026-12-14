@@ -3,9 +3,9 @@ import type { ScheduleLesson } from '@/types'
 /**
  * 调课审核悬浮小课表：只做纯计算，便于单测与复用。
  *
- * <p>展示口径：左侧是「原日期」该班课表，右侧是「期望日期」该班课表，
- * 并把本条课次按期望时间摆到右侧（灰色幽灵条），用来判断调课后是否与同班其他课次撞时段。
- * 教师/教室冲突不在本组件兜底，审核通过时后端仍会走完整冲突校验。</p>
+ * <p>显示口径：原日期、期望日期各一列，列内是该日「全校」课表（不止本班），
+ * 按开始时间排序，用来判断调课后会不会和同班、同教师、同教室的其他课次撞时段。
+ * 本条课次在原日期列标「原课次」，在期望日期列按原课时长摆一条「调课后」幽灵条。</p>
  */
 
 export type MiniSlotKind = 'orig' | 'moved' | 'other'
@@ -15,12 +15,16 @@ export interface MiniSlot {
   start: string
   end: string
   time: string
+  className?: string
+  courseName?: string
   periodName?: string
   teacherName?: string
   classroomName?: string
   status?: number
   kind: MiniSlotKind
   conflict: boolean
+  conflictTags: string[]
+  focus: boolean
   tag: string
 }
 
@@ -39,12 +43,22 @@ export interface MiniSchedule {
   conflictText: string
 }
 
-interface MiniScheduleInput {
+export interface MiniScheduleInput {
   lessonId?: number
+  classId?: number
+  teacherId?: number
+  classroomId?: number
+  /** 代课场景：课次的实际教师会换成目标教师，冲突按目标教师算 */
+  targetTeacherId?: number | null
   lessonDate?: string
   startTime?: string
   endTime?: string
   expectTime?: string | null
+  className?: string
+  courseName?: string
+  classroomName?: string
+  teacherName?: string
+  periodName?: string
 }
 
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
@@ -86,7 +100,12 @@ function overlaps(aStart: string, aEnd: string, bStart: string, bEnd: string): b
   return toMinutes(aStart) < toMinutes(bEnd) && toMinutes(bStart) < toMinutes(aEnd)
 }
 
-function toSlot(lesson: ScheduleLesson, kind: MiniSlotKind, tag: string): MiniSlot {
+function toSlot(
+  lesson: ScheduleLesson,
+  kind: MiniSlotKind,
+  tag: string,
+  focus: boolean
+): MiniSlot {
   const start = hhmm(lesson.startTime)
   const end = hhmm(lesson.endTime)
   return {
@@ -94,12 +113,16 @@ function toSlot(lesson: ScheduleLesson, kind: MiniSlotKind, tag: string): MiniSl
     start,
     end,
     time: `${start}–${end}`,
+    className: lesson.className || '',
+    courseName: lesson.courseName || '',
     periodName: lesson.periodName || '',
     teacherName: lesson.teacherName || '',
     classroomName: lesson.classroomName || '',
     status: lesson.status,
     kind,
     conflict: false,
+    conflictTags: [],
+    focus,
     tag,
   }
 }
@@ -118,49 +141,72 @@ export function buildMiniSchedule(lessons: ScheduleLesson[], input: MiniSchedule
   const duration = Math.max(1, toMinutes(origEnd) - toMinutes(origStart))
   const targetEnd = fromMinutes(toMinutes(targetStart) + duration)
   const sameDay = targetDate === origDate
+  const effectiveTeacherId = input.targetTeacherId ?? input.teacherId
+
+  const display = lessons.filter((l) => l.status !== 3) // 已取消课次不占时段
+  const toMini = (l: ScheduleLesson, tag?: string): MiniSlot =>
+    toSlot(
+      l,
+      l.id === input.lessonId ? 'orig' : 'other',
+      tag || (l.id === input.lessonId ? '原课次' : (STATUS_TEXT[l.status || 1] || '待上课')),
+      l.classId === input.classId
+    )
+
+  const origSlots = sortSlots(
+    display.filter((l) => l.lessonDate === origDate).map((l) => toMini(l, l.id === input.lessonId ? '原课次' : undefined))
+  )
+
+  // 目标日：本班原有课次照常列出；本条课次在原日期列（跨天时不在目标日），同日则保留原时段
+  const targetOthers = display
+    .filter((l) => l.lessonDate === targetDate && (sameDay || l.id !== input.lessonId))
+    .map((l) => toMini(l, l.id === input.lessonId ? '原时段' : undefined))
 
   const moved: MiniSlot = {
     id: input.lessonId,
     start: targetStart,
     end: targetEnd,
     time: `${targetStart}–${targetEnd}`,
+    className: input.className || '',
+    courseName: input.courseName || '',
+    periodName: input.periodName || '',
+    teacherName: input.teacherName || '',
+    classroomName: input.classroomName || '',
     kind: 'moved',
     conflict: false,
+    conflictTags: [],
+    focus: true,
     tag: '调课后',
-    status: 1,
   }
 
-  const origSlots = sortSlots(
-    lessons
-      .filter((l) => l.lessonDate === origDate)
-      .map((l) => toSlot(l, l.id === input.lessonId ? 'orig' : 'other',
-        l.id === input.lessonId ? '原课次' : (STATUS_TEXT[l.status || 1] || '待上课')))
-  )
+  const clash: MiniSlot[] = []
+  const classClashes: MiniSlot[] = []
+  const teacherClashes: MiniSlot[] = []
+  const roomClashes: MiniSlot[] = []
 
-  const targetOthers = sortSlots(
-    lessons
-      .filter((l) => l.lessonDate === targetDate && l.id !== input.lessonId)
-      .map((l) => toSlot(l, 'other', STATUS_TEXT[l.status || 1] || '待上课'))
-  )
-
-  const clashes: MiniSlot[] = []
   if (expect) {
     for (const slot of targetOthers) {
-      if (overlaps(moved.start, moved.end, slot.start, slot.end)) {
+      if (!overlaps(moved.start, moved.end, slot.start, slot.end)) continue
+      const lesson = display.find((l) => l.id === slot.id)
+      if (!lesson) continue
+      const tags: string[] = []
+      if (lesson.classId === input.classId) { tags.push('同班'); classClashes.push(slot) }
+      if (effectiveTeacherId != null && lesson.teacherId === effectiveTeacherId) { tags.push('教师'); teacherClashes.push(slot) }
+      if (input.classroomId != null && lesson.classroomId === input.classroomId) { tags.push('教室'); roomClashes.push(slot) }
+      if (tags.length > 0) {
         slot.conflict = true
-        clashes.push(slot)
+        slot.conflictTags = tags
+        clash.push(slot)
       }
     }
   }
 
-  const movedSlot = { ...moved, conflict: clashes.length > 0 }
+  const movedSlot = { ...moved, conflict: clash.length > 0 }
   const targetSlots = sortSlots([...targetOthers, movedSlot])
 
   const columns: MiniColumn[] = sameDay
     ? [{
         date: targetDate,
         weekday: weekdayOf(targetDate),
-        // 无期望时间时不画「调课后」幽灵条，否则会出现两条一模一样的时间
         slots: sortSlots(expect ? [...origSlots, movedSlot] : origSlots),
       }]
     : [
@@ -171,14 +217,20 @@ export function buildMiniSchedule(lessons: ScheduleLesson[], input: MiniSchedule
   const from = [origDate, targetDate].filter(Boolean).sort()[0] || origDate
   const to = [origDate, targetDate].filter(Boolean).sort().slice(-1)[0] || targetDate
 
+  const detail: string[] = []
+  const brief = (list: MiniSlot[]) => list.slice(0, 2).map((s) => `${s.start}–${s.end}${s.className ? ` ${s.className}` : ''}`).join('、')
+  if (classClashes.length) detail.push(`同班 ${brief(classClashes)}`)
+  if (teacherClashes.length) detail.push(`同教师 ${brief(teacherClashes)}`)
+  if (roomClashes.length) detail.push(`同教室 ${brief(roomClashes)}`)
+
   return {
     columns,
     sameDay,
     from,
     to,
-    conflict: clashes.length > 0,
-    conflictText: clashes.length > 0
-      ? `与同班 ${clashes.map((c) => c.time).join('、')} 时段重叠，通过前请确认是否合班或取消原课次`
+    conflict: clash.length > 0,
+    conflictText: clash.length > 0
+      ? `调至 ${targetStart}–${targetEnd} 与 ${detail.join('；')} 时段重叠，通过前请核对`
       : '',
   }
 }
