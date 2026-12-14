@@ -30,6 +30,10 @@ public class AdjustRequestVO {
     private Long leaveId;
 
     // ---- 课次关联字段 ----
+    /** 课次所属班级/教师/教室：审核悬浮小课表按班级+日期二次查询用 */
+    private Long classId;
+    private Long teacherId;
+    private Long classroomId;
     private LocalDate lessonDate;
     private LocalTime startTime;
     private LocalTime endTime;

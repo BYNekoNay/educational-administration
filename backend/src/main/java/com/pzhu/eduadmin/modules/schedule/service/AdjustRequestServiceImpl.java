@@ -144,6 +144,9 @@ public class AdjustRequestServiceImpl implements AdjustRequestService {
 
             ScheduleLesson lesson = lessonMap.get(req.getLessonId());
             if (lesson != null) {
+                vo.setClassId(lesson.getClassId());
+                vo.setTeacherId(lesson.getTeacherId());
+                vo.setClassroomId(lesson.getClassroomId());
                 vo.setLessonDate(lesson.getLessonDate());
                 vo.setStartTime(lesson.getStartTime());
                 vo.setEndTime(lesson.getEndTime());
