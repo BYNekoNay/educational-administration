@@ -11,6 +11,7 @@ import com.pzhu.eduadmin.modules.course.entity.ClassStudent;
 import com.pzhu.eduadmin.modules.notification.service.ParentNotifyService;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest;
 import com.pzhu.eduadmin.modules.schedule.dto.AdjustRequestVO;
+import com.pzhu.eduadmin.modules.schedule.dto.AdjustSlotVO;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
 import com.pzhu.eduadmin.modules.schedule.service.LessonCompletionService;
 import com.pzhu.eduadmin.modules.schedule.service.ScheduleService;
@@ -162,6 +163,20 @@ public class TeacherAttendanceController {
         // leave_id 仅由教师请假批量代课服务写入，禁止客户端伪造来源
         request.setLeaveId(null);
         return Result.success(scheduleService.createAdjustRequest(request));
+    }
+
+    /**
+     * 调课可选时段：只返回真正可调的时段（教师、原教室、本班、学员、教室预约均无冲突），
+     * 教师端不再自行猜测「空闲」，从源头上避免提交一条审批必拒的申请。
+     */
+    @GetMapping("/lessons/{lessonId}/adjust-slots")
+    @RequireRole({"TEACHER"})
+    public Result<List<AdjustSlotVO>> adjustSlots(@PathVariable Long lessonId,
+                                                   @RequestParam
+                                                   @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+                                                   java.time.LocalDate date) {
+        attendanceService.checkTeacherLessonOwnership(lessonId);
+        return Result.success(scheduleService.listAdjustSlots(lessonId, date));
     }
 
     // ========== 请假审批 ==========

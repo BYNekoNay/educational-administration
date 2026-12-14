@@ -514,6 +514,31 @@ class ScheduleServiceMockTest {
     }
 
     @Test
+    @DisplayName("创建调课申请目标时段有冲突 — 抛 409 且不落库")
+    void createAdjustRequest_ConflictRejected() {
+        ScheduleAdjustRequest req = new ScheduleAdjustRequest();
+        req.setLessonId(10L);
+        req.setExpectTime(LocalDateTime.of(2026, 12, 1, 10, 0));
+        ScheduleLesson lesson = new ScheduleLesson();
+        lesson.setId(10L);
+        lesson.setStatus(1);
+        lesson.setClassId(1L);
+        lesson.setTeacherId(2L);
+        lesson.setClassroomId(3L);
+        lesson.setStartTime(LocalTime.of(9, 0));
+        lesson.setEndTime(LocalTime.of(9, 40));
+        when(scheduleLessonMapper.selectById(10L)).thenReturn(lesson);
+        when(scheduleConflictService.checkConflict(any(ScheduleLesson.class)))
+                .thenReturn(List.of("教室冲突：教室(id=3) 2026-12-01 10:00-10:40 已被课次(id=9)占用"));
+
+        assertThatThrownBy(() -> scheduleService.createAdjustRequest(req))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("该时段不可调课")
+                .hasMessageContaining("教室冲突");
+        verify(scheduleAdjustRequestMapper, never()).insert(any(ScheduleAdjustRequest.class));
+    }
+
+    @Test
     @DisplayName("创建调课申请缺少期望时间 — 抛出 400")
     void createAdjustRequest_MissingExpectTime() {
         ScheduleAdjustRequest req = new ScheduleAdjustRequest();

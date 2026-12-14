@@ -742,6 +742,12 @@ public class ScheduleServiceImpl implements ScheduleService {
     }
 
     @Override
+    public java.util.List<com.pzhu.eduadmin.modules.schedule.dto.AdjustSlotVO> listAdjustSlots(Long lessonId,
+            java.time.LocalDate date) {
+        return adjustRequestService().listAdjustSlots(lessonId, date);
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public ScheduleAdjustRequest auditAdjustRequest(Long id, Integer status, Long auditorId, String remark) {
         return adjustRequestService().auditAdjustRequest(id, status, auditorId, remark);

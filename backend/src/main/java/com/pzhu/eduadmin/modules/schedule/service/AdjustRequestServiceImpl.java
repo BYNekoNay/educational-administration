@@ -11,6 +11,7 @@ import com.pzhu.eduadmin.modules.course.entity.Course;
 import com.pzhu.eduadmin.modules.course.mapper.ClassGroupMapper;
 import com.pzhu.eduadmin.modules.course.mapper.CourseMapper;
 import com.pzhu.eduadmin.modules.schedule.dto.AdjustRequestVO;
+import com.pzhu.eduadmin.modules.schedule.dto.AdjustSlotVO;
 import com.pzhu.eduadmin.modules.schedule.entity.Classroom;
 import com.pzhu.eduadmin.modules.schedule.entity.Period;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest;
@@ -29,6 +30,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -216,6 +221,12 @@ public class AdjustRequestServiceImpl implements AdjustRequestService {
         } else if (request.getExpectTime() == null) {
             throw new BusinessException(400, "请选择期望上课时间");
         }
+        // 目标时段预校验（与审批同一套冲突规则）：教师/教室/班级/学员冲突在提交时就拒绝，
+        // 避免产生一条审批时必然失败的死申请；教师端只需在空闲时段里选。
+        List<String> conflicts = checkTargetConflicts(lesson, request);
+        if (!conflicts.isEmpty()) {
+            throw new BusinessException(409, "该时段不可调课：" + String.join("；", conflicts));
+        }
         // leaveId 仅由教师请假批量代课服务写入，客户端不可指定
         request.setLeaveId(null);
         scheduleAdjustRequestMapper.insert(request);
@@ -352,5 +363,111 @@ public class AdjustRequestServiceImpl implements AdjustRequestService {
         }
 
         return request;
+    }
+
+    /**
+     * 教师端调课可选时段：按审批同一套冲突规则，一次性给出当天每个时段的可用性与原因。
+     *
+     * <p>教室沿用原课次教室（调课不改教室），因此这里的「教室冲突」等价于「原教室在该时段已被占用」。</p>
+     */
+    @Override
+    public List<AdjustSlotVO> listAdjustSlots(Long lessonId, java.time.LocalDate date) {
+        if (date == null) throw new BusinessException(400, "请选择调整日期");
+        ScheduleLesson lesson = scheduleLessonMapper.selectById(lessonId);
+        if (lesson == null) throw new BusinessException(404, "课次不存在");
+        if (lessonMinutes(lesson) <= 0) {
+            throw new BusinessException(409, "原课次缺少有效的上课时间，无法调课");
+        }
+        List<Period> periods = periodMapper.selectList(
+                new LambdaQueryWrapper<Period>().orderByAsc(Period::getSlotOrder));
+        List<AdjustSlotVO> slots = new ArrayList<>(periods.size());
+        for (Period period : periods) {
+            if (period.getStartTime() == null) continue;
+            AdjustSlotVO slot = new AdjustSlotVO();
+            slot.setPeriodId(period.getId());
+            slot.setPeriodName(period.getName());
+            slot.setStartTime(period.getStartTime());
+            slot.setEndTime(period.getStartTime().plusMinutes(lessonMinutes(lesson)));
+            ScheduleLesson candidate = buildCandidateLesson(lesson,
+                    java.time.LocalDateTime.of(date, period.getStartTime()), null);
+            if (candidate == null) {
+                slot.setAvailable(false);
+                slot.setReason("时段时间不合法");
+            } else {
+                List<String> conflicts = scheduleConflictService.checkConflict(candidate);
+                slot.setAvailable(conflicts.isEmpty());
+                slot.setReason(conflicts.isEmpty() ? "" : summarizeConflicts(conflicts));
+            }
+            slots.add(slot);
+        }
+        return slots;
+    }
+
+    /** 原课次时长（分钟）；缺失或非法返回 -1 */
+    private int lessonMinutes(ScheduleLesson lesson) {
+        if (lesson.getStartTime() == null || lesson.getEndTime() == null) return -1;
+        long minutes = Duration.between(lesson.getStartTime(), lesson.getEndTime()).toMinutes();
+        return minutes <= 0 || minutes > 24 * 60 ? -1 : (int) minutes;
+    }
+
+    /**
+     * 按「期望时间 + 原课时长」构造候选课次；id 复用原课次 id，让冲突检测跳过原课次自身
+     * （同日换时段时原课次仍以 status=1 留在当天课表里）。
+     */
+    private ScheduleLesson buildCandidateLesson(ScheduleLesson lesson, java.time.LocalDateTime expectTime,
+                                                Long targetTeacherId) {
+        if (expectTime == null) return null;
+        int minutes = lessonMinutes(lesson);
+        if (minutes <= 0) return null;
+        LocalTime start = expectTime.toLocalTime();
+        LocalTime end = start.plusMinutes(minutes);
+        if (!end.isAfter(start)) return null; // 跨午夜
+        ScheduleLesson candidate = new ScheduleLesson();
+        candidate.setId(lesson.getId());
+        candidate.setClassId(lesson.getClassId());
+        candidate.setClassroomId(lesson.getClassroomId());
+        candidate.setTeacherId(targetTeacherId != null ? targetTeacherId : lesson.getTeacherId());
+        candidate.setLessonDate(expectTime.toLocalDate());
+        candidate.setStartTime(start);
+        candidate.setEndTime(end);
+        return candidate;
+    }
+
+    /** 把后端冲突文案压缩成教师看得懂的短原因 */
+    private String summarizeConflicts(List<String> conflicts) {
+        java.util.Set<String> reasons = new LinkedHashSet<>();
+        for (String conflict : conflicts) {
+            if (conflict.startsWith("教师冲突")) {
+                reasons.add("您已有课");
+            } else if (conflict.startsWith("教室冲突")) {
+                reasons.add("原教室已被占用");
+            } else if (conflict.startsWith("班级冲突")) {
+                reasons.add("本班已有课");
+            } else if (conflict.startsWith("学员冲突")) {
+                reasons.add("有学员该时段在其他班有课");
+            } else if (conflict.startsWith("教室预约冲突")) {
+                reasons.add("原教室已被预约");
+            } else {
+                reasons.add(conflict);
+            }
+        }
+        return String.join("、", reasons);
+    }
+
+    /**
+     * 调课申请提交时的目标时段预校验。
+     *
+     * <p>用与原课次相同的班级/教师/教室和「期望时间 + 原课时长」构造候选课次，
+     * 复用审批阶段的 {@link ScheduleConflictService#checkConflict} 规则；
+     * 期望时间可空（代课申请继承原时段）或原课次缺起止时间时不做预校验，
+     * 由审批阶段的完整校验兜底，避免此处误拦。</p>
+     */
+    private List<String> checkTargetConflicts(ScheduleLesson lesson, ScheduleAdjustRequest request) {
+        ScheduleLesson candidate = buildCandidateLesson(lesson, request.getExpectTime(),
+                request.getTargetTeacherId());
+        if (candidate == null) {
+            return List.of();
+        }
+        return scheduleConflictService.checkConflict(candidate);
     }
 }

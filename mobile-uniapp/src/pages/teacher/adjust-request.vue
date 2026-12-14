@@ -126,12 +126,12 @@
         </picker>
       </view>
 
-      <!-- 当日占用提示 -->
-      <view v-if="form.adjustDate && occupiedHint" class="occupied-hint">
-        <text>{{ occupiedHint }}</text>
+      <!-- 当日不可调时段提示（教师/原教室/本班/学员/教室预约任一冲突即不可选） -->
+      <view v-if="form.adjustDate && slotHint" class="occupied-hint">
+        <text>{{ slotHint }}</text>
       </view>
 
-      <!-- Period picker (仅空闲时段) -->
+      <!-- Period picker (仅真正无冲突的时段) -->
       <view class="form-section">
         <text class="form-label">调整时段</text>
         <picker
@@ -141,16 +141,17 @@
         >
           <view class="form-picker">
             <text :class="form.periodIdx >= 0 ? 'picker-text' : 'picker-placeholder'">
-              {{ availablePeriodLabels.length === 0 ? '当日无空闲时段' : (form.periodIdx >= 0 ? availablePeriodLabels[form.periodIdx] : '请选择上课时段') }}
+              {{ slotsLoading ? '正在核对空闲时段...' : (availablePeriodLabels.length === 0 ? '当天没有可调时段' : (form.periodIdx >= 0 ? availablePeriodLabels[form.periodIdx] : '请选择上课时段')) }}
             </text>
             <view class="picker-arrow"></view>
           </view>
         </picker>
+        <text class="form-tip">教室沿用原课次教室；只有您本人、原教室和本班在该时段都空闲时才能选择。</text>
       </view>
 
       <!-- Submit -->
       <view class="form-actions">
-        <button class="btn-primary" :disabled="submitting || availablePeriodLabels.length === 0" @click="submitRequest">
+        <button class="btn-primary" :disabled="submitting || slotsLoading || availablePeriodLabels.length === 0" @click="submitRequest">
           {{ submitting ? '提交中...' : '提交申请' }}
         </button>
       </view>
@@ -296,43 +297,35 @@ const periodLabels = computed(() =>
   periods.value.map(p => `${p.name} ${p.startTime?.slice(0,5)}-${p.endTime?.slice(0,5)}`)
 )
 
-// 当日已被该教师占用的时段 ID 集合
-const occupiedPeriodIds = ref(new Set())
-const occupiedHint = ref('')
+// 后端按「审批同一套冲突规则」算出的当日时段可用性；前端不再自行猜测空闲
+const slots = ref([])
+const slotsLoading = ref(false)
+const slotHint = ref('')
 
-// 可用时段（排除已占用）
-const availablePeriods = computed(() =>
-  periods.value.filter(p => !occupiedPeriodIds.value.has(p.id))
-)
+const availableSlots = computed(() => slots.value.filter(s => s.available))
 const availablePeriodLabels = computed(() =>
-  availablePeriods.value.map(p => `${p.name} ${p.startTime?.slice(0,5)}-${p.endTime?.slice(0,5)}`)
+  availableSlots.value.map(s => `${s.periodName} ${s.startTime?.slice(0,5)}-${s.endTime?.slice(0,5)}`)
 )
 
-// 监听调整日期：查询当日教师已占时段
-watch(() => form.value.adjustDate, async (date) => {
-  occupiedPeriodIds.value = new Set()
-  occupiedHint.value = ''
+// 日期或课次变化时向服务端要可用时段（教师、原教室、本班、学员、教室预约五类冲突）
+watch([() => form.value.adjustDate, () => form.value.lessonId], async ([date, lessonId]) => {
+  slots.value = []
+  slotHint.value = ''
   form.value.periodIdx = -1
-  if (!date) return
+  if (!date || !lessonId) return
+  slotsLoading.value = true
   try {
-    const records = await fetchAllPages(async ({ pageNum, pageSize }) => {
-      const r = await api({ url: `/api/teacher/lessons?pageNum=${pageNum}&pageSize=${pageSize}&dateFrom=${date}&dateTo=${date}` })
-      return r.data || { records: [], total: 0 }
-    })
-    const set = new Set()
-    const names = []
-    for (const l of records) {
-      if (l.periodId) {
-        set.add(l.periodId)
-        const p = periods.value.find(pp => pp.id === l.periodId)
-        if (p) names.push(p.name)
-      }
+    const res = await api({ url: `/api/teacher/lessons/${lessonId}/adjust-slots?date=${date}` })
+    slots.value = res.data || []
+    const blocked = slots.value.filter(s => !s.available)
+    if (blocked.length > 0) {
+      slotHint.value = `当日不可用：${blocked.map(s => `${s.periodName}（${s.reason}）`).join('；')}`
     }
-    occupiedPeriodIds.value = set
-    if (names.length > 0) {
-      occupiedHint.value = `当日已占：${names.join('、')}`
-    }
-  } catch (e) { /* 静默 */ }
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: '时段可用性加载失败', icon: 'none' })
+  } finally {
+    slotsLoading.value = false
+  }
 })
 
 function onClassPick(e) {
@@ -361,7 +354,7 @@ async function submitRequest() {
   if (!f.adjustDate) return uni.showToast({ title: '请选择调整日期', icon: 'none' })
   if (f.periodIdx < 0) return uni.showToast({ title: '请选择上课时段', icon: 'none' })
 
-  const period = availablePeriods.value[f.periodIdx]
+  const period = availableSlots.value[f.periodIdx]
   if (!period) return uni.showToast({ title: '时段数据异常', icon: 'none' })
 
   submitting.value = true
@@ -371,7 +364,7 @@ async function submitRequest() {
       method: 'POST',
       data: {
         reason: f.reason,
-        expectTime: `${f.adjustDate}T${period.startTime}`,
+        expectTime: `${f.adjustDate}T${String(period.startTime).slice(0, 5)}:00`,
       },
     })
     uni.showToast({ title: '申请提交成功' })
@@ -602,5 +595,14 @@ onReachBottom(loadMoreRequests)
   border-radius: 12rpx;
   font-size: 24rpx;
   color: #92400E;
+  line-height: 1.6;
+}
+
+.form-tip {
+  display: block;
+  margin-top: 12rpx;
+  font-size: 22rpx;
+  color: #8C7E74;
+  line-height: 1.5;
 }
 </style>

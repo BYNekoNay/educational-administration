@@ -68,5 +68,9 @@ public interface ScheduleService {
 
     ScheduleAdjustRequest createAdjustRequest(ScheduleAdjustRequest request);
 
+    /** 教师端调课可选时段：按审批同一套冲突规则给出每个时段是否可用及原因 */
+    java.util.List<com.pzhu.eduadmin.modules.schedule.dto.AdjustSlotVO> listAdjustSlots(Long lessonId,
+            LocalDate date);
+
     ScheduleAdjustRequest auditAdjustRequest(Long id, Integer status, Long auditorId, String remark);
 }
