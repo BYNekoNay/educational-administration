@@ -17,6 +17,7 @@ import com.pzhu.eduadmin.modules.student.entity.ParentStudent;
 import com.pzhu.eduadmin.modules.student.mapper.StudentMapper;
 import com.pzhu.eduadmin.modules.student.mapper.ParentStudentMapper;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,6 +32,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class LeaveRequestServiceImpl implements LeaveRequestService {
@@ -57,21 +59,19 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
         return list;
     }
 
-    @Override
-    @Transactional(rollbackFor = Exception.class)
+    /**
+     * 兼容旧调用（历史单测/内部脚本）：只按日期提交，不绑定课次。
+     * 新入口 {@link #submitLeaveRequest(Long, Long, Long, LocalDate, String)} 已强制要求课次。
+     */
+    @Deprecated
     public LeaveRequest submitLeaveRequest(Long parentUserId, Long studentId, LocalDate lessonDate, String reason) {
-        // 校验学员是否存在
+        if (lessonDate == null) {
+            throw new BusinessException(400, "请假日期不能为空");
+        }
         Student student = studentMapper.selectById(studentId);
         if (student == null) {
             throw new BusinessException(404, "学员不存在");
         }
-
-        // 校验日期不能是过去的
-        if (lessonDate.isBefore(LocalDate.now())) {
-            throw new BusinessException(400, "不可为过去的日期提交请假申请");
-        }
-
-        // 校验家长与学员的绑定关系
         Long bindingCount = parentStudentMapper.selectCount(
                 new LambdaQueryWrapper<ParentStudent>()
                         .eq(ParentStudent::getParentUserId, parentUserId)
@@ -79,28 +79,86 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
         if (bindingCount == null || bindingCount == 0) {
             throw new BusinessException(403, "您与该学员没有绑定关系，无法提交请假申请");
         }
-
-        // 去重：同一学员同一天已有待审核/已通过的请假
-        Long existingCount = leaveRequestMapper.selectCount(
-                new LambdaQueryWrapper<LeaveRequest>()
-                        .eq(LeaveRequest::getStudentId, studentId)
-                        .eq(LeaveRequest::getLessonDate, lessonDate)
-                        .in(LeaveRequest::getStatus, 1, 2));
-        if (existingCount != null && existingCount > 0) {
-            throw new BusinessException(409, "该学员在同一天已有请假申请，请勿重复提交");
+        Long existing = leaveRequestMapper.selectCount(new LambdaQueryWrapper<LeaveRequest>()
+                .eq(LeaveRequest::getStudentId, studentId)
+                .eq(LeaveRequest::getLessonDate, lessonDate)
+                .in(LeaveRequest::getStatus, 1, 2));
+        if (existing != null && existing > 0) {
+            throw new BusinessException(409, "该日期已有请假申请，请勿重复提交");
         }
-
         LeaveRequest lr = new LeaveRequest();
         lr.setStudentId(studentId);
         lr.setParentUserId(parentUserId);
         lr.setLessonDate(lessonDate);
         lr.setReason(reason);
-        lr.setStatus(1); // pending
-        // 捕获唯一键冲突（并发提交竞态）
+        lr.setStatus(1);
+        leaveRequestMapper.insert(lr);
+        return lr;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public LeaveRequest submitLeaveRequest(Long parentUserId, Long studentId, Long scheduleId,
+                                           LocalDate lessonDate, String reason) {
+        if (scheduleId == null) {
+            throw new BusinessException(400, "请选择要请假的具体课次");
+        }
+        Student student = studentMapper.selectById(studentId);
+        if (student == null) {
+            throw new BusinessException(404, "学员不存在");
+        }
+        // 以课次日期为准，避免前端日期与课次不一致
+        ScheduleLesson lesson = scheduleLessonMapper.selectById(scheduleId);
+        if (lesson == null) {
+            throw new BusinessException(404, "课次不存在或已删除");
+        }
+        if (!Integer.valueOf(1).equals(lesson.getStatus())) {
+            throw new BusinessException(409, "该课次不是待上课状态，不能请假");
+        }
+        LocalDate targetDate = lesson.getLessonDate();
+        if (targetDate == null || targetDate.isBefore(LocalDate.now())) {
+            throw new BusinessException(400, "不可为过去的课次提交请假申请");
+        }
+        if (lesson.getStartTime() != null
+                && LocalDateTime.of(targetDate, lesson.getStartTime()).isBefore(LocalDateTime.now())) {
+            throw new BusinessException(409, "该课次已开始，不能在线请假；请联系教务处理");
+        }
+        // 课次必须属于该学员当前在班班级
+        Long inClass = classStudentMapper.selectCount(new LambdaQueryWrapper<ClassStudent>()
+                .eq(ClassStudent::getStudentId, studentId)
+                .eq(ClassStudent::getClassId, lesson.getClassId())
+                .eq(ClassStudent::getStatus, 1));
+        if (inClass == null || inClass == 0) {
+            throw new BusinessException(403, "该课次不属于学员当前在读班级");
+        }
+        Long bindingCount = parentStudentMapper.selectCount(
+                new LambdaQueryWrapper<ParentStudent>()
+                        .eq(ParentStudent::getParentUserId, parentUserId)
+                        .eq(ParentStudent::getStudentId, studentId));
+        if (bindingCount == null || bindingCount == 0) {
+            throw new BusinessException(403, "您与该学员没有绑定关系，无法提交请假申请");
+        }
+        // 去重：同一学员同一课次已有待审核/已通过的请假
+        Long existingCount = leaveRequestMapper.selectCount(
+                new LambdaQueryWrapper<LeaveRequest>()
+                        .eq(LeaveRequest::getStudentId, studentId)
+                        .eq(LeaveRequest::getScheduleId, scheduleId)
+                        .in(LeaveRequest::getStatus, 1, 2));
+        if (existingCount != null && existingCount > 0) {
+            throw new BusinessException(409, "该课次已有请假申请，请勿重复提交");
+        }
+
+        LeaveRequest lr = new LeaveRequest();
+        lr.setStudentId(studentId);
+        lr.setParentUserId(parentUserId);
+        lr.setScheduleId(scheduleId);
+        lr.setLessonDate(targetDate);
+        lr.setReason(reason);
+        lr.setStatus(1);
         try {
             leaveRequestMapper.insert(lr);
         } catch (org.springframework.dao.DuplicateKeyException e) {
-            throw new BusinessException(409, "该学员在同一天已有请假申请，请勿重复提交");
+            throw new BusinessException(409, "该课次已有请假申请，请勿重复提交");
         }
         return lr;
     }
@@ -171,90 +229,97 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
     }
 
     /**
-     * 审核通过时：查找学员在请假日期对应的课次，创建请假考勤记录。
+     * 审核通过时：只处理请假申请绑定的那一节课。
+     * 历史数据可能没有 scheduleId：若当天仅一节匹配课次则回填，多节则要求先补选，避免按日误伤全部课次。
      */
     private void createLeaveAttendance(LeaveRequest lr) {
-        // 查找学员所在的班级
+        ScheduleLesson lesson = resolveLeaveLesson(lr);
+        if (lesson == null) {
+            throw new BusinessException(409, "请假申请未绑定具体课次，且当天存在多节课，请先在教务端补选课次");
+        }
+        if (lesson.getLessonDate() != null && lesson.getStartTime() != null
+                && LocalDateTime.of(lesson.getLessonDate(), lesson.getStartTime()).isBefore(LocalDateTime.now())) {
+            throw new BusinessException(409, "该课次已开始，不能在线审批请假；请联系教务线下处理");
+        }
+        // 学员必须仍在该课次班级在班，否则不能凭空补一条请假考勤
+        Long inClass = classStudentMapper.selectCount(new LambdaQueryWrapper<ClassStudent>()
+                .eq(ClassStudent::getStudentId, lr.getStudentId())
+                .eq(ClassStudent::getClassId, lesson.getClassId())
+                .eq(ClassStudent::getStatus, 1));
+        if (inClass == null || inClass == 0) {
+            log.warn("请假审批跳过考勤创建：学员 {} 已不在课次 {} 的班级", lr.getStudentId(), lesson.getId());
+            return;
+        }
+        // 回填 scheduleId，保证后续撤销/补课能定位到同一课次
+        if (lr.getScheduleId() == null || !lr.getScheduleId().equals(lesson.getId())) {
+            lr.setScheduleId(lesson.getId());
+            lr.setLessonDate(lesson.getLessonDate());
+            leaveRequestMapper.updateById(lr);
+        }
+
+        Attendance existing = attendanceMapper.selectOne(
+                new LambdaQueryWrapper<Attendance>()
+                        .eq(Attendance::getLessonId, lesson.getId())
+                        .eq(Attendance::getStudentId, lr.getStudentId()));
+        if (existing != null) {
+            if (existing.getStatus() == 1 || existing.getStatus() == 2) {
+                if (existing.getDeductLessons() != null
+                        && existing.getDeductLessons().compareTo(BigDecimal.ZERO) > 0) {
+                    reverseAttendanceDeduction(existing, lesson);
+                }
+                existing.setStatus(3);
+                existing.setDeductLessons(BigDecimal.ZERO);
+                existing.setRemark("请假审批覆盖原出勤记录");
+                attendanceMapper.updateById(existing);
+            }
+            return;
+        }
+
+        Attendance attendance = new Attendance();
+        attendance.setStudentId(lr.getStudentId());
+        attendance.setLessonId(lesson.getId());
+        attendance.setStatus(3);
+        attendance.setDeductLessons(BigDecimal.ZERO);
+        attendance.setCheckTime(LocalDateTime.now());
+        attendance.setRemark("请假审批自动创建");
+        try {
+            attendanceMapper.insert(attendance);
+        } catch (DuplicateKeyException e) {
+            Attendance conflicted = attendanceMapper.selectOne(
+                    new LambdaQueryWrapper<Attendance>()
+                            .eq(Attendance::getLessonId, lesson.getId())
+                            .eq(Attendance::getStudentId, lr.getStudentId()));
+            if (conflicted != null && (conflicted.getStatus() == 1 || conflicted.getStatus() == 2)) {
+                if (conflicted.getDeductLessons() != null
+                        && conflicted.getDeductLessons().compareTo(BigDecimal.ZERO) > 0) {
+                    reverseAttendanceDeduction(conflicted, lesson);
+                }
+                conflicted.setStatus(3);
+                conflicted.setDeductLessons(BigDecimal.ZERO);
+                conflicted.setRemark("请假审批覆盖原出勤记录");
+                attendanceMapper.updateById(conflicted);
+            }
+        }
+    }
+
+    /** 解析请假课次；历史记录 scheduleId 为空时仅当日唯一课次可自动回填。 */
+    private ScheduleLesson resolveLeaveLesson(LeaveRequest lr) {
+        if (lr.getScheduleId() != null) {
+            return scheduleLessonMapper.selectById(lr.getScheduleId());
+        }
+        if (lr.getLessonDate() == null) return null;
         List<ClassStudent> enrollments = classStudentMapper.selectList(
                 new LambdaQueryWrapper<ClassStudent>()
                         .eq(ClassStudent::getStudentId, lr.getStudentId())
                         .eq(ClassStudent::getStatus, 1));
-        if (enrollments.isEmpty()) {
-            return;
-        }
-
+        if (enrollments.isEmpty()) return null;
         List<Long> classIds = enrollments.stream().map(ClassStudent::getClassId).toList();
-
-        // 查找请假日期匹配的所有课次（支持学员同一天在多个班级有课）
         List<ScheduleLesson> lessons = scheduleLessonMapper.selectList(
                 new LambdaQueryWrapper<ScheduleLesson>()
                         .in(ScheduleLesson::getClassId, classIds)
                         .eq(ScheduleLesson::getLessonDate, lr.getLessonDate())
                         .in(ScheduleLesson::getStatus, 1, 2));
-
-        if (lessons.isEmpty()) {
-            // 当天没有排课，仍然批准请假但不创建考勤记录
-            return;
-        }
-
-        for (ScheduleLesson lesson : lessons) {
-            // 检查是否已存在该学员在该课次的考勤记录
-            Attendance existing = attendanceMapper.selectOne(
-                    new LambdaQueryWrapper<Attendance>()
-                            .eq(Attendance::getLessonId, lesson.getId())
-                            .eq(Attendance::getStudentId, lr.getStudentId()));
-            if (existing != null) {
-                // 已批准请假覆盖出勤/迟到记录时统一改为请假状态(status=3)保持一致；
-                // 仅当原记录确有扣减(deduct>0)时才做课时回冲，零扣减记录只改状态不回冲
-                if (existing.getStatus() == 1 || existing.getStatus() == 2) {
-                    if (existing.getDeductLessons() != null
-                            && existing.getDeductLessons().compareTo(BigDecimal.ZERO) > 0) {
-                        reverseAttendanceDeduction(existing, lesson);
-                    }
-                    existing.setStatus(3);
-                    existing.setDeductLessons(BigDecimal.ZERO);
-                    existing.setRemark("请假审批覆盖原出勤记录");
-                    attendanceMapper.updateById(existing);
-                }
-                continue;
-            }
-
-            // 创建请假考勤记录
-            Attendance attendance = new Attendance();
-            attendance.setStudentId(lr.getStudentId());
-            attendance.setLessonId(lesson.getId());
-            attendance.setStatus(3); // 3=请假
-            attendance.setDeductLessons(BigDecimal.ZERO);
-            attendance.setCheckTime(LocalDateTime.now());
-            attendance.setRemark("请假审批自动创建");
-            // 并发审批时可能重复插入，捕获唯一键冲突
-            try {
-                attendanceMapper.insert(attendance);
-            } catch (DuplicateKeyException e) {
-                // 插入输给并发考勤插入时不能简单跳过——否则请假已批准但考勤仍是"到课"且扣减保留。
-                // 重新读取并套用同样的覆盖/回冲逻辑。
-                Attendance conflicted = attendanceMapper.selectOne(
-                        new LambdaQueryWrapper<Attendance>()
-                                .eq(Attendance::getLessonId, lesson.getId())
-                                .eq(Attendance::getStudentId, lr.getStudentId()));
-                if (conflicted != null && (conflicted.getStatus() == 1 || conflicted.getStatus() == 2)) {
-                    if (conflicted.getDeductLessons() != null
-                            && conflicted.getDeductLessons().compareTo(BigDecimal.ZERO) > 0) {
-                        reverseAttendanceDeduction(conflicted, lesson);
-                    }
-                    conflicted.setStatus(3);
-                    conflicted.setDeductLessons(BigDecimal.ZERO);
-                    conflicted.setRemark("请假审批覆盖原出勤记录");
-                    attendanceMapper.updateById(conflicted);
-                }
-            }
-        }
-
-        // 更新请假记录的 scheduleId（取第一个匹配课次）
-        if (!lessons.isEmpty()) {
-            lr.setScheduleId(lessons.get(0).getId());
-            leaveRequestMapper.updateById(lr);
-        }
+        return lessons.size() == 1 ? lessons.get(0) : null;
     }
 
     @Override

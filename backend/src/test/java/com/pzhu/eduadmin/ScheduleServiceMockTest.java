@@ -293,10 +293,21 @@ class ScheduleServiceMockTest {
         ScheduleLesson sl = new ScheduleLesson();
         sl.setId(100L);
         sl.setClassId(10L);
+        sl.setTeacherId(1L);
         sl.setLessonDate(LocalDate.of(2026, 7, 20));
         when(scheduleConflictService.checkConflict(any(ScheduleLesson.class))).thenReturn(Collections.emptyList());
         when(scheduleLessonMapper.updateById(any(ScheduleLesson.class))).thenReturn(1);
         when(scheduleLessonMapper.selectById(100L)).thenReturn(sl);
+        com.pzhu.eduadmin.modules.user.entity.User teacher = new com.pzhu.eduadmin.modules.user.entity.User();
+        teacher.setId(1L);
+        teacher.setRoleCode("TEACHER");
+        teacher.setStatus(1);
+        when(userMapper.selectById(1L)).thenReturn(teacher);
+        com.pzhu.eduadmin.modules.course.entity.ClassGroup group =
+                new com.pzhu.eduadmin.modules.course.entity.ClassGroup();
+        group.setId(10L);
+        group.setStatus(1);
+        when(classGroupMapper.selectById(10L)).thenReturn(group);
 
         ScheduleLesson result = scheduleService.updateLesson(sl);
 
@@ -314,6 +325,16 @@ class ScheduleServiceMockTest {
         existing.setTeacherId(1L);
         existing.setClassId(1L);
         when(scheduleLessonMapper.selectById(100L)).thenReturn(existing);
+        com.pzhu.eduadmin.modules.user.entity.User teacher = new com.pzhu.eduadmin.modules.user.entity.User();
+        teacher.setId(1L);
+        teacher.setRoleCode("TEACHER");
+        teacher.setStatus(1);
+        when(userMapper.selectById(1L)).thenReturn(teacher);
+        com.pzhu.eduadmin.modules.course.entity.ClassGroup group =
+                new com.pzhu.eduadmin.modules.course.entity.ClassGroup();
+        group.setId(1L);
+        group.setStatus(1);
+        when(classGroupMapper.selectById(1L)).thenReturn(group);
         when(scheduleConflictService.checkConflict(any(ScheduleLesson.class)))
                 .thenReturn(List.of("教室时间冲突"));
 

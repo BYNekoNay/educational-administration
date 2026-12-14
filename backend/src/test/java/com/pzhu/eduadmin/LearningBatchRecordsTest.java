@@ -43,6 +43,7 @@ class LearningBatchRecordsTest {
     @Mock private AttendanceMapper attendanceMapper;
     @Mock private ScheduleLessonMapper scheduleLessonMapper;
     @Mock private ClassStudentMapper classStudentMapper;
+    @Mock private com.pzhu.eduadmin.modules.course.mapper.ClassGroupMapper classGroupMapper;
     @Mock private FileAssetService fileAssetService;
 
     @BeforeAll
@@ -54,7 +55,7 @@ class LearningBatchRecordsTest {
 
     private LearningServiceImpl service() {
         return new LearningServiceImpl(homeworkMapper, learningRecordMapper, attendanceMapper,
-                scheduleLessonMapper, classStudentMapper, fileAssetService);
+                scheduleLessonMapper, classStudentMapper, classGroupMapper, fileAssetService);
     }
 
     private LearningRecord record(Long lessonId, Long studentId) {

@@ -185,11 +185,9 @@ public class StatisticsServiceImpl implements StatisticsService {
         BigDecimal monthlyRevenue = sumPaymentRevenue(monthStart, monthEnd);
         cards.put("monthlyRevenue", monthlyRevenue.setScale(2, RoundingMode.HALF_UP));
 
-        // 4. 到课率（分母含全部有效考勤 1=到场,2=迟到,3=请假,4=缺勤，与班级活动统计口径一致）
-        long totalAttendance = attendanceMapper.selectCount(
-                new LambdaQueryWrapper<Attendance>().in(Attendance::getStatus, 1, 2, 3, 4));
-        long attendedCount = attendanceMapper.selectCount(
-                new LambdaQueryWrapper<Attendance>().in(Attendance::getStatus, 1, 2)); // 到场+迟到算到课
+        // 4. 本月到课率（与同排“本月营收/本月课消”统一为本月口径）
+        long totalAttendance = attendanceMapper.countEffectiveInRange(monthStart, monthEnd);
+        long attendedCount = attendanceMapper.countAttendedInRange(monthStart, monthEnd); // 到场+迟到算到课
         BigDecimal attendanceRate = totalAttendance > 0
                 ? BigDecimal.valueOf(attendedCount).multiply(BigDecimal.valueOf(100)).divide(BigDecimal.valueOf(totalAttendance), 1, RoundingMode.HALF_UP)
                 : BigDecimal.ZERO;
@@ -316,7 +314,8 @@ public class StatisticsServiceImpl implements StatisticsService {
         List<PaymentRecord> records = paymentRecordMapper.selectList(
                 new LambdaQueryWrapper<PaymentRecord>()
                         .ge(PaymentRecord::getPayTime, start.atStartOfDay())
-                        .lt(PaymentRecord::getPayTime, end.plusDays(1).atStartOfDay()));
+                        .lt(PaymentRecord::getPayTime, end.plusDays(1).atStartOfDay())
+                        .and(w -> w.eq(PaymentRecord::getStatus, 1).or().isNull(PaymentRecord::getStatus)));
         BigDecimal totalPayment = records.stream()
                 .map(r -> r.getAmount() != null ? r.getAmount() : BigDecimal.ZERO)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -436,7 +435,8 @@ public class StatisticsServiceImpl implements StatisticsService {
                                     .eq(ClassStudent::getStatus, 1)
                                     .or(o -> o
                                             .ne(ClassStudent::getStatus, 1)
-                                            .ge(ClassStudent::getUpdateTime, monthStart.atStartOfDay()))));
+                                            .apply("COALESCE(leave_time, update_time) >= {0}",
+                                                    monthStart.atStartOfDay()))));
 
             // 本月新入班人数（不论当前状态，只要入班时间在本月内）
             long newJoinCount = classStudentMapper.selectCount(
@@ -444,12 +444,12 @@ public class StatisticsServiceImpl implements StatisticsService {
                             .ge(ClassStudent::getJoinTime, monthStart.atStartOfDay())
                             .lt(ClassStudent::getJoinTime, monthEnd.plusDays(1).atStartOfDay()));
 
-            // 本月退班人数（status = 3 且 updateTime 在本月）
+            // 本月退班人数（status = 3 且离班时间在本月；历史无 leave_time 的行回退 update_time）
             long lossCount = classStudentMapper.selectCount(
                     new LambdaQueryWrapper<ClassStudent>()
                             .eq(ClassStudent::getStatus, 3)
-                            .ge(ClassStudent::getUpdateTime, monthStart.atStartOfDay())
-                            .lt(ClassStudent::getUpdateTime, monthEnd.plusDays(1).atStartOfDay()));
+                            .apply("COALESCE(leave_time, update_time) >= {0}", monthStart.atStartOfDay())
+                            .apply("COALESCE(leave_time, update_time) < {0}", monthEnd.plusDays(1).atStartOfDay()));
 
             // 分母 = 月初在班 + 本月新入班（本月曾处于在班状态的总人数）
             long denominator = beginCount + newJoinCount;
@@ -557,7 +557,8 @@ public class StatisticsServiceImpl implements StatisticsService {
         // 仅加载现有课程的缴费记录，避免全表加载 OOM
         Set<Long> courseIds = courses.stream().map(Course::getId).collect(Collectors.toSet());
         List<PaymentRecord> payments = paymentRecordMapper.selectList(
-                new LambdaQueryWrapper<PaymentRecord>().in(PaymentRecord::getCourseId, courseIds));
+                new LambdaQueryWrapper<PaymentRecord>().in(PaymentRecord::getCourseId, courseIds)
+                        .and(w -> w.eq(PaymentRecord::getStatus, 1).or().isNull(PaymentRecord::getStatus)));
         List<RefundRecord> refunds = refundRecordMapper.selectList(
                 new LambdaQueryWrapper<RefundRecord>().eq(RefundRecord::getStatus, 2));
 
@@ -615,7 +616,8 @@ public class StatisticsServiceImpl implements StatisticsService {
         // 仅加载现有课程的缴费记录，避免全表加载 OOM
         Set<Long> courseIds = courses.stream().map(Course::getId).collect(Collectors.toSet());
         List<PaymentRecord> payments = paymentRecordMapper.selectList(
-                new LambdaQueryWrapper<PaymentRecord>().in(PaymentRecord::getCourseId, courseIds));
+                new LambdaQueryWrapper<PaymentRecord>().in(PaymentRecord::getCourseId, courseIds)
+                        .and(w -> w.eq(PaymentRecord::getStatus, 1).or().isNull(PaymentRecord::getStatus)));
         Set<Long> paidEnrollmentIds = payments.stream()
                 .map(PaymentRecord::getEnrollmentId)
                 .filter(Objects::nonNull)

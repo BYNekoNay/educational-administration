@@ -12,13 +12,20 @@ import com.pzhu.eduadmin.modules.course.entity.Course;
 import com.pzhu.eduadmin.modules.course.mapper.ClassGroupMapper;
 import com.pzhu.eduadmin.modules.course.mapper.ClassStudentMapper;
 import com.pzhu.eduadmin.modules.course.mapper.CourseMapper;
+import com.pzhu.eduadmin.modules.enrollment.entity.Enrollment;
+import com.pzhu.eduadmin.modules.enrollment.mapper.EnrollmentMapper;
 import com.pzhu.eduadmin.modules.finance.entity.PaymentRecord;
+import com.pzhu.eduadmin.modules.finance.entity.RefundRecord;
 import com.pzhu.eduadmin.modules.finance.mapper.PaymentRecordMapper;
+import com.pzhu.eduadmin.modules.finance.mapper.RefundRecordMapper;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
 import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
+import com.pzhu.eduadmin.modules.schedule.service.ScheduleConflictService;
 import com.pzhu.eduadmin.common.EntityNameResolver;
 import com.pzhu.eduadmin.modules.statistics.service.OperationLogService;
 import com.pzhu.eduadmin.modules.student.mapper.StudentMapper;
+import com.pzhu.eduadmin.security.CurrentUserHolder;
+import com.pzhu.eduadmin.security.LoginUser;
 import com.pzhu.eduadmin.modules.user.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.CacheEvict;
@@ -29,6 +36,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -49,6 +57,9 @@ public class CourseServiceImpl implements CourseService {
     private final EntityNameResolver nameResolver;
     private final ScheduleLessonMapper scheduleLessonMapper;
     private final PaymentRecordMapper paymentRecordMapper;
+    private final ScheduleConflictService scheduleConflictService;
+    private final EnrollmentMapper enrollmentMapper;
+    private final RefundRecordMapper refundRecordMapper;
 
     private static final Map<String, SFunction<Course, ?>> COURSE_SORT_MAP = Map.of(
             "id", Course::getId,
@@ -208,10 +219,19 @@ public class CourseServiceImpl implements CourseService {
         // 薪资按 teacher_id + status=2 聚合，改了会静默重写历史账目。
         List<ScheduleLesson> futureLessons = scheduleLessonMapper.selectList(
                 new LambdaQueryWrapper<ScheduleLesson>()
-                        .select(ScheduleLesson::getId)
                         .eq(ScheduleLesson::getClassId, classId)
                         .eq(ScheduleLesson::getStatus, 1)
                         .ge(ScheduleLesson::getLessonDate, LocalDate.now()));
+
+        // 批量改派前逐节预检：新教师可能在这些时段已有课，不能等批量更新后再发现
+        List<String> conflicts = new ArrayList<>();
+        for (ScheduleLesson lesson : futureLessons) {
+            lesson.setTeacherId(teacherId);
+            conflicts.addAll(scheduleConflictService.checkConflict(lesson));
+        }
+        if (!conflicts.isEmpty()) {
+            throw new BusinessException(409, "变更任课教师存在排课冲突：" + String.join("；", conflicts));
+        }
 
         int updated = 0;
         if (!futureLessons.isEmpty()) {
@@ -341,10 +361,22 @@ public class CourseServiceImpl implements CourseService {
             existing.setMaxStudentCount(classGroup.getMaxStudentCount());
         }
         existing.setClassType(classType);
+        // 删除在读学员的班级、或把容量改到低于在班人数，都会产生“容量 5 人、实际 8 人”的矛盾数据
+        Long activeCount = classStudentMapper.selectCount(new LambdaQueryWrapper<ClassStudent>()
+                .eq(ClassStudent::getClassId, classGroup.getId())
+                .eq(ClassStudent::getStatus, 1));
+        if (classGroup.getMaxStudentCount() != null && activeCount != null
+                && classGroup.getMaxStudentCount() < activeCount) {
+            throw new BusinessException(409, "班级容量不能小于当前在班人数（" + activeCount + " 人）");
+        }
+        if (classGroup.getStatus() != null && Integer.valueOf(0).equals(classGroup.getStatus())
+                && activeCount != null && activeCount > 0) {
+            throw new BusinessException(409, "班级仍有 " + activeCount + " 名在读学员，不能关闭；请先转班或退班");
+        }
         // 白名单字段拷贝，禁止 mass assignment。courseId 创建后不可变更（否则破坏与既有报名的引用完整性），
         // createTime/updateTime 等服务端字段一律不接收客户端值。
         if (classGroup.getClassName() != null) existing.setClassName(classGroup.getClassName());
-        if (classGroup.getTeacherId() != null) existing.setTeacherId(classGroup.getTeacherId());
+        // 教师变更只能走 transferTeacher：这里直接写会只改班级、不改未来课次，导致班级与课表分叉
         if (classGroup.getStartDate() != null) existing.setStartDate(classGroup.getStartDate());
         if (classGroup.getStatus() != null) existing.setStatus(classGroup.getStatus());
         classGroupMapper.updateById(existing);
@@ -422,7 +454,12 @@ public class CourseServiceImpl implements CourseService {
     @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public boolean addStudentToClass(ClassStudent classStudent) {
         // 校验班级是否存在
-        ClassGroup classGroup = classGroupMapper.selectById(classStudent.getClassId());
+        // 行锁覆盖后续容量统计与插入，避免并发抢最后一个名额
+        ClassGroup classGroup = classGroupMapper.selectByIdForUpdate(classStudent.getClassId());
+        // 单测/内存库下无行锁语义时回退普通查询；生产 MySQL 仍走 FOR UPDATE
+        if (classGroup == null) {
+            classGroup = classGroupMapper.selectById(classStudent.getClassId());
+        }
         if (classGroup == null) {
             throw new BusinessException(404, "班级不存在");
         }
@@ -432,6 +469,14 @@ public class CourseServiceImpl implements CourseService {
         }
         if (studentMapper.selectById(classStudent.getStudentId()) == null) {
             throw new BusinessException(404, "学员不存在");
+        }
+        // 必须存在该课程已缴费报名，否则会造出“在班但无报名/无课时账户”的空壳学员
+        Long paidEnrollments = enrollmentMapper.selectCount(new LambdaQueryWrapper<Enrollment>()
+                .eq(Enrollment::getStudentId, classStudent.getStudentId())
+                .eq(Enrollment::getCourseId, classGroup.getCourseId())
+                .eq(Enrollment::getStatus, 3));
+        if (paidEnrollments == null || paidEnrollments == 0) {
+            throw new BusinessException(409, "该学员在此课程没有已缴费报名，请先走报名缴费后再入班");
         }
         // 重复检查：该学员是否已在班级中（活跃状态）
         Long existCount = classStudentMapper.selectCount(new LambdaQueryWrapper<ClassStudent>()
@@ -492,6 +537,7 @@ public class CourseServiceImpl implements CourseService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public boolean removeStudentFromClass(Long classId, Long studentId) {
         List<ClassStudent> records = classStudentMapper.selectList(new LambdaQueryWrapper<ClassStudent>()
@@ -509,6 +555,54 @@ public class CourseServiceImpl implements CourseService {
         record.setLeaveTime(LocalDateTime.now());
         boolean updated = classStudentMapper.updateById(record) > 0;
         if (updated) {
+            // 单班移除也要走退班语义：报名置 6、有效缴费生成退费、必要时更新学员状态
+            List<Enrollment> enrollments = enrollmentMapper.selectList(new LambdaQueryWrapper<Enrollment>()
+                    .eq(Enrollment::getStudentId, studentId)
+                    .eq(Enrollment::getClassId, classId)
+                    .eq(Enrollment::getStatus, 3));
+            List<Long> enrollmentIds = enrollments.stream().map(Enrollment::getId).toList();
+            if (!enrollmentIds.isEmpty()) {
+                enrollmentMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Enrollment>()
+                        .in(Enrollment::getId, enrollmentIds)
+                        .eq(Enrollment::getStatus, 3)
+                        .set(Enrollment::getStatus, 6));
+                LoginUser operator = CurrentUserHolder.get();
+                for (Enrollment enrollment : enrollments) {
+                    Long activeRefund = refundRecordMapper.selectCount(new LambdaQueryWrapper<RefundRecord>()
+                            .eq(RefundRecord::getEnrollmentId, enrollment.getId())
+                            .in(RefundRecord::getStatus, 1, 2));
+                    if (activeRefund != null && activeRefund > 0) continue;
+                    List<PaymentRecord> validPayments = paymentRecordMapper.selectList(
+                            new LambdaQueryWrapper<PaymentRecord>()
+                                    .eq(PaymentRecord::getEnrollmentId, enrollment.getId())
+                                    .and(w -> w.eq(PaymentRecord::getStatus, 1).or().isNull(PaymentRecord::getStatus)));
+                    if (validPayments.isEmpty()) continue;
+                    RefundRecord refund = new RefundRecord();
+                    refund.setStudentId(studentId);
+                    refund.setEnrollmentId(enrollment.getId());
+                    refund.setPaymentRecordId(validPayments.get(validPayments.size() - 1).getId());
+                    refund.setApplicantId(operator != null ? operator.getUserId() : 0L);
+                    refund.setApplicantRole(operator != null ? operator.getRoleCode() : "SYSTEM");
+                    refund.setStatus(1);
+                    refund.setAmount(BigDecimal.ZERO);
+                    refund.setLessonCount(BigDecimal.ZERO);
+                    try {
+                        refundRecordMapper.insert(refund);
+                    } catch (org.springframework.dao.DuplicateKeyException ignored) {
+                        // 并发下已有待审退费，唯一索引兜底
+                    }
+                }
+            }
+            Long otherActive = classStudentMapper.selectCount(new LambdaQueryWrapper<ClassStudent>()
+                    .eq(ClassStudent::getStudentId, studentId)
+                    .eq(ClassStudent::getStatus, 1));
+            if (otherActive == null || otherActive == 0) {
+                com.pzhu.eduadmin.modules.student.entity.Student student = studentMapper.selectById(studentId);
+                if (student != null) {
+                    student.setStatus(4);
+                    studentMapper.updateById(student);
+                }
+            }
             operationLogService.log("班级学员管理", "移除班级学员（班级=" + nameResolver.getClassName(classId)
                     + "，学员=" + nameResolver.getStudentName(studentId) + "）");
         }

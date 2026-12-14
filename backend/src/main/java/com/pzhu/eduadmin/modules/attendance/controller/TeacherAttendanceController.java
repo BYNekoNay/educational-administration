@@ -107,6 +107,8 @@ public class TeacherAttendanceController {
     @PostMapping("/lessons/{lessonId}/complete")
     @RequireRole({"TEACHER", "SUPER_ADMIN", "EDU_ADMIN"})
     public Result<ScheduleLesson> completeLesson(@PathVariable Long lessonId) {
+        // 教师只能结自己授课的课次；管理员不受限
+        attendanceService.checkTeacherLessonOwnership(lessonId);
         return Result.success(lessonCompletionService.confirmComplete(lessonId));
     }
 

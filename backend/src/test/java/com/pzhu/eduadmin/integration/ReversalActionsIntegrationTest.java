@@ -83,7 +83,7 @@ class ReversalActionsIntegrationTest extends IntegrationTestSupport {
         assertThat(flows).anyMatch(f -> f.getChangeType() == 2
                 && f.getChangeAmount().compareTo(BigDecimal.ZERO) < 0
                 && f.getRemark().contains("收费作废回冲"));
-        assertThat(enrollmentMapper.selectById(payment.getEnrollmentId()).getStatus()).isEqualTo(2);
+        assertThat(enrollmentMapper.selectById(payment.getEnrollmentId()).getStatus()).isEqualTo(6);
         assertThat(auditCount("作废收费")).isEqualTo(1);
 
         // 幂等：再次作废不报错、不重复回冲

@@ -68,19 +68,20 @@ public class LessonEvaluationService {
     public List<EvaluableLessonVO> evaluableLessons(Long parentUserId, Long studentId) {
         assertBinding(parentUserId, studentId);
         List<Long> classIds = classStudentMapper.selectList(
-                        new LambdaQueryWrapper<ClassStudent>().eq(ClassStudent::getStudentId, studentId))
+                        new LambdaQueryWrapper<ClassStudent>()
+                                .eq(ClassStudent::getStudentId, studentId)
+                                .eq(ClassStudent::getStatus, 1))
                 .stream().map(ClassStudent::getClassId).filter(Objects::nonNull).distinct().toList();
         if (classIds.isEmpty()) {
             return List.of();
         }
-        List<ScheduleLesson> lessons = scheduleLessonMapper.selectPage(new Page<>(1, 100),
+        List<ScheduleLesson> lessons = scheduleLessonMapper.selectList(
                         new LambdaQueryWrapper<ScheduleLesson>()
                                 .in(ScheduleLesson::getClassId, classIds)
                                 .eq(ScheduleLesson::getStatus, 2)
                                 .ge(ScheduleLesson::getLessonDate, LocalDate.now().minusDays(90))
                                 .le(ScheduleLesson::getLessonDate, LocalDate.now())
-                                .orderByDesc(ScheduleLesson::getLessonDate))
-                .getRecords();
+                                .orderByDesc(ScheduleLesson::getLessonDate));
         if (lessons.isEmpty()) {
             return List.of();
         }
@@ -133,7 +134,9 @@ public class LessonEvaluationService {
     public List<EvaluableLessonVO> courseOptions(Long parentUserId, Long studentId) {
         assertBinding(parentUserId, studentId);
         List<ClassStudent> rows = classStudentMapper.selectList(
-                new LambdaQueryWrapper<ClassStudent>().eq(ClassStudent::getStudentId, studentId));
+                new LambdaQueryWrapper<ClassStudent>()
+                        .eq(ClassStudent::getStudentId, studentId)
+                        .eq(ClassStudent::getStatus, 1));
         if (rows.isEmpty()) {
             return List.of();
         }
@@ -357,7 +360,9 @@ public class LessonEvaluationService {
 
     private List<ClassGroup> studentCourseClasses(Long studentId, Long courseId) {
         List<Long> classIds = classStudentMapper.selectList(
-                        new LambdaQueryWrapper<ClassStudent>().eq(ClassStudent::getStudentId, studentId))
+                        new LambdaQueryWrapper<ClassStudent>()
+                                .eq(ClassStudent::getStudentId, studentId)
+                                .eq(ClassStudent::getStatus, 1))
                 .stream().map(ClassStudent::getClassId).filter(Objects::nonNull).distinct().toList();
         if (classIds.isEmpty()) {
             return List.of();

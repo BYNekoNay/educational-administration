@@ -123,7 +123,8 @@ public class FinanceReportServiceImpl implements FinanceReportService {
         List<PaymentRecord> payments = paymentRecordMapper.selectList(
                 new LambdaQueryWrapper<PaymentRecord>()
                         .ge(PaymentRecord::getPayTime, start.atStartOfDay())
-                        .lt(PaymentRecord::getPayTime, end.plusDays(1).atStartOfDay()));
+                        .lt(PaymentRecord::getPayTime, end.plusDays(1).atStartOfDay())
+                        .and(w -> w.eq(PaymentRecord::getStatus, 1).or().isNull(PaymentRecord::getStatus)));
         List<RefundRecord> refunds = refundRecordMapper.selectList(approvedRefundWrapper(start, end));
         List<PromotionRedemption> activeRedemptions = promotionRedemptionMapper.selectList(
                 new LambdaQueryWrapper<PromotionRedemption>()

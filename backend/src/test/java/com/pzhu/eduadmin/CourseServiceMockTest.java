@@ -9,8 +9,11 @@ import com.pzhu.eduadmin.modules.course.mapper.ClassGroupMapper;
 import com.pzhu.eduadmin.modules.course.mapper.ClassStudentMapper;
 import com.pzhu.eduadmin.modules.course.mapper.CourseMapper;
 import com.pzhu.eduadmin.modules.course.service.CourseServiceImpl;
+import com.pzhu.eduadmin.modules.enrollment.mapper.EnrollmentMapper;
 import com.pzhu.eduadmin.modules.finance.mapper.PaymentRecordMapper;
+import com.pzhu.eduadmin.modules.finance.mapper.RefundRecordMapper;
 import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
+import com.pzhu.eduadmin.modules.schedule.service.ScheduleConflictService;
 import com.pzhu.eduadmin.common.EntityNameResolver;
 import com.pzhu.eduadmin.modules.statistics.service.OperationLogService;
 import com.pzhu.eduadmin.modules.student.mapper.StudentMapper;
@@ -48,6 +51,9 @@ class CourseServiceMockTest {
     @Mock private EntityNameResolver nameResolver;
     @Mock private ScheduleLessonMapper scheduleLessonMapper;
     @Mock private PaymentRecordMapper paymentRecordMapper;
+    @Mock private EnrollmentMapper enrollmentMapper;
+    @Mock private RefundRecordMapper refundRecordMapper;
+    @Mock private ScheduleConflictService scheduleConflictService;
 
     @InjectMocks
     private CourseServiceImpl courseService;
@@ -437,6 +443,7 @@ class CourseServiceMockTest {
 
         when(classStudentMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(cs));
         when(classStudentMapper.updateById(any(ClassStudent.class))).thenReturn(1);
+        when(enrollmentMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(Collections.emptyList());
         when(nameResolver.getClassName(10L)).thenReturn("测试班级");
         when(nameResolver.getStudentName(100L)).thenReturn("测试学员");
 
@@ -482,6 +489,7 @@ class CourseServiceMockTest {
                 .thenReturn(0L)  // 重复检查：不存在
                 .thenReturn(5L); // 当前人数：5人
         when(classStudentMapper.insert(any(ClassStudent.class))).thenReturn(1);
+        when(enrollmentMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(1L);
 
         boolean result = courseService.addStudentToClass(cs);
 
@@ -502,6 +510,7 @@ class CourseServiceMockTest {
 
         when(classGroupMapper.selectById(10L)).thenReturn(classGroup);
         when(studentMapper.selectById(100L)).thenReturn(new com.pzhu.eduadmin.modules.student.entity.Student());
+        when(enrollmentMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(1L);
         when(classStudentMapper.selectCount(any(LambdaQueryWrapper.class)))
                 .thenReturn(0L)   // 重复检查：不存在
                 .thenReturn(10L); // 当前人数：10人（已满）
@@ -527,6 +536,7 @@ class CourseServiceMockTest {
 
         when(classGroupMapper.selectById(10L)).thenReturn(classGroup);
         when(studentMapper.selectById(100L)).thenReturn(new com.pzhu.eduadmin.modules.student.entity.Student());
+        when(enrollmentMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(1L);
         when(classStudentMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(1L);
 
         assertThatThrownBy(() -> courseService.addStudentToClass(cs))

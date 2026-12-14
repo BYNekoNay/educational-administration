@@ -48,4 +48,12 @@ public class TeacherSalary {
     // ---- 关联名称（不存库）----
     @TableField(exist = false)
     private String teacherName;
+
+    /** 本月“全班请假/缺勤”但仍按课次计薪的课次数（前端标黄提示） */
+    @TableField(exist = false)
+    private Integer allLeaveLessonCount;
+
+    /** 核算提示文案（如全请假计薪说明），不存库 */
+    @TableField(exist = false)
+    private String salaryWarning;
 }

@@ -195,6 +195,14 @@ public class ExamServiceImpl implements ExamService {
         // studentId/examId 创建后不可变更，防止 mass-assignment 将报名转移到其他学员/考试
         signup.setStudentId(null);
         signup.setExamId(null);
+        // 证书字段只能走「颁发证书」端点，普通编辑一律剥离
+        signup.setCertificateNo(null);
+        signup.setCertificateFileUrl(null);
+        if (signup.getScore() != null
+                && (signup.getScore().compareTo(java.math.BigDecimal.ZERO) < 0
+                || signup.getScore().compareTo(java.math.BigDecimal.valueOf(100)) > 0)) {
+            throw new BusinessException(400, "考试成绩必须在 0-100 之间");
+        }
         // 剥离服务端控制的审计字段，防止客户端覆盖报名时间
         signup.setCreateTime(null);
         signup.setUpdateTime(null);

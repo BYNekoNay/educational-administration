@@ -91,6 +91,12 @@ class SalaryServiceMockTest {
 
         when(ruleMapper.selectCount(any())).thenReturn(0L);
         when(ruleMapper.insert(any(SalaryRule.class))).thenReturn(1);
+        com.pzhu.eduadmin.modules.user.entity.User teacher = new com.pzhu.eduadmin.modules.user.entity.User();
+        teacher.setId(1L);
+        teacher.setRoleCode("TEACHER");
+        teacher.setStatus(1);
+        when(userMapper.selectById(1L)).thenReturn(teacher);
+        when(courseMapper.selectById(100L)).thenReturn(new com.pzhu.eduadmin.modules.course.entity.Course());
 
         SalaryRule result = salaryService.createSalaryRule(rule);
 
@@ -108,6 +114,12 @@ class SalaryServiceMockTest {
         rule.setLessonUnitPrice(new BigDecimal("150"));
 
         when(ruleMapper.selectCount(any())).thenReturn(1L);
+        com.pzhu.eduadmin.modules.user.entity.User teacher = new com.pzhu.eduadmin.modules.user.entity.User();
+        teacher.setId(1L);
+        teacher.setRoleCode("TEACHER");
+        teacher.setStatus(1);
+        when(userMapper.selectById(1L)).thenReturn(teacher);
+        when(courseMapper.selectById(100L)).thenReturn(new com.pzhu.eduadmin.modules.course.entity.Course());
 
         assertThatThrownBy(() -> salaryService.createSalaryRule(rule))
                 .isInstanceOf(BusinessException.class)

@@ -60,6 +60,7 @@ class EnrollmentServiceMockTest {
     @Mock private ClassGroupMapper classGroupMapper;
     @Mock private ClassStudentMapper classStudentMapper;
     @Mock private PaymentRecordMapper paymentRecordMapper;
+    @Mock private com.pzhu.eduadmin.modules.notification.service.ParentNotifyService parentNotifyService;
     @Mock private RefundRecordMapper refundRecordMapper;
     @Mock private ScheduleLessonMapper scheduleLessonMapper;
     @Mock private com.pzhu.eduadmin.modules.system.service.SysConfigService sysConfigService;
@@ -459,6 +460,12 @@ class EnrollmentServiceMockTest {
     @Test
     @DisplayName("expirePendingEnrollments - 定时任务正常执行，过期报名标记为已失效")
     void expirePendingEnrollments_shouldUpdateExpiredRecords() {
+        com.pzhu.eduadmin.modules.enrollment.entity.Enrollment expired =
+                new com.pzhu.eduadmin.modules.enrollment.entity.Enrollment();
+        expired.setId(1L);
+        expired.setStudentId(10L);
+        expired.setStatus(2);
+        when(enrollmentMapper.selectList(any())).thenReturn(java.util.List.of(expired));
         when(enrollmentMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(3);
 
         enrollmentService.expirePendingEnrollments();
@@ -469,11 +476,11 @@ class EnrollmentServiceMockTest {
     @Test
     @DisplayName("expirePendingEnrollments - 无过期记录时不打印日志")
     void expirePendingEnrollments_noExpiredRecords() {
-        when(enrollmentMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(0);
+        when(enrollmentMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
 
         enrollmentService.expirePendingEnrollments();
 
-        verify(enrollmentMapper).update(isNull(), any(LambdaUpdateWrapper.class));
+        verify(enrollmentMapper, org.mockito.Mockito.never()).update(any(), any(LambdaUpdateWrapper.class));
     }
 
     // ========== 测试辅助方法 ==========

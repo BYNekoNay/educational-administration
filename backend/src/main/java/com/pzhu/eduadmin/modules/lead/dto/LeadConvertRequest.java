@@ -12,4 +12,7 @@ public class LeadConvertRequest {
 
     /** 报名意向班级（可选，createEnrollment=true 时生效） */
     private Long classId;
+
+    /** 手机号匹配到多个家长账号时，由操作人明确指定的家长 user_id */
+    private Long parentUserId;
 }

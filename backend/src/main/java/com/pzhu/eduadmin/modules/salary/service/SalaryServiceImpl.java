@@ -105,6 +105,22 @@ public class SalaryServiceImpl implements SalaryService {
 
     @Override
     public SalaryRule createSalaryRule(SalaryRule rule) {
+        if (rule.getTeacherId() == null) {
+            throw new BusinessException(400, "教师不能为空");
+        }
+        if (rule.getCourseId() == null) {
+            throw new BusinessException(400, "课程不能为空");
+        }
+        com.pzhu.eduadmin.modules.user.entity.User teacher = userMapper.selectById(rule.getTeacherId());
+        if (teacher == null || !"TEACHER".equals(teacher.getRoleCode())) {
+            throw new BusinessException(400, "只能为教师角色配置薪资规则");
+        }
+        if (teacher.getStatus() != null && !Integer.valueOf(1).equals(teacher.getStatus())) {
+            throw new BusinessException(400, "该教师已停用，无法配置薪资规则");
+        }
+        if (courseMapper.selectById(rule.getCourseId()) == null) {
+            throw new BusinessException(404, "课程不存在");
+        }
         if (rule.getLessonUnitPrice() == null || rule.getLessonUnitPrice().compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException(400, "课时单价必须大于0");
         }
@@ -264,6 +280,7 @@ public class SalaryServiceImpl implements SalaryService {
         // 2) lessonsWithValidAttendance 按「已完成 + 有效考勤(1-4)」口径判断课次是否已录入考勤。
         Map<Long, Long> lessonAttendanceMap;
         Set<Long> lessonsWithValidAttendance;
+        Set<Long> allLeaveLessonIds = new HashSet<>();
         if (!allLessonIds.isEmpty()) {
             List<Attendance> attendanceRecords = attendanceMapper.selectList(
                     new LambdaQueryWrapper<Attendance>()
@@ -276,6 +293,16 @@ public class SalaryServiceImpl implements SalaryService {
                     .map(Attendance::getLessonId)
                     .filter(java.util.Objects::nonNull)
                     .collect(Collectors.toSet());
+            // 全班请假/缺勤：有效考勤只有 3/4，没有任何 1/2。仍按一节计薪，但汇总时提示。
+            Map<Long, List<Attendance>> byLesson = attendanceRecords.stream()
+                    .collect(Collectors.groupingBy(Attendance::getLessonId));
+            byLesson.forEach((lessonId, list) -> {
+                boolean onlyLeave = list.stream().allMatch(a -> Integer.valueOf(3).equals(a.getStatus())
+                        || Integer.valueOf(4).equals(a.getStatus()));
+                if (onlyLeave) {
+                    allLeaveLessonIds.add(lessonId);
+                }
+            });
         } else {
             lessonAttendanceMap = Collections.emptyMap();
             lessonsWithValidAttendance = Collections.emptySet();
@@ -348,24 +375,28 @@ public class SalaryServiceImpl implements SalaryService {
         // 3. 统计主讲课时并按下课单价累加
         BigDecimal mainLessonCount = BigDecimal.ZERO;
         BigDecimal baseAmount = BigDecimal.ZERO;
+        int allLeaveMainCount = 0;
         for (ScheduleLesson lesson : mainLessons) {
-            if (lessonAttendanceMap.containsKey(lesson.getId())) {
+            if (lessonAttendanceMap.containsKey(lesson.getId()) || allLeaveLessonIds.contains(lesson.getId())) {
                 mainLessonCount = mainLessonCount.add(BigDecimal.ONE);
                 SalaryRule r = resolveRule.apply(lesson.getClassId());
                 baseAmount = baseAmount.add(r.getLessonUnitPrice());
+                if (allLeaveLessonIds.contains(lesson.getId())) allLeaveMainCount++;
             }
         }
 
         // 4. 统计代课课时并按下课单价×代课系数累加
         BigDecimal substituteCount = BigDecimal.ZERO;
         BigDecimal substituteAmount = BigDecimal.ZERO;
+        int allLeaveSubCount = 0;
         for (ScheduleLesson lesson : substituteLessons) {
-            if (lessonAttendanceMap.containsKey(lesson.getId())) {
+            if (lessonAttendanceMap.containsKey(lesson.getId()) || allLeaveLessonIds.contains(lesson.getId())) {
                 substituteCount = substituteCount.add(BigDecimal.ONE);
                 SalaryRule r = resolveRule.apply(lesson.getClassId());
                 BigDecimal unitPrice = r.getLessonUnitPrice();
                 BigDecimal rate = r.getSubstituteRate() != null ? r.getSubstituteRate() : BigDecimal.ONE;
                 substituteAmount = substituteAmount.add(unitPrice.multiply(rate));
+                if (allLeaveLessonIds.contains(lesson.getId())) allLeaveSubCount++;
             }
         }
 
@@ -407,6 +438,11 @@ public class SalaryServiceImpl implements SalaryService {
         salary.setTotalAmount(totalAmount);
         salary.setStatus(1); // 待确认
         salary.setCalcSnapshotTime(calcSnapshot);
+        int allLeaveTotal = allLeaveMainCount + allLeaveSubCount;
+        salary.setAllLeaveLessonCount(allLeaveTotal);
+        if (allLeaveTotal > 0) {
+            salary.setSalaryWarning("本月有 " + allLeaveTotal + " 节课次全班请假/缺勤，已按课次计薪但请核对");
+        }
 
         if (existing != null) {
             // 条件更新（CAS on status），防止并发确认(1→2)/作废(→4)被核算写回覆盖。
@@ -475,6 +511,8 @@ public class SalaryServiceImpl implements SalaryService {
                 ok.put("totalAmount", salary.getTotalAmount());
                 ok.put("lessonCount", salary.getLessonCount());
                 ok.put("substituteCount", salary.getSubstituteCount());
+                ok.put("allLeaveLessonCount", salary.getAllLeaveLessonCount());
+                ok.put("salaryWarning", salary.getSalaryWarning());
                 successes.add(ok);
             } catch (Exception e) {
                 // 单教师失败不阻断整体：仅记录明细、计入失败数

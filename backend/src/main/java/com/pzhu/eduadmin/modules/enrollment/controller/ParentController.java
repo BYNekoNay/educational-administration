@@ -16,6 +16,7 @@ import com.pzhu.eduadmin.modules.enrollment.service.EnrollmentContractService;
 import com.pzhu.eduadmin.modules.enrollment.service.EnrollmentService;
 import com.pzhu.eduadmin.modules.finance.entity.PaymentRecord;
 import com.pzhu.eduadmin.modules.finance.service.FinanceService;
+import com.pzhu.eduadmin.modules.finance.service.PricingService;
 import com.pzhu.eduadmin.modules.notice.entity.Notice;
 import com.pzhu.eduadmin.modules.notice.mapper.NoticeMapper;
 import com.pzhu.eduadmin.modules.student.dto.ParentSelfBindRequest;
@@ -52,6 +53,7 @@ public class ParentController {
     private final StudentMapper studentMapper;
     private final NoticeMapper noticeMapper;
     private final FinanceService financeService;
+    private final PricingService pricingService;
     private final StudentService studentService;
     private final RateLimitService rateLimitService;
     private final EnrollmentContractService enrollmentContractService;
@@ -164,22 +166,32 @@ public class ParentController {
                 && enrollment.getHoldExpireTime().isBefore(LocalDateTime.now())) {
             throw new BusinessException(409, "名额保留已过期，无法继续支付");
         }
-        // 从课程取课时数与价格（绕过 @TableLogic 防止已软删课程拿不到）
-        Course course = courseMapper.selectByIdIncludeDeleted(enrollment.getCourseId());
+        // 从课程取课时数与价格；必须走逻辑删除过滤，已下架/已删除课程不能继续支付
+        Course course = courseMapper.selectById(enrollment.getCourseId());
         if (course == null) {
-            throw new BusinessException(404, "关联课程不存在");
+            throw new BusinessException(404, "关联课程不存在或已下架");
+        }
+        if (!Integer.valueOf(1).equals(course.getStatus())) {
+            throw new BusinessException(409, "课程已下架，无法支付");
         }
         // 课程信息不完整时无法构造支付记录，防止 NPE
         if (course.getTotalLessons() == null || course.getPrice() == null) {
             throw new BusinessException(400, "课程信息不完整，无法支付");
         }
+        // 统一计价：家长端未选择套餐/优惠券，按课程总课时生成报价快照
+        com.pzhu.eduadmin.modules.finance.dto.PricingQuoteVO quote = pricingService.quote(
+                course.getId(), null, null, course.getTotalLessons(), enrollment.getStudentId());
         // 构造 PaymentRecord
         PaymentRecord record = new PaymentRecord();
         record.setEnrollmentId(enrollmentId);
         record.setStudentId(enrollment.getStudentId());
         record.setCourseId(enrollment.getCourseId());
-        record.setLessonCount(new java.math.BigDecimal(course.getTotalLessons()));
-        record.setAmount(course.getPrice());
+        record.setLessonCount(quote.getTotalLessons());
+        record.setAmount(quote.getPayable());
+        record.setOriginalAmount(quote.getOriginalAmount());
+        record.setDiscountAmount(quote.getPackageDiscount().add(quote.getPromotionDiscount()));
+        record.setBonusLessons(quote.getBonusLessons());
+        record.setUnitPrice(quote.getUnitPrice());
         record.setPayType(2);  // 2-模拟支付
         record.setPayTime(LocalDateTime.now());
         record.setOperatorId(loginUser.getUserId());

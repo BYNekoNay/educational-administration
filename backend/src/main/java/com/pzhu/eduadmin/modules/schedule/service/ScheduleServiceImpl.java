@@ -286,6 +286,7 @@ public class ScheduleServiceImpl implements ScheduleService {
         }
         // 校验引用的教室存在（无外键约束，冲突检测对未知教室恒通过，会留下悬空引用）
         classroomService().validateClassroomExists(lesson.getClassroomId());
+        validateTeacherAndClass(lesson.getTeacherId(), lesson.getClassId());
         // 教室容量必须容纳班级上限，否则排了也只能坐一半人
         validateClassroomCapacity(lesson.getClassId(), lesson.getClassroomId());
         // 合同强约束：开启后未签署报名合同的学员所在班级不允许开班/排课
@@ -322,7 +323,11 @@ public class ScheduleServiceImpl implements ScheduleService {
             return;
         }
         ClassGroup cg = classGroupMapper.selectById(classId);
-        if (cg == null || cg.getMaxStudentCount() == null) {
+        if (cg == null) return;
+        if (cg.getStatus() != null && !Integer.valueOf(1).equals(cg.getStatus())) {
+            throw new BusinessException(409, "班级已关闭，不能排课");
+        }
+        if (cg.getMaxStudentCount() == null) {
             return;
         }
         Classroom room = classroomMapper.selectById(classroomId);
@@ -333,6 +338,26 @@ public class ScheduleServiceImpl implements ScheduleService {
             throw new BusinessException(409, String.format(
                     "教室容量不足：%s 可容纳 %d 人，班级「%s」上限 %d 人",
                     room.getName(), room.getCapacity(), cg.getClassName(), cg.getMaxStudentCount()));
+        }
+    }
+
+    /** 排课主数据校验：教师必须是在职启用教师，班级必须存在且开放。 */
+    private void validateTeacherAndClass(Long teacherId, Long classId) {
+        if (teacherId != null) {
+            com.pzhu.eduadmin.modules.user.entity.User teacher = userMapper.selectById(teacherId);
+            if (teacher == null) throw new BusinessException(404, "教师不存在");
+            if (!"TEACHER".equals(teacher.getRoleCode())) throw new BusinessException(400, "所选用户不是教师");
+            if (!Integer.valueOf(1).equals(teacher.getStatus())) throw new BusinessException(400, "该教师已停用");
+            if (teacher.getLeaveDate() != null && !teacher.getLeaveDate().isAfter(java.time.LocalDate.now())) {
+                throw new BusinessException(400, "该教师已离职，不能排课");
+            }
+        }
+        if (classId != null) {
+            ClassGroup cg = classGroupMapper.selectById(classId);
+            if (cg == null) throw new BusinessException(404, "班级不存在");
+            if (cg.getStatus() != null && !Integer.valueOf(1).equals(cg.getStatus())) {
+                throw new BusinessException(409, "班级已关闭，不能排课");
+            }
         }
     }
 
@@ -430,6 +455,7 @@ public class ScheduleServiceImpl implements ScheduleService {
         }
         // 教室或班级变更后重新校验容量（existing 已合并本次请求字段）
         validateClassroomCapacity(existing.getClassId(), existing.getClassroomId());
+        validateTeacherAndClass(existing.getTeacherId(), existing.getClassId());
 
         // 校验合并后的起止时间合法性
         if (existing.getStartTime() != null && existing.getEndTime() != null

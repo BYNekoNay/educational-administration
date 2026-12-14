@@ -185,6 +185,24 @@ public class MakeupServiceImpl implements MakeupService {
         if (targetClass == null || !courseId.equals(targetClass.getCourseId())) {
             throw new BusinessException(409, "目标课次与请假课程不属于同一课程，无法插班补课");
         }
+        if (leave.getScheduleId() != null && leave.getScheduleId().equals(target.getId())) {
+            throw new BusinessException(400, "不能补到原请假课次本身，请选择其他课次");
+        }
+        if (targetClass.getStatus() != null && !Integer.valueOf(1).equals(targetClass.getStatus())) {
+            throw new BusinessException(409, "目标班级已关闭，无法补课");
+        }
+        // 目标班容量 = 在班学员 + 已排但未完成的补课人数
+        Long activeCount = classStudentMapper.selectCount(new LambdaQueryWrapper<ClassStudent>()
+                .eq(ClassStudent::getClassId, target.getClassId())
+                .eq(ClassStudent::getStatus, 1));
+        Long makeupCount = makeupLessonMapper.selectCount(new LambdaQueryWrapper<MakeupLesson>()
+                .eq(MakeupLesson::getTargetScheduleId, target.getId())
+                .eq(MakeupLesson::getStatus, STATUS_PENDING));
+        int max = targetClass.getMaxStudentCount() != null ? targetClass.getMaxStudentCount() : 0;
+        long occupied = (activeCount != null ? activeCount : 0) + (makeupCount != null ? makeupCount : 0);
+        if (max > 0 && occupied >= max) {
+            throw new BusinessException(409, "目标课次所在班级已满（容量" + max + "），请换课次");
+        }
         // 3. 学员时段冲突检测：学员其他在班班级在目标时段（同日期时间重叠）有课 → 409。
         //    目标课次所属班级也会出现在学员在班集合中（若已插班）——排除目标班级本身
         checkStudentScheduleConflict(leave.getStudentId(), target.getClassId(),

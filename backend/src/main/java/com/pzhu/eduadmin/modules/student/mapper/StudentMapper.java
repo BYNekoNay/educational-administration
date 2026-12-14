@@ -39,9 +39,9 @@ public interface StudentMapper extends BaseMapper<Student> {
     @Select("SELECT id, name FROM student WHERE name LIKE CONCAT('%', #{name}, '%')")
     List<Map<String, Object>> selectIdsByNameLikeIncludeDeleted(@Param("name") String name);
 
-    /** 学员剩余课时合计（lesson_account.remaining_lessons 按学员聚合，批量查询避免 N+1） */
+    /** 学员可用剩余课时合计（只统计未过期账户，与考勤扣课时口径一致） */
     @Select("<script>SELECT student_id, SUM(remaining_lessons) AS amount FROM lesson_account "
-            + "WHERE is_deleted = 0 AND student_id IN "
+            + "WHERE is_deleted = 0 AND (expire_date IS NULL OR expire_date &gt;= CURDATE()) AND student_id IN "
             + "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach> "
             + "GROUP BY student_id</script>")
     List<Map<String, Object>> selectRemainingLessonsByStudentIds(@Param("ids") Collection<Long> ids);

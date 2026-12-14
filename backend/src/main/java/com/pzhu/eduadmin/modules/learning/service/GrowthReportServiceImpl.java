@@ -606,9 +606,12 @@ public class GrowthReportServiceImpl implements GrowthReportService {
         if (teacherId == null) {
             return Set.of();
         }
-        return scheduleLessonMapper.selectList(new LambdaQueryWrapper<ScheduleLesson>()
-                        .eq(ScheduleLesson::getTeacherId, teacherId))
-                .stream().map(ScheduleLesson::getClassId).filter(Objects::nonNull)
+        // 当前任课关系：只看班级当前 teacher_id，不把历史代课/前任教师的班带进来
+        return classGroupMapper.selectList(new LambdaQueryWrapper<com.pzhu.eduadmin.modules.course.entity.ClassGroup>()
+                        .eq(com.pzhu.eduadmin.modules.course.entity.ClassGroup::getTeacherId, teacherId)
+                        .eq(com.pzhu.eduadmin.modules.course.entity.ClassGroup::getStatus, 1))
+                .stream().map(com.pzhu.eduadmin.modules.course.entity.ClassGroup::getId)
+                .filter(Objects::nonNull)
                 .collect(Collectors.toCollection(LinkedHashSet::new));
     }
 

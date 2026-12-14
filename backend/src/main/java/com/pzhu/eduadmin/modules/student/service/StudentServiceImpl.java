@@ -520,8 +520,11 @@ public class StudentServiceImpl implements StudentService {
             throw new BusinessException(400, "该学员当前没有在班记录");
         }
 
-        // 3. 校验目标班级存在
-        ClassGroup targetClass = classGroupMapper.selectById(targetClassId);
+        // 3. 校验目标班级存在（行锁覆盖容量统计与插入）
+        ClassGroup targetClass = classGroupMapper.selectByIdForUpdate(targetClassId);
+        if (targetClass == null) {
+            targetClass = classGroupMapper.selectById(targetClassId);
+        }
         if (targetClass == null) {
             throw new BusinessException(404, "目标班级不存在");
         }
@@ -617,17 +620,16 @@ public class StudentServiceImpl implements StudentService {
             }
         }
 
-        // 6.5 学员级排课冲突检测（V18）：目标班未来待上课次逐一检查学员其他在班班级同时段冲突。
-        // 转班后学员将离开源班，冲突检查排除源班；目标班自身课次不在学员现有班级集合内，天然排除。
+        // 6.5 学员级排课冲突检测（V18）：目标班全部未来待上课次逐一检查，
+        // 原实现 Page(1,3) 只覆盖前 3 节，第 4 节起冲突会漏检。
         List<com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson> upcomingLessons = scheduleLessonMapper
-                .selectPage(new Page<>(1, 3),
-                        new LambdaQueryWrapper<com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson>()
-                                .eq(com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson::getClassId, targetClassId)
-                                .eq(com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson::getStatus, 1)
-                                .ge(com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson::getLessonDate,
-                                        java.time.LocalDate.now())
-                                .orderByAsc(com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson::getLessonDate))
-                .getRecords();
+                .selectList(new LambdaQueryWrapper<com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson>()
+                        .eq(com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson::getClassId, targetClassId)
+                        .eq(com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson::getStatus, 1)
+                        .ge(com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson::getLessonDate,
+                                java.time.LocalDate.now())
+                        .orderByAsc(com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson::getLessonDate)
+                        .orderByAsc(com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson::getStartTime));
         for (com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson lesson : upcomingLessons) {
             checkStudentScheduleConflict(studentId, sourceRecord.getClassId(),
                     lesson.getLessonDate(), lesson.getStartTime(), lesson.getEndTime());
@@ -696,7 +698,8 @@ public class StudentServiceImpl implements StudentService {
         List<PaymentRecord> allPayments = paymentRecordMapper.selectList(
                 new LambdaQueryWrapper<PaymentRecord>()
                         .eq(PaymentRecord::getStudentId, studentId)
-                        .isNotNull(PaymentRecord::getEnrollmentId));
+                        .isNotNull(PaymentRecord::getEnrollmentId)
+                        .and(w -> w.eq(PaymentRecord::getStatus, 1).or().isNull(PaymentRecord::getStatus)));
 
         // 按 enrollmentId 去重（同一报名可能有多笔缴费，只需一张退费单）
         Set<Long> paidEnrollmentIds = allPayments.stream()
@@ -707,6 +710,13 @@ public class StudentServiceImpl implements StudentService {
         if (!paidEnrollmentIds.isEmpty()) {
             com.pzhu.eduadmin.security.LoginUser operator = CurrentUserHolder.get();
             for (Long enrollmentId : paidEnrollmentIds) {
+                // 同一报名已有待审核/已通过退费时不再重复生成，避免退班产生僵尸退费单
+                Long activeRefunds = refundRecordMapper.selectCount(new LambdaQueryWrapper<RefundRecord>()
+                        .eq(RefundRecord::getEnrollmentId, enrollmentId)
+                        .in(RefundRecord::getStatus, 1, 2));
+                if (activeRefunds != null && activeRefunds > 0) {
+                    continue;
+                }
                 // 取该报名下最近一笔缴费作为关联
                 PaymentRecord payment = allPayments.stream()
                         .filter(p -> enrollmentId.equals(p.getEnrollmentId()))

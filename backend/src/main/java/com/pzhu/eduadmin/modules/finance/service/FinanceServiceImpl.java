@@ -302,9 +302,13 @@ public class FinanceServiceImpl implements FinanceService {
         }
         enrollment.setStatus(3);
 
-        // 缴费类别默认新报（家长一键续费/管理端续费登记显式传 2）
+        // 缴费类别：显式传值优先；未传时按“学员+课程是否已有有效缴费”推导，避免续费被记成新报
         if (record.getPayCategory() == null) {
-            record.setPayCategory(1);
+            Long priorPayments = paymentRecordMapper.selectCount(new LambdaQueryWrapper<PaymentRecord>()
+                    .eq(PaymentRecord::getStudentId, record.getStudentId())
+                    .eq(PaymentRecord::getCourseId, record.getCourseId())
+                    .and(w -> w.eq(PaymentRecord::getStatus, 1).or().isNull(PaymentRecord::getStatus)));
+            record.setPayCategory(priorPayments != null && priorPayments > 0 ? 2 : 1);
         }
         try {
             paymentRecordMapper.insert(record);
@@ -348,7 +352,10 @@ public class FinanceServiceImpl implements FinanceService {
         settleArrears(record, account);
 
         if (enrollment.getClassId() != null) {
-            ClassGroup classGroup = classGroupMapper.selectById(enrollment.getClassId());
+            ClassGroup classGroup = classGroupMapper.selectByIdForUpdate(enrollment.getClassId());
+            if (classGroup == null) {
+                classGroup = classGroupMapper.selectById(enrollment.getClassId());
+            }
             if (classGroup == null) throw new BusinessException(404, "所属班级不存在或已删除");
             // 先检查是否已有活跃记录（status=1），防止续费时重复插入
             ClassStudent activeRecord = classStudentMapper.selectOne(new LambdaQueryWrapper<ClassStudent>()
@@ -482,21 +489,47 @@ public class FinanceServiceImpl implements FinanceService {
         flow.setRemark("收费作废回冲（原因：" + reason + "）");
         lessonFlowMapper.insert(flow);
 
-        // 释放报名关联：该报名已无其他有效缴费时，从已缴费(3)回到待缴费(2)
+        // 作废等同退班：该报名无其他有效缴费时，报名置 6 并移出班级。
+        // 之前只把报名退回待缴费(2)，会留下“待缴费、人在班、课时 0”的悬空状态。
         Long validPayments = paymentRecordMapper.selectCount(new LambdaQueryWrapper<PaymentRecord>()
                 .eq(PaymentRecord::getEnrollmentId, record.getEnrollmentId())
                 .and(w -> w.eq(PaymentRecord::getStatus, 1).or().isNull(PaymentRecord::getStatus)));
         if (validPayments == null || validPayments == 0) {
+            Enrollment enrollment = enrollmentMapper.selectById(record.getEnrollmentId());
             enrollmentMapper.update(null, new LambdaUpdateWrapper<Enrollment>()
                     .eq(Enrollment::getId, record.getEnrollmentId())
                     .eq(Enrollment::getStatus, 3)
-                    .set(Enrollment::getStatus, 2));
+                    .set(Enrollment::getStatus, 6));
+            if (enrollment != null && enrollment.getClassId() != null) {
+                ClassStudent cs = classStudentMapper.selectOne(new LambdaQueryWrapper<ClassStudent>()
+                        .eq(ClassStudent::getClassId, enrollment.getClassId())
+                        .eq(ClassStudent::getStudentId, record.getStudentId())
+                        .eq(ClassStudent::getStatus, 1));
+                if (cs != null) {
+                    cs.setStatus(3);
+                    cs.setLeaveTime(now);
+                    classStudentMapper.updateById(cs);
+                }
+            }
+            Long otherActive = classStudentMapper.selectCount(new LambdaQueryWrapper<ClassStudent>()
+                    .eq(ClassStudent::getStudentId, record.getStudentId())
+                    .eq(ClassStudent::getStatus, 1));
+            if (otherActive == null || otherActive == 0) {
+                com.pzhu.eduadmin.modules.student.entity.Student student = studentMapper.selectById(record.getStudentId());
+                if (student != null && !Integer.valueOf(4).equals(student.getStatus())) {
+                    student.setStatus(4);
+                    studentMapper.updateById(student);
+                }
+            }
         }
 
         record.setStatus(2);
         record.setVoidReason(reason);
         record.setVoidTime(now);
         record.setVoidOperatorId(operatorId);
+
+        // 作废时释放优惠券占用：缴费作废要求课时未被消耗，配额应全额退回
+        releasePromotionOnVoid(id, "作废撤销");
 
         // 审计留痕必须成功：失败回滚整个作废事务
         operationLogService.logStrict("财务管理",
@@ -616,12 +649,20 @@ public class FinanceServiceImpl implements FinanceService {
         }
         List<ClassGroup> classes = classGroupMapper.selectList(new LambdaQueryWrapper<ClassGroup>()
                 .eq(ClassGroup::getCourseId, record.getCourseId()));
-        if (classes.isEmpty()) return;
+        if (classes.isEmpty()) {
+            log.warn("[settle] 欠费核销跳过：课程下无班级, paymentId={}, courseId={}",
+                    record.getId(), record.getCourseId());
+            return;
+        }
         List<Long> classIds = classes.stream().map(ClassGroup::getId).collect(Collectors.toList());
         List<ScheduleLesson> lessons = scheduleLessonMapper.selectList(new LambdaQueryWrapper<ScheduleLesson>()
                 .in(ScheduleLesson::getClassId, classIds)
                 .select(ScheduleLesson::getId));
-        if (lessons.isEmpty()) return;
+        if (lessons.isEmpty()) {
+            log.warn("[settle] 欠费核销跳过：班级下无课次, paymentId={}, classIds={}",
+                    record.getId(), classIds);
+            return;
+        }
         List<Long> lessonIds = lessons.stream().map(ScheduleLesson::getId).collect(Collectors.toList());
         List<Attendance> arrears = attendanceMapper.selectList(new LambdaQueryWrapper<Attendance>()
                 .eq(Attendance::getStudentId, record.getStudentId())
@@ -956,8 +997,11 @@ public class FinanceServiceImpl implements FinanceService {
         Long courseId = enrollmentMapper.selectCourseIdById(record.getEnrollmentId());
         if (courseId == null) throw new BusinessException(404, "报名记录不存在");
 
-        // 1. 金额上限校验：该 enrollment 累计缴费 - 累计已退费（不含当前记录，因为当前记录仍为 status=1）
+        // 1. 金额上限校验：该 enrollment 累计缴费（已排除作废） - 累计已退费
         BigDecimal totalPaid = paymentRecordMapper.sumByEnrollmentId(record.getEnrollmentId());
+        if (totalPaid == null || totalPaid.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException(409, "该报名已无有效缴费（可能已作废），退费申请只能驳回");
+        }
         BigDecimal totalRefunded = refundRecordMapper.sumApprovedByEnrollmentId(record.getEnrollmentId());
         BigDecimal maxRefundable = totalPaid.subtract(totalRefunded);
 
@@ -1188,6 +1232,16 @@ public class FinanceServiceImpl implements FinanceService {
         }
         Promotion promotion = promotionMapper.selectById(redemption.getPromotionId());
         if (promotion != null && Integer.valueOf(1).equals(promotion.getQuotaReturnOnRefund())) {
+            promotionMapper.decrementUsedCount(redemption.getPromotionId());
+        }
+    }
+
+    /** 缴费作废：撤销核销并回退配额（作废前提是课时未消耗）。 */
+    private void releasePromotionOnVoid(Long paymentId, String reason) {
+        PromotionRedemption redemption = promotionRedemptionMapper.selectActiveByPaymentId(paymentId);
+        if (redemption == null) return;
+        int revoked = promotionRedemptionMapper.revokeByPaymentId(paymentId, reason);
+        if (revoked > 0) {
             promotionMapper.decrementUsedCount(redemption.getPromotionId());
         }
     }
@@ -1497,7 +1551,10 @@ public class FinanceServiceImpl implements FinanceService {
         // 3. 课程与定价：单价 = 课程整包价 / 总课时（BigDecimal 精确计算，金额全部由后端推导）
         Course course = courseMapper.selectById(request.getCourseId());
         if (course == null) {
-            throw new BusinessException(404, "课程不存在");
+            throw new BusinessException(404, "课程不存在或已下架");
+        }
+        if (!Integer.valueOf(1).equals(course.getStatus())) {
+            throw new BusinessException(409, "课程已下架，无法在线续费");
         }
         if (course.getPrice() == null || course.getPrice().signum() <= 0
                 || course.getTotalLessons() == null || course.getTotalLessons() <= 0) {

@@ -260,6 +260,20 @@ class LeadTrialTest {
         when(trialBookingMapper.selectById(9L)).thenReturn(booking(0));
         when(trialBookingMapper.update(any(), any())).thenReturn(1);
         when(leadInfoMapper.update(any(), any())).thenReturn(1);
+        com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson lesson =
+                new com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson();
+        lesson.setId(500L);
+        lesson.setClassId(10L);
+        lesson.setStatus(1);
+        lesson.setLessonDate(LocalDate.now().plusDays(3));
+        lesson.setStartTime(java.time.LocalTime.of(10, 0));
+        when(scheduleLessonMapper.selectById(500L)).thenReturn(lesson);
+        com.pzhu.eduadmin.modules.course.entity.ClassGroup group =
+                new com.pzhu.eduadmin.modules.course.entity.ClassGroup();
+        group.setId(10L);
+        group.setCourseId(6L);
+        group.setMaxStudentCount(10);
+        when(classGroupMapper.selectById(10L)).thenReturn(group);
 
         TrialBooking result = trialService.confirmTrial(9L, 500L, 2L);
 

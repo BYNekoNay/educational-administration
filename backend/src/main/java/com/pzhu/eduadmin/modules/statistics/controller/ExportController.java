@@ -32,8 +32,10 @@ public class ExportController {
     @RequirePermission({"menu:payment"})
     public void exportPayments(HttpServletResponse response,
                                @RequestParam(required = false) String startDate,
-                               @RequestParam(required = false) String endDate) throws IOException {
-        exportService.exportPayments(response, startDate, endDate);
+                               @RequestParam(required = false) String endDate,
+                               @RequestParam(required = false) String keyword,
+                               @RequestParam(required = false) Integer payType) throws IOException {
+        exportService.exportPayments(response, startDate, endDate, keyword, payType);
     }
 
     @GetMapping("/lesson-flows")
@@ -97,8 +99,12 @@ public class ExportController {
     @RequirePermission({"menu:enrollment"})
     public void exportEnrollments(HttpServletResponse response,
                                   @RequestParam(required = false) Integer status,
-                                  @RequestParam(required = false) String keyword) throws IOException {
-        exportService.exportEnrollments(response, status, keyword);
+                                  @RequestParam(required = false) String keyword,
+                                  @RequestParam(required = false) Long courseId,
+                                  @RequestParam(required = false) Long classId,
+                                  @RequestParam(required = false) String dateFrom,
+                                  @RequestParam(required = false) String dateTo) throws IOException {
+        exportService.exportEnrollments(response, status, keyword, courseId, classId, dateFrom, dateTo);
     }
 
     /** 退费列表导出；与 FinanceController 退费列表一致：SUPER_ADMIN/FINANCE */

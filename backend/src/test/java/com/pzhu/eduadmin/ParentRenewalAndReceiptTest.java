@@ -234,6 +234,7 @@ class ParentRenewalAndReceiptTest {
         bad.setId(10L);
         bad.setPrice(BigDecimal.ZERO);
         bad.setTotalLessons(24);
+        bad.setStatus(1);
         when(courseMapper.selectById(10L)).thenReturn(bad);
 
         assertThatThrownBy(() -> service.parentRenewal(7L, request(10)))

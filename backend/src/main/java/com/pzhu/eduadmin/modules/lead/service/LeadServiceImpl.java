@@ -225,7 +225,7 @@ public class LeadServiceImpl implements LeadService {
 
         // 2.1 解析家长：优先试听预约记录的 parent_user_id，其次手机号匹配 PARENT，
         //     都没有则创建家长账号。parent_user_id 必须写家长，不能写操作人。
-        Long parentUserId = resolveParentUserId(lead, student);
+        Long parentUserId = resolveParentUserId(lead, student, request.getParentUserId());
         bindParentStudent(parentUserId, student.getId());
 
         // 3. 可选：复用正式报名创建逻辑（重复报名、班级容量、时间冲突、课程班级校验）
@@ -249,11 +249,9 @@ public class LeadServiceImpl implements LeadService {
 
         // 5. 复用现有家长通知通道：报名创建成功即通知家长
         if (createdEnrollment != null) {
-            try {
-                parentNotifyService.notifyEnrollmentCreated(createdEnrollment);
-            } catch (Exception e) {
-                log.warn("线索转正后家长通知失败: {}", e.getMessage());
-            }
+            Enrollment created = createdEnrollment;
+            com.pzhu.eduadmin.common.AfterCommitNotifier.run(
+                    () -> parentNotifyService.notifyEnrollmentCreated(created));
         }
 
         Map<String, Object> result = new LinkedHashMap<>();
@@ -271,7 +269,14 @@ public class LeadServiceImpl implements LeadService {
     }
 
     /** 解析/创建线索对应家长账号。 */
-    private Long resolveParentUserId(LeadInfo lead, Student student) {
+    private Long resolveParentUserId(LeadInfo lead, Student student, Long preferredParentUserId) {
+        if (preferredParentUserId != null) {
+            User specified = userMapper.selectById(preferredParentUserId);
+            if (specified == null || !"PARENT".equals(specified.getRoleCode())) {
+                throw new BusinessException(400, "指定的家长账号不存在或不是家长角色");
+            }
+            return specified.getId();
+        }
         // 试听预约转化：直接复用家长 H5 提交时记录的账号
         TrialBooking trial = trialBookingMapper.selectOne(
                 new LambdaQueryWrapper<TrialBooking>()
@@ -282,15 +287,22 @@ public class LeadServiceImpl implements LeadService {
         if (trial != null && trial.getParentUserId() != null) {
             return trial.getParentUserId();
         }
-        // 手机号匹配已有家长
+        // 手机号匹配已有家长：多个账号时禁止 LIMIT 1 自动挑人，交给操作人显式指定
         if (StringUtils.hasText(lead.getParentPhone())) {
-            User parent = userMapper.selectOne(
+            List<User> parents = userMapper.selectList(
                     new LambdaQueryWrapper<User>()
                             .eq(User::getPhone, lead.getParentPhone())
                             .eq(User::getRoleCode, "PARENT")
-                            .last("LIMIT 1"));
-            if (parent != null) {
-                return parent.getId();
+                            .orderByAsc(User::getId));
+            if (parents.size() > 1) {
+                String candidates = parents.stream()
+                        .map(u -> u.getId() + "(" + u.getUsername() + ")")
+                        .collect(java.util.stream.Collectors.joining("、"));
+                throw new BusinessException(409,
+                        "该手机号匹配到多个家长账号：" + candidates + "，请在转正请求中指定 parentUserId");
+            }
+            if (parents.size() == 1) {
+                return parents.get(0).getId();
             }
         }
         // 无匹配家长：创建家长账号（默认密码 123456，需首次登录修改）

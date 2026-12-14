@@ -78,20 +78,36 @@ public class ExportService {
     /** 单次导出上限：避免全表导出耗尽内存/连接（导出不是分页列表，但仍然有界） */
     private static final int EXPORT_MAX_ROWS = 100_000;
 
+    /** 兼容旧调用（单测/历史控制器）：不带关键字与支付方式。 */
     public void exportPayments(HttpServletResponse response, String startDate, String endDate) throws IOException {
+        exportPayments(response, startDate, endDate, null, null);
+    }
+
+    public void exportPayments(HttpServletResponse response, String startDate, String endDate,
+                               String keyword, Integer payType) throws IOException {
         validateDateFormat(startDate, "startDate");
         validateDateFormat(endDate, "endDate");
-        List<PaymentRecord> records = paymentRecordMapper.selectList(
-                new LambdaQueryWrapper<PaymentRecord>()
-                        .ge(startDate != null, PaymentRecord::getPayTime, startDate != null ? startDate + " 00:00:00" : null)
-                        .lt(endDate != null, PaymentRecord::getPayTime, endDate != null ? java.time.LocalDate.parse(endDate).plusDays(1) + " 00:00:00" : null)
-                        .orderByDesc(PaymentRecord::getPayTime));
-
+        LambdaQueryWrapper<PaymentRecord> qw = new LambdaQueryWrapper<PaymentRecord>()
+                .ge(startDate != null, PaymentRecord::getPayTime, startDate != null ? startDate + " 00:00:00" : null)
+                .lt(endDate != null, PaymentRecord::getPayTime, endDate != null ? java.time.LocalDate.parse(endDate).plusDays(1) + " 00:00:00" : null)
+                .eq(payType != null, PaymentRecord::getPayType, payType)
+                .and(w -> w.eq(PaymentRecord::getStatus, 1).or().isNull(PaymentRecord::getStatus))
+                .orderByDesc(PaymentRecord::getPayTime);
+        if (keyword != null && !keyword.isBlank()) {
+            List<Long> ids = studentMapper.selectIdsByNameLikeIncludeDeleted(keyword.trim()).stream()
+                    .map(m -> ((Number) m.get("id")).longValue()).toList();
+            if (ids.isEmpty()) {
+                qw.eq(PaymentRecord::getStudentId, -1L);
+            } else {
+                qw.in(PaymentRecord::getStudentId, ids);
+            }
+        }
+        List<PaymentRecord> records = paymentRecordMapper.selectList(qw);
         SXSSFWorkbook wb = new SXSSFWorkbook(100);
         ByteArrayOutputStream buf = new ByteArrayOutputStream(256 * 1024);
         try {
             Sheet sheet = wb.createSheet("收费台账");
-            String[] headers = {"ID", "报名ID", "学员ID", "课程ID", "课时数", "金额", "支付方式", "缴费时间", "备注"};
+            String[] headers = {"ID", "报名ID", "学员ID", "课程ID", "课时数", "金额", "支付方式", "缴费时间", "备注", "状态", "作废时间", "作废原因"};
             Row headerRow = sheet.createRow(0);
             CellStyle headerStyle = headerStyle(wb);
             CellStyle countStyle = numberStyle(wb, "0.##");
@@ -119,6 +135,9 @@ public class ExportService {
                 row.createCell(6).setCellValue(pt != null && pt == 1 ? "现金" : pt != null && pt == 2 ? "模拟支付" : "其他");
                 row.createCell(7).setCellValue(r.getPayTime() != null ? r.getPayTime().toString() : "");
                 row.createCell(8).setCellValue(r.getRemark() != null ? r.getRemark() : "");
+                row.createCell(9).setCellValue(Integer.valueOf(2).equals(r.getStatus()) ? "已作废" : "正常");
+                row.createCell(10).setCellValue(r.getVoidTime() != null ? r.getVoidTime().toString() : "");
+                row.createCell(11).setCellValue(r.getVoidReason() != null ? r.getVoidReason() : "");
             }
             wb.write(buf);
         } finally {
@@ -355,9 +374,21 @@ public class ExportService {
     }
 
     /** 报名列表导出：支持状态/关键字筛选，列含报名时间与金额 */
+    /** 兼容旧调用（单测/历史控制器）：不带课程/班级/日期筛选。 */
     public void exportEnrollments(HttpServletResponse response, Integer status, String keyword) throws IOException {
+        exportEnrollments(response, status, keyword, null, null, null, null);
+    }
+
+    public void exportEnrollments(HttpServletResponse response, Integer status, String keyword,
+                                  Long courseId, Long classId, String dateFrom, String dateTo) throws IOException {
         LambdaQueryWrapper<Enrollment> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(status != null, Enrollment::getStatus, status);
+        wrapper.eq(courseId != null, Enrollment::getCourseId, courseId);
+        wrapper.eq(classId != null, Enrollment::getClassId, classId);
+        wrapper.ge(dateFrom != null && !dateFrom.isBlank(), Enrollment::getCreateTime,
+                dateFrom != null && !dateFrom.isBlank() ? dateFrom + " 00:00:00" : null);
+        wrapper.lt(dateTo != null && !dateTo.isBlank(), Enrollment::getCreateTime,
+                dateTo != null && !dateTo.isBlank() ? java.time.LocalDate.parse(dateTo).plusDays(1) + " 00:00:00" : null);
         applyEnrollmentKeyword(wrapper, keyword);
         wrapper.orderByDesc(Enrollment::getCreateTime);
         List<Enrollment> records = enrollmentMapper.selectList(wrapper);

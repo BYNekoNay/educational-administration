@@ -171,8 +171,25 @@ public class ParentNotifyService {
         }
     }
 
-    // ==================== 3b. 报名通过并收款 ====================
+    /** 报名留位超时自动失效：明确告知名额已释放，避免家长再次支付时才发现。 */
+    public void notifyEnrollmentExpired(Enrollment enrollment) {
+        if (enrollment == null || enrollment.getId() == null) {
+            return;
+        }
+        try {
+            String courseName = nameResolver.getCourseName(enrollment.getCourseId());
+            List<Long> recipients = enrollment.getParentUserId() != null
+                    ? List.of(enrollment.getParentUserId())
+                    : boundParentIds(enrollment.getStudentId());
+            notifyParents(recipients, "ENROLLMENT_EXPIRED", "报名名额已释放",
+                    "您报名的课程「" + courseName + "」因超时未缴费，名额已自动释放。如仍需报名，请重新提交申请。",
+                    enrollment.getId(), "ENROLL_EXPIRE:" + enrollment.getId() + ":");
+        } catch (Exception e) {
+            log.warn("报名过期通知发送失败, enrollmentId={}", enrollment.getId(), e);
+        }
+    }
 
+    // ==================== 3b. 报名通过并收款 ====================
     /**
      * 「通过并收款」完成后通知家长。
      *

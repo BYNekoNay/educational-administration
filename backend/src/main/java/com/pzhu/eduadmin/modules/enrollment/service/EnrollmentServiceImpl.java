@@ -79,6 +79,7 @@ public class EnrollmentServiceImpl implements EnrollmentService {
     private final SysConfigService sysConfigService;
     private final UserService userService;
     private final TeacherPublicProfileService teacherPublicProfileService;
+    private final com.pzhu.eduadmin.modules.notification.service.ParentNotifyService parentNotifyService;
 
     private static final Map<String, SFunction<Enrollment, ?>> ENROLLMENT_SORT_MAP = Map.of(
             "id", Enrollment::getId,
@@ -498,6 +499,26 @@ public class EnrollmentServiceImpl implements EnrollmentService {
         if (status != 2 && status != 4) {
             throw new BusinessException(400, "无效的审核状态，仅支持 2-通过 或 4-驳回");
         }
+        if (status == 2 && enrollment.getClassId() != null) {
+            ClassGroup target = classGroupMapper.selectByIdForUpdate(enrollment.getClassId());
+            if (target == null) {
+                target = classGroupMapper.selectById(enrollment.getClassId());
+            }
+            if (target == null) {
+                throw new BusinessException(404, "目标班级不存在");
+            }
+            if (target.getStatus() != null && !Integer.valueOf(1).equals(target.getStatus())) {
+                throw new BusinessException(409, "目标班级已关闭，无法审核通过");
+            }
+            Long active = classStudentMapper.selectCount(new LambdaQueryWrapper<ClassStudent>()
+                    .eq(ClassStudent::getClassId, enrollment.getClassId())
+                    .eq(ClassStudent::getStatus, 1));
+            int max = Integer.valueOf(1).equals(target.getClassType()) ? 1
+                    : (target.getMaxStudentCount() != null ? target.getMaxStudentCount() : 0);
+            if (max > 0 && active != null && active >= max) {
+                throw new BusinessException(409, "目标班级已满（容量" + max + "），请驳回或换班");
+            }
+        }
         // CAS 原子更新：防止并发审核
         LambdaUpdateWrapper<Enrollment> updateWrapper = new LambdaUpdateWrapper<Enrollment>()
                 .eq(Enrollment::getId, id)
@@ -548,13 +569,33 @@ public class EnrollmentServiceImpl implements EnrollmentService {
     @Scheduled(fixedRate = 60000)
     public void expirePendingEnrollments() {
         try {
-            int updated = enrollmentMapper.update(null,
-                    new LambdaUpdateWrapper<Enrollment>()
+            List<Enrollment> expired = enrollmentMapper.selectList(
+                    new LambdaQueryWrapper<Enrollment>()
                             .eq(Enrollment::getStatus, 2)
                             .lt(Enrollment::getHoldExpireTime, LocalDateTime.now())
+                            .last("LIMIT 200"));
+            if (expired.isEmpty()) {
+                return;
+            }
+            List<Long> ids = expired.stream().map(Enrollment::getId).toList();
+            int updated = enrollmentMapper.update(null,
+                    new LambdaUpdateWrapper<Enrollment>()
+                            .in(Enrollment::getId, ids)
+                            .eq(Enrollment::getStatus, 2)
                             .set(Enrollment::getStatus, 5));
             if (updated > 0) {
                 log.info("定时任务：过期报名记录 {} 条已标记为已失效", updated);
+                for (Enrollment e : expired) {
+                    e.setStatus(5);
+                    // 通知失败只记日志，不影响批量失效
+                    parentNotifyService.notifyEnrollmentExpired(e);
+                    try {
+                        operationLogService.log("报名管理", "系统自动失效超时未缴费报名（学员="
+                                + nameResolver.getStudentName(e.getStudentId()) + "，报名id=" + e.getId() + "）");
+                    } catch (Exception ex) {
+                        log.warn("过期报名审计日志写入失败, enrollmentId={}", e.getId(), ex);
+                    }
+                }
             }
         } catch (Exception e) {
             log.error("定时任务 expirePendingEnrollments 执行异常", e);

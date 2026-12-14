@@ -32,4 +32,8 @@ public interface ClassGroupMapper extends BaseMapper<ClassGroup> {
      */
     @Select("SELECT course_id FROM class_group WHERE id = #{classId}")
     Long selectCourseIdByIdIncludeDeleted(@Param("classId") Long classId);
+
+    /** 容量校验闸门：锁住班级行直到事务结束，防止“查—插—再查”并发超员。 */
+    @Select("SELECT * FROM class_group WHERE id = #{id} AND is_deleted = 0 FOR UPDATE")
+    ClassGroup selectByIdForUpdate(@Param("id") Long id);
 }

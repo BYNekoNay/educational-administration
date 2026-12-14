@@ -236,11 +236,15 @@ class LeaveRequestServiceMockTest {
         ClassStudent cs = new ClassStudent();
         cs.setClassId(5L);
         when(classStudentMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(cs));
+        when(classStudentMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(1L);
 
         // 查找课次
         ScheduleLesson lesson = new ScheduleLesson();
         lesson.setId(50L);
         lesson.setClassId(5L);
+        lesson.setStatus(1);
+        lesson.setLessonDate(LocalDate.now().plusDays(7));
+        lesson.setStartTime(java.time.LocalTime.of(10, 0));
         when(scheduleLessonMapper.selectList(any(LambdaQueryWrapper.class)))
                 .thenReturn(List.of(lesson));
 
@@ -311,12 +315,13 @@ class LeaveRequestServiceMockTest {
         LeaveRequest lr = new LeaveRequest();
         lr.setId(1L);
         lr.setStudentId(10L);
+        lr.setScheduleId(500L);
         lr.setLessonDate(LocalDate.now().plusDays(7));
         lr.setStatus(1);
         when(leaveRequestMapper.selectById(1L)).thenReturn(lr);
         when(leaveRequestMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
-        when(classStudentMapper.selectList(any(LambdaQueryWrapper.class)))
-                .thenReturn(Collections.emptyList());
+        when(classStudentMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
+        when(scheduleLessonMapper.selectById(500L)).thenReturn(lesson(500L, 5L, LocalDate.now().plusDays(7)));
 
         LeaveRequest result = leaveRequestService.audit(1L, 2, 99L, "同意");
 
@@ -342,9 +347,19 @@ class LeaveRequestServiceMockTest {
         when(scheduleLessonMapper.selectList(any(LambdaQueryWrapper.class)))
                 .thenReturn(Collections.emptyList());
 
-        LeaveRequest result = leaveRequestService.audit(1L, 2, 99L, "同意");
-
-        assertThat(result.getStatus()).isEqualTo(2);
+        assertThatThrownBy(() -> leaveRequestService.audit(1L, 2, 99L, "同意"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("未绑定具体课次");
         verify(attendanceMapper, never()).insert(any(Attendance.class));
+    }
+
+    private ScheduleLesson lesson(Long id, Long classId, LocalDate date) {
+        ScheduleLesson lesson = new ScheduleLesson();
+        lesson.setId(id);
+        lesson.setClassId(classId);
+        lesson.setStatus(1);
+        lesson.setLessonDate(date);
+        lesson.setStartTime(java.time.LocalTime.of(10, 0));
+        return lesson;
     }
 }

@@ -31,11 +31,13 @@ public class ParentLeaveRequestController {
 
     @PostMapping("/leave-requests")
     public Result<LeaveRequest> submit(@RequestParam Long studentId,
-                                       @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate lessonDate,
+                                       @RequestParam Long scheduleId,
+                                       @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate lessonDate,
                                        @RequestParam @NotBlank(message = "请假原因不能为空") @Size(max = 500, message = "请假原因不能超过500字") String reason) {
         Long parentUserId = CurrentUserHolder.get().getUserId();
         checkParentBinding(parentUserId, studentId);
-        return Result.success(leaveRequestService.submitLeaveRequest(parentUserId, studentId, lessonDate, reason));
+        return Result.success(leaveRequestService.submitLeaveRequest(parentUserId, studentId, scheduleId,
+                lessonDate != null ? lessonDate : LocalDate.now(), reason));
     }
 
     @GetMapping("/leave-requests")

@@ -148,6 +148,12 @@ class NewFeaturesIntegrationTest extends IntegrationTestSupport {
 
         Long first = givenStudent("1对1学员A");
         Long second = givenStudent("1对1学员B");
+        Enrollment firstEnrollment = newEnrollment(first, course.getId(), created.getId());
+        firstEnrollment.setStatus(3);
+        enrollmentMapper.insert(firstEnrollment);
+        Enrollment secondEnrollment = newEnrollment(second, course.getId(), created.getId());
+        secondEnrollment.setStatus(3);
+        enrollmentMapper.insert(secondEnrollment);
         ClassStudent okRow = new ClassStudent();
         okRow.setClassId(created.getId());
         okRow.setStudentId(first);

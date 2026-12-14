@@ -719,16 +719,28 @@ public class AttendanceServiceImpl implements AttendanceService {
                 || old.getDeductLessons().compareTo(BigDecimal.ZERO) <= 0) return;
         // 找到课时账户并回冲（课次可能已软删，绕过 @TableLogic）
         List<ScheduleLesson> lessons = scheduleLessonMapper.selectByIdsIncludeDeleted(Collections.singleton(old.getLessonId()));
-        if (lessons.isEmpty()) return;
+        if (lessons.isEmpty()) {
+            log.warn("[attendance] 回冲跳过：课次不存在或已删除, attendanceId={}, lessonId={}",
+                    old.getId(), old.getLessonId());
+            return;
+        }
         ScheduleLesson lesson = lessons.get(0);
         // 班级也可能已软删，绕过 @TableLogic 查 courseId
         Long courseId = classGroupMapper.selectCourseIdByIdIncludeDeleted(lesson.getClassId());
-        if (courseId == null) return;
+        if (courseId == null) {
+            log.warn("[attendance] 回冲跳过：班级/课程不存在, attendanceId={}, classId={}",
+                    old.getId(), lesson.getClassId());
+            return;
+        }
         LessonAccount account = lessonAccountMapper.selectOne(
                 new LambdaQueryWrapper<LessonAccount>()
                         .eq(LessonAccount::getStudentId, old.getStudentId())
                         .eq(LessonAccount::getCourseId, courseId));
-        if (account == null) return;
+        if (account == null) {
+            log.warn("[attendance] 回冲跳过：课时账户不存在, attendanceId={}, studentId={}, courseId={}",
+                    old.getId(), old.getStudentId(), courseId);
+            return;
+        }
 
         BigDecimal beforeBalance = account.getRemainingLessons();
         BigDecimal afterBalance = beforeBalance.add(old.getDeductLessons());

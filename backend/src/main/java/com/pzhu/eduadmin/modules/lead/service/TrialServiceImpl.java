@@ -26,6 +26,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -101,6 +102,35 @@ public class TrialServiceImpl implements TrialService {
         if (booking.getStatus() == null || booking.getStatus() != STATUS_PENDING) {
             throw new BusinessException(409, "仅待确认的预约可确认试听");
         }
+        if (scheduleId == null) {
+            throw new BusinessException(400, "请选择试听课次");
+        }
+        ScheduleLesson lesson = scheduleLessonMapper.selectById(scheduleId);
+        if (lesson == null) {
+            throw new BusinessException(404, "试听课次不存在");
+        }
+        if (lesson.getStatus() == null || lesson.getStatus() != 1) {
+            throw new BusinessException(409, "试听课次不是待上课状态");
+        }
+        if (lesson.getLessonDate() == null || lesson.getLessonDate().isBefore(LocalDate.now())) {
+            throw new BusinessException(409, "试听课次已过期，请选择未来课次");
+        }
+        if (lesson.getStartTime() != null
+                && LocalDateTime.of(lesson.getLessonDate(), lesson.getStartTime()).isBefore(LocalDateTime.now())) {
+            throw new BusinessException(409, "试听课次已开始，无法确认");
+        }
+        ClassGroup trialClass = lesson.getClassId() != null ? classGroupMapper.selectById(lesson.getClassId()) : null;
+        if (trialClass == null || (booking.getCourseId() != null && !booking.getCourseId().equals(trialClass.getCourseId()))) {
+            throw new BusinessException(409, "试听课次与预约课程不一致");
+        }
+        // 试听不占正式在班名额，但同一课次的已确认试听人数要受班级容量约束
+        Long activeCount = trialBookingMapper.selectCount(new LambdaQueryWrapper<TrialBooking>()
+                .eq(TrialBooking::getScheduleId, scheduleId)
+                .eq(TrialBooking::getStatus, STATUS_CONFIRMED));
+        int max = trialClass.getMaxStudentCount() != null ? trialClass.getMaxStudentCount() : 0;
+        if (max > 0 && activeCount != null && activeCount >= max) {
+            throw new BusinessException(409, "该试听课次已满（容量" + max + "），请换课次");
+        }
         // CAS 0→1 + 绑定课次
         int updated = trialBookingMapper.update(null, new LambdaUpdateWrapper<TrialBooking>()
                 .eq(TrialBooking::getId, id)
@@ -115,7 +145,8 @@ public class TrialServiceImpl implements TrialService {
         advanceLead(booking.getLeadId(), 2);
         booking.setStatus(STATUS_CONFIRMED);
         booking.setScheduleId(scheduleId);
-        parentNotifyService.notifyTrialToUser(booking.getParentUserId(), booking, "CONFIRMED");
+        com.pzhu.eduadmin.common.AfterCommitNotifier.run(
+                () -> parentNotifyService.notifyTrialToUser(booking.getParentUserId(), booking, "CONFIRMED"));
         try {
             operationLogService.log("试听管理", "确认试听预约（学员=" + booking.getStudentName()
                     + "，预约id=" + id + "）", "TRIAL_BOOKING", id);
@@ -191,7 +222,8 @@ public class TrialServiceImpl implements TrialService {
             throw new BusinessException(409, "预约状态已变更，请刷新后重试");
         }
         booking.setStatus(STATUS_CANCELLED);
-        parentNotifyService.notifyTrialToUser(booking.getParentUserId(), booking, "CANCELLED");
+        com.pzhu.eduadmin.common.AfterCommitNotifier.run(
+                () -> parentNotifyService.notifyTrialToUser(booking.getParentUserId(), booking, "CANCELLED"));
         return booking;
     }
 
@@ -319,7 +351,8 @@ public class TrialServiceImpl implements TrialService {
             throw new BusinessException(409, "预约状态已变更，请刷新后重试");
         }
         booking.setStatus(STATUS_CANCELLED);
-        parentNotifyService.notifyTrialToUser(parentUserId, booking, "CANCELLED");
+        com.pzhu.eduadmin.common.AfterCommitNotifier.run(
+                () -> parentNotifyService.notifyTrialToUser(parentUserId, booking, "CANCELLED"));
         return booking;
     }
 

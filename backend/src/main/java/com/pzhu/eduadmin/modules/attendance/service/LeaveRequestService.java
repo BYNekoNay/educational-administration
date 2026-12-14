@@ -11,8 +11,8 @@ public interface LeaveRequestService {
     /** 家长查询请假记录 */
     List<LeaveRequest> getByParent(Long parentUserId, Long studentId);
 
-    /** 家长提交请假申请 */
-    LeaveRequest submitLeaveRequest(Long parentUserId, Long studentId, LocalDate lessonDate, String reason);
+    /** 家长提交请假申请：必须指定具体课次，审批只影响该课次 */
+    LeaveRequest submitLeaveRequest(Long parentUserId, Long studentId, Long scheduleId, LocalDate lessonDate, String reason);
 
     /** 教务分页查询请假列表 */
     Page<LeaveRequest> pageAll(int pageNum, int pageSize, String keyword);

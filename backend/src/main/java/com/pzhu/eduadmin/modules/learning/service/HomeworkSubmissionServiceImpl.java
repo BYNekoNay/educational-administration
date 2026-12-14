@@ -206,6 +206,8 @@ public class HomeworkSubmissionServiceImpl implements HomeworkSubmissionService 
             row.put("score", s == null ? null : s.getScore());
             row.put("teacherComment", s == null ? null : s.getTeacherComment());
             row.put("submittedAt", s == null ? null : s.getSubmittedAt());
+            row.put("late", s != null && s.getSubmittedAt() != null && homework.getDeadline() != null
+                    && s.getSubmittedAt().isAfter(homework.getDeadline()));
             row.put("reviewedAt", s == null ? null : s.getReviewedAt());
             rows.add(row);
         }

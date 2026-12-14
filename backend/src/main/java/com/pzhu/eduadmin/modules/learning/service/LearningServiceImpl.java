@@ -36,6 +36,7 @@ public class LearningServiceImpl implements LearningService {
     private final AttendanceMapper attendanceMapper;
     private final ScheduleLessonMapper scheduleLessonMapper;
     private final ClassStudentMapper classStudentMapper;
+    private final com.pzhu.eduadmin.modules.course.mapper.ClassGroupMapper classGroupMapper;
     private final com.pzhu.eduadmin.modules.file.service.FileAssetService fileAssetService;
 
     @Override
@@ -304,13 +305,14 @@ public class LearningServiceImpl implements LearningService {
         if (studentClassIds.isEmpty()) {
             throw new BusinessException(403, "该学员不在任何活跃班级中");
         }
-        // 检查教师是否在这些班级中有课次
-        Long matchCount = scheduleLessonMapper.selectCount(
-                new LambdaQueryWrapper<ScheduleLesson>()
-                        .in(ScheduleLesson::getClassId, studentClassIds)
-                        .eq(ScheduleLesson::getTeacherId, teacherId));
+        // 只认“当前任课关系”：班级 current teacher_id，而不是历史上过任何一节课
+        Long matchCount = classGroupMapper.selectCount(
+                new LambdaQueryWrapper<com.pzhu.eduadmin.modules.course.entity.ClassGroup>()
+                        .in(com.pzhu.eduadmin.modules.course.entity.ClassGroup::getId, studentClassIds)
+                        .eq(com.pzhu.eduadmin.modules.course.entity.ClassGroup::getTeacherId, teacherId)
+                        .eq(com.pzhu.eduadmin.modules.course.entity.ClassGroup::getStatus, 1));
         if (matchCount == null || matchCount == 0) {
-            throw new BusinessException(403, "该学员不属于您的班级，无法查看");
+            throw new BusinessException(403, "该学员不属于您当前任课的班级，无法查看");
         }
     }
 }
