@@ -111,7 +111,7 @@
       <el-col :span="6">
         <el-card shadow="hover" class="stat-card">
           <div class="card-inner">
-            <div class="card-label">到课率</div>
+            <div class="card-label">本月到课率</div>
             <div class="card-value" style="color: var(--accent-rose)">{{ cards.attendanceRate ?? '--' }}%</div>
           </div>
           <div class="card-accent" style="background: var(--accent-rose)"></div>

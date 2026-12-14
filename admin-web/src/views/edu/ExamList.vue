@@ -14,9 +14,7 @@
           <el-table-column prop="name" label="考级名称" sortable="custom" />
           <el-table-column prop="levelName" label="级别" width="100" />
           <el-table-column prop="examDate" label="考试日期" width="120" sortable="custom" />
-          <el-table-column prop="fee" label="费用" width="80" sortable="custom">
-            <template #default="{ row }">¥{{ row.fee || 0 }}</template>
-          </el-table-column>
+          <!-- 本期考级不收费：费用字段仅保留兼容历史数据，不在界面展示/编辑 -->
           <el-table-column label="操作" width="130">
             <template #default="{ row }">
               <div style="display: flex; gap: 4px; white-space: nowrap; align-items: center">
@@ -38,7 +36,7 @@
             <el-form-item label="考级名称" prop="name"><el-input v-model="levelForm.name" /></el-form-item>
             <el-form-item label="级别" prop="levelName"><el-input v-model="levelForm.levelName" /></el-form-item>
             <el-form-item label="考试日期"><el-date-picker v-model="levelForm.examDate" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
-            <el-form-item label="费用"><el-input-number v-model="levelForm.fee" :min="0" :precision="2" /></el-form-item>
+            <!-- 本期考级不收费，费用字段隐藏 -->
           </el-form>
           <template #footer>
             <el-button @click="levelVisible = false">取消</el-button>

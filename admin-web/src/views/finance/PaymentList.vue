@@ -132,6 +132,12 @@
         <el-form-item label="支付方式" prop="payType">
           <el-select v-model="form.payType"><el-option :value="2" label="模拟支付" /><el-option :value="1" label="现金" /><el-option :value="3" label="其他" /></el-select>
         </el-form-item>
+        <el-form-item label="缴费类型">
+          <el-select v-model="form.payCategory" clearable placeholder="自动判断（按历史缴费）" style="width:100%">
+            <el-option :value="1" label="新报" />
+            <el-option :value="2" label="续费" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="支付时间" prop="payTime">
           <el-date-picker
             v-model="form.payTime"
@@ -327,6 +333,7 @@ const form = reactive<Partial<PaymentRecord>>({
   enrollmentId: null, studentId: null, courseId: null,
   lessonCount: 24, amount: 2400, payType: 2, payTime: '', remark: '',
   packageId: null, promotionCode: '', bizNo: newBizNo(),
+  payCategory: undefined,
 })
 
 // ---- 收费登记字段级校验 ----
@@ -556,6 +563,7 @@ function showPaymentDialog() {
   form.lessonCount = 24
   form.amount = 2400
   form.payType = 2
+  form.payCategory = undefined
   form.payTime = formatLocalTime(new Date())
   form.remark = ''
   form.packageId = null
@@ -580,6 +588,7 @@ async function handleCreatePayment() {
       lessonCount: priced.value ? quote.value!.totalLessons : form.lessonCount,
       amount: priced.value ? quote.value!.payable : form.amount,
       payType: form.payType,
+      payCategory: form.payCategory,
       payTime: form.payTime || formatLocalTime(new Date()),
       remark: form.remark,
       packageId: form.packageId ?? null,

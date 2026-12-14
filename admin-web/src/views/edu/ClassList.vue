@@ -89,7 +89,8 @@
           </el-select>
         </el-form-item>
         <el-form-item label="教师">
-          <el-select v-model="form.teacherId" style="width:100%">
+          <!-- 编辑态禁止直接改教师：必须走“变更任课教师”，否则班级与未来课次会分叉 -->
+          <el-select v-model="form.teacherId" style="width:100%" :disabled="isEdit">
             <el-option v-for="t in teachers" :key="t.id" :label="t.realName || t.username" :value="t.id">
               <span>{{ t.realName || t.username }}</span>
               <el-tag v-for="sp in (t.specialties || [])" :key="sp.id"
@@ -98,6 +99,9 @@
               </el-tag>
             </el-option>
           </el-select>
+          <div v-if="isEdit" style="font-size:12px;color:#909399;line-height:1.5">
+            教师变更请用列表“变更教师”，会同步未来课次并校验冲突
+          </div>
         </el-form-item>
         <el-form-item label="班型">
           <el-select v-model="form.classType" style="width:100%" @change="onClassTypeChange">
