@@ -50,10 +50,11 @@
       <el-table-column label="剩余课时" width="90" align="right">
         <template #default="{ row }">{{ row.remainingLessons ?? '—' }}</template>
       </el-table-column>
-      <el-table-column label="欠费" width="100" align="right">
+      <el-table-column label="欠课时" width="100" align="right">
         <template #default="{ row }">
+          <!-- 后端 arrears 口径是「欠课时合计」（attendance.arrear_lessons 汇总），不是金额，勿加 ¥ -->
           <span v-if="Number(row.arrears || 0) > 0" style="color: var(--el-color-danger); font-weight: 600">
-            ¥{{ Number(row.arrears).toFixed(2) }}
+            {{ formatLessons(row.arrears) }} 课时
           </span>
           <span v-else>—</span>
         </template>
@@ -239,6 +240,7 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { showError } from '@/utils/error'
+import { formatLessons } from '@/utils/lesson'
 import { studentApi, classApi, teacherApi } from '@/api/edu'
 import ExportButton from '@/components/ExportButton.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -354,6 +356,8 @@ const CONTRACT_STATUS: Record<string, { text: string; type: 'success' | 'warning
 function contractMeta(status?: string | null) {
   return CONTRACT_STATUS[status || 'NONE'] || CONTRACT_STATUS.NONE
 }
+
+/** 课时数格式化：整数不带小数，历史 0.5 课时仍保留一位 */
 
 function handleSearch() { pageNum.value = 1; loadData() }
 function resetSearch() {

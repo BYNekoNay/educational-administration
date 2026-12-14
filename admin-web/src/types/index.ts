@@ -45,7 +45,7 @@ export interface Student {
   createTime?: string
   /** 剩余课时合计（列表聚合） */
   remainingLessons?: number | null
-  /** 欠费金额合计（列表聚合） */
+  /** 欠课时合计（attendance.arrear_lessons 汇总，非金额） */
   arrears?: number | null
   /** 最近上课日期（yyyy-MM-dd） */
   lastLessonDate?: string | null
