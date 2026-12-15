@@ -140,7 +140,11 @@ public class StudentController {
 
     @PostMapping("/{id}/withdraw")
     public Result<java.util.Map<String, Object>> withdraw(@PathVariable Long id) {
-        return Result.success(studentService.withdrawStudent(id));
+        java.util.Map<String, Object> result = studentService.withdrawStudent(id);
+        // A4：退班为事务内服务（返回即提交），通知学员绑定家长；失败仅记日志
+        Object detail = result != null ? result.get("message") : null;
+        parentNotifyService.notifyStudentWithdrawn(id, detail != null ? detail.toString() : null);
+        return Result.success(result);
     }
 
     // ==================== 学员生命周期（V18） ====================

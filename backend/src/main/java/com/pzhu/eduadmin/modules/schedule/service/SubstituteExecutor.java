@@ -132,12 +132,10 @@ public class SubstituteExecutor {
         // 薪资/代课统计的唯一判据：sourceLessonId 非空
         newLesson.setSourceLessonId(oldLesson.getId());
 
-        List<String> conflicts = scheduleConflictService.checkConflict(newLesson);
-        if (!conflicts.isEmpty()) {
-            throw new BusinessException(409, "代课冲突：" + String.join("；", conflicts));
-        }
-
-        // 原课次 CAS 1→4：防止同一课次被并发/重复安排（幽灵课次导致考勤与统计重复计入）
+        // 原课次 CAS 1→4 必须先做：代课新课次沿用原课次的班级/教室/时间，
+// 若先检测冲突，检测会把「仍在 status=1 的原课次」当成自家冲突而必然 409
+        // （教师请假批量代课、单节课调课指定代课两条入口都必然失败 —— INC-02 / INC-56）。
+        // 事务回滚可保证后续任一步失败时原课次状态复原，因此提前 CAS 不引入脏状态。
         int lessonFlipped = scheduleLessonMapper.update(null, new LambdaUpdateWrapper<ScheduleLesson>()
                 .eq(ScheduleLesson::getId, oldLesson.getId())
                 .eq(ScheduleLesson::getStatus, 1)
@@ -146,6 +144,13 @@ public class SubstituteExecutor {
             throw new BusinessException(409, "原课次已被处理，无法安排代课");
         }
         oldLesson.setStatus(4);
+
+        // 冲突检测放在 CAS 之后：原课次已是 status=4，不会被 detect 成冲突；同时防止并发重复代课
+        List<String> conflicts = scheduleConflictService.checkConflict(newLesson);
+        if (!conflicts.isEmpty()) {
+            throw new BusinessException(409, "代课冲突：" + String.join("；", conflicts));
+        }
+
         scheduleLessonMapper.insert(newLesson);
 
         // 回冲原课次已扣减的考勤课时（与调课审批同口径）

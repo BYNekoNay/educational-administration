@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.pzhu.eduadmin.common.BusinessException;
 import com.pzhu.eduadmin.common.CacheNames;
+import com.pzhu.eduadmin.common.TimeRules;
 import com.pzhu.eduadmin.modules.attendance.service.AttendanceService;
 import com.pzhu.eduadmin.modules.course.entity.ClassGroup;
 import com.pzhu.eduadmin.modules.course.entity.Course;
@@ -20,6 +21,8 @@ import com.pzhu.eduadmin.modules.schedule.mapper.ClassroomMapper;
 import com.pzhu.eduadmin.modules.schedule.mapper.PeriodMapper;
 import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleAdjustRequestMapper;
 import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
+import com.pzhu.eduadmin.common.AfterCommitNotifier;
+import com.pzhu.eduadmin.modules.notification.service.ParentNotifyService;
 import com.pzhu.eduadmin.modules.statistics.service.OperationLogService;
 import com.pzhu.eduadmin.modules.user.entity.User;
 import com.pzhu.eduadmin.modules.user.mapper.UserMapper;
@@ -60,6 +63,8 @@ public class AdjustRequestServiceImpl implements AdjustRequestService {
     private final ScheduleConflictService scheduleConflictService;
     private final ClassroomService classroomService;
     private final SubstituteExecutor substituteExecutor;
+    /** A4：调课审批通过后通知班级家长（Spring 注入；手工装配的纯单测实例为 null，调用处判空）。 */
+    private final ParentNotifyService parentNotifyService;
 
     @Override
     public Page<AdjustRequestVO> pageAdjustRequests(int pageNum, int pageSize, Integer status) {
@@ -221,6 +226,8 @@ public class AdjustRequestServiceImpl implements AdjustRequestService {
         } else if (request.getExpectTime() == null) {
             throw new BusinessException(400, "请选择期望上课时间");
         }
+        // A1：期望上课时间不得早于当前时刻（INC-27 提交侧前置拦截；审批侧还会再复核一次）
+        TimeRules.assertNotPastDateTime(request.getExpectTime(), "期望上课时间");
         // 目标时段预校验（与审批同一套冲突规则）：教师/教室/班级/学员冲突在提交时就拒绝，
         // 避免产生一条审批时必然失败的死申请；教师端只需在空闲时段里选。
         List<String> conflicts = checkTargetConflicts(lesson, request);
@@ -263,6 +270,13 @@ public class AdjustRequestServiceImpl implements AdjustRequestService {
         request.setStatus(status);
         request.setAuditorId(auditorId);
         request.setAuditRemark(remark);
+
+        // A1：审批通过侧复核期望时间不得早于当前时刻（INC-27）——
+        // 申请可能提交于过去、审批发生在现在；CAS 已执行，抛出即随事务回滚。
+        // 驳回（status=3）不校验，避免缺 expectTime 的申请无法驳回而永久卡住。
+        if (status == 2 && request.getExpectTime() != null) {
+            TimeRules.assertNotPastDateTime(request.getExpectTime(), "期望上课时间");
+        }
 
         // 审核通过：落地新课次
         // V22：指定了代课教师时走共享代课执行器（expectTime 可空，默认继承原课次日期与开始时间）；
@@ -353,6 +367,16 @@ public class AdjustRequestServiceImpl implements AdjustRequestService {
 
             // 调课审批通过后，回冲原课次已扣减的考勤课时
             attendanceService.reverseDeductByLessonId(request.getLessonId(), auditorId);
+
+            // A4：调课审批通过后通知班级家长「课程时间调整」（afterCommit，失败不影响主流程）。
+            // 指定代课教师的分支由 SubstituteExecutor 在事务提交后发「课程教师变更」通知，此处不重复。
+            final ScheduleLesson approvedOld = oldLesson;
+            final ScheduleLesson approvedNew = newLesson;
+            AfterCommitNotifier.run(() -> {
+                if (parentNotifyService != null) {
+                    parentNotifyService.notifyLessonUpdated(approvedOld, approvedNew);
+                }
+            });
         }
 
         // 操作日志

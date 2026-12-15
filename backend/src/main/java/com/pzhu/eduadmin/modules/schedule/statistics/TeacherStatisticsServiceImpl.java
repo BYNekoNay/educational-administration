@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.pzhu.eduadmin.modules.attendance.mapper.AttendanceMapper;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
 import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
+import com.pzhu.eduadmin.modules.statistics.service.AttendanceRateCalculator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -19,6 +20,8 @@ public class TeacherStatisticsServiceImpl implements TeacherStatisticsService {
 
     private final ScheduleLessonMapper scheduleLessonMapper;
     private final AttendanceMapper attendanceMapper;
+    /** A2：与管理端看板共用的到课率计算器（INC-50 统一口径）。 */
+    private final AttendanceRateCalculator attendanceRateCalculator;
 
     @Override
     public Map<String, Object> getOverview(Long teacherId) {
@@ -77,20 +80,14 @@ public class TeacherStatisticsServiceImpl implements TeacherStatisticsService {
                         .in(ScheduleLesson::getStatus, 1, 2));
 
         long lessonCount = lessons.size();
-        // P2：教师端拆分「已排课时 / 已完成课时」；已完成 = status=2 且存在有效考勤。
+        // INC-65 口径统一：「已完成课时」与完成率分子一致，均按课次状态 status=2 统计。
+        // 完成是课次状态概念；「已排未点名」的数据质量缺口由考勤缺口/薪资复核单独盯，
+        // 不再在此处混入「且存在有效考勤」导致卡片与完成率对不上。
+        long completedLessonCount = lessons.stream()
+                .filter(l -> Integer.valueOf(2).equals(l.getStatus()))
+                .count();
         Set<Long> lessonIds = lessons.stream().map(ScheduleLesson::getId)
                 .filter(Objects::nonNull).collect(Collectors.toSet());
-        Set<Long> attendedLessonIds = new HashSet<>();
-        if (!lessonIds.isEmpty()) {
-            attendanceMapper.selectList(new LambdaQueryWrapper<com.pzhu.eduadmin.modules.attendance.entity.Attendance>()
-                            .in(com.pzhu.eduadmin.modules.attendance.entity.Attendance::getLessonId, lessonIds)
-                            .in(com.pzhu.eduadmin.modules.attendance.entity.Attendance::getStatus, List.of(1, 2, 3, 4))
-                            .select(com.pzhu.eduadmin.modules.attendance.entity.Attendance::getLessonId))
-                    .forEach(a -> attendedLessonIds.add(a.getLessonId()));
-        }
-        long completedLessonCount = lessons.stream()
-                .filter(l -> Integer.valueOf(2).equals(l.getStatus()) && attendedLessonIds.contains(l.getId()))
-                .count();
         double totalHours = lessons.stream()
                 .mapToLong(l -> {
                     try {
@@ -124,26 +121,10 @@ public class TeacherStatisticsServiceImpl implements TeacherStatisticsService {
     }
 
     private double calcAttendanceRate(Long teacherId) {
-        // 仅取有效课次（1=待上课,2=已完成），排除已取消/已调课（status=4）
-        java.util.List<Long> lessonIds = scheduleLessonMapper.selectList(
-                new LambdaQueryWrapper<ScheduleLesson>()
-                        .eq(ScheduleLesson::getTeacherId, teacherId)
-                        .in(ScheduleLesson::getStatus, 1, 2)
-                        .select(ScheduleLesson::getId))
-                .stream().map(ScheduleLesson::getId).collect(Collectors.toList());
-
-        if (lessonIds.isEmpty()) return 0.0;
-
-        long total = attendanceMapper.selectCount(new LambdaQueryWrapper<com.pzhu.eduadmin.modules.attendance.entity.Attendance>()
-                .in(com.pzhu.eduadmin.modules.attendance.entity.Attendance::getLessonId, (Collection<Long>) lessonIds)
-                // 与仪表盘统一口径：分母仅统计有效考勤状态 1-4，排除遗留 null/0 行
-                .in(com.pzhu.eduadmin.modules.attendance.entity.Attendance::getStatus, List.of(1, 2, 3, 4)));
-        if (total == 0) return 0.0;
-
-        long present = attendanceMapper.selectCount(new LambdaQueryWrapper<com.pzhu.eduadmin.modules.attendance.entity.Attendance>()
-                .in(com.pzhu.eduadmin.modules.attendance.entity.Attendance::getLessonId, (Collection<Long>) lessonIds)
-                .in(com.pzhu.eduadmin.modules.attendance.entity.Attendance::getStatus, List.of(1, 2)));
-        return Math.round((double) present / total * 100.0) / 100.0;
+        // A2：与管理端看板共用 AttendanceRateCalculator——
+        // 分母 = 应到人次（已开始有效课次 × 在班学员），分子 = 在班学员到课/迟到人次；
+        // 全历史口径（区间不限）。旧口径分母=已录考勤行数，漏点名反而虚高（INC-50）。
+        return attendanceRateCalculator.calculate(null, null, teacherId).rateFraction();
     }
 
     private long countDistinctStudents(Set<Long> lessonIds) {

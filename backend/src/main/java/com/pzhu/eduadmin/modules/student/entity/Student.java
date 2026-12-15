@@ -59,4 +59,11 @@ public class Student {
     /** 最新报名合同状态：SIGNED/PENDING/TERMINATED/NONE（不持久化） */
     @TableField(exist = false)
     private String contractStatus;
+
+    /**
+     * 剩余课时按课程拆分（INC-52）：[{courseId, courseName, amount}]，不持久化。
+     * 列表"剩余课时"列展示合计，hover 展开为分课程明细，方便区分不同单价的课程。
+     */
+    @TableField(exist = false)
+    private java.util.List<java.util.Map<String, Object>> remainingByCourse;
 }

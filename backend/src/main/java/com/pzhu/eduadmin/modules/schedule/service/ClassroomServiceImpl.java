@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.toolkit.support.SFunction;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.pzhu.eduadmin.common.BusinessException;
 import com.pzhu.eduadmin.common.QueryHelper;
+import com.pzhu.eduadmin.common.TimeRules;
 import com.pzhu.eduadmin.modules.schedule.entity.Classroom;
 import com.pzhu.eduadmin.modules.schedule.entity.RoomBooking;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
@@ -152,8 +153,12 @@ public class ClassroomServiceImpl implements ClassroomService {
         if (!booking.getEndTime().isAfter(booking.getStartTime())) {
             throw new BusinessException(400, "结束时间必须晚于开始时间");
         }
-        // 校验教室存在（selectById 遵循 @TableLogic，已删除教室视为不存在），防止预约引用孤立教室
-        Classroom classroom = classroomMapper.selectById(booking.getClassroomId());
+        // 校验教室存在（selectById 遵循 @TableLogic，已删除教室视为不存在），防止预约引用孤立教室。
+        // INC-35：这里用 FOR UPDATE 行锁把同一教室的预约串行化，否则并发两个请求都能通过重叠检查。
+        Classroom classroom = classroomMapper.selectByIdForUpdate(booking.getClassroomId());
+        if (classroom == null) {
+            classroom = classroomMapper.selectById(booking.getClassroomId());
+        }
         if (classroom == null) {
             throw new BusinessException(404, "教室不存在");
         }
@@ -165,6 +170,9 @@ public class ClassroomServiceImpl implements ClassroomService {
         if (booking.getEndTime().isBefore(LocalDateTime.now())) {
             throw new BusinessException(400, "预约结束时间不能早于当前时间");
         }
+        // A1：开始时间同样不得早于当前时刻（INC-35：原实现只拦"已结束"，
+        // 一段已经开始的预约仍可创建，冲突检测会按过去时段误判）
+        TimeRules.assertNotPastDateTime(booking.getStartTime(), "预约开始时间");
         // 检查同一教室是否存在时间段重叠的预约
         long conflicts = roomBookingMapper.selectCount(new LambdaQueryWrapper<RoomBooking>()
                 .eq(RoomBooking::getClassroomId, booking.getClassroomId())

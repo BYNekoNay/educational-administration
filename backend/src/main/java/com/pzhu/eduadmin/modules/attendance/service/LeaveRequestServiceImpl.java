@@ -269,6 +269,10 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
                 }
                 existing.setStatus(3);
                 existing.setDeductLessons(BigDecimal.ZERO);
+                // INC-55：请假覆盖出勤时必须清掉欠费口径，否则该课次仍挂着 required/arrear，
+                // 学员明明请假却显示欠课时，后续缴费核销会多扣一笔。
+                existing.setRequiredLessons(BigDecimal.ZERO);
+                existing.setArrearLessons(BigDecimal.ZERO);
                 existing.setRemark("请假审批覆盖原出勤记录");
                 attendanceMapper.updateById(existing);
             }
@@ -296,6 +300,8 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
                 }
                 conflicted.setStatus(3);
                 conflicted.setDeductLessons(BigDecimal.ZERO);
+                conflicted.setRequiredLessons(BigDecimal.ZERO);
+                conflicted.setArrearLessons(BigDecimal.ZERO);
                 conflicted.setRemark("请假审批覆盖原出勤记录");
                 attendanceMapper.updateById(conflicted);
             }
@@ -503,23 +509,38 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
      * 撤销请假审批时：删除审批生成的请假考勤（恢复为未录），并扣回审批时回冲的课时。
      */
     private void restoreLeaveAttendance(LeaveRequest lr) {
-        List<ClassStudent> enrollments = classStudentMapper.selectList(
-                new LambdaQueryWrapper<ClassStudent>()
-                        .eq(ClassStudent::getStudentId, lr.getStudentId())
-                        .eq(ClassStudent::getStatus, 1));
-        if (enrollments.isEmpty()) return;
-        List<Long> classIds = enrollments.stream().map(ClassStudent::getClassId).toList();
-        List<ScheduleLesson> lessons = scheduleLessonMapper.selectList(
-                new LambdaQueryWrapper<ScheduleLesson>()
-                        .in(ScheduleLesson::getClassId, classIds)
-                        .eq(ScheduleLesson::getLessonDate, lr.getLessonDate())
-                        .in(ScheduleLesson::getStatus, 1, 2));
+        List<ScheduleLesson> lessons;
+        if (lr.getScheduleId() != null) {
+            // INC-07：只回滚本条请假绑定的那一节课。
+            // 原实现按「学员当日全部在读班级课次」遍历，同一天另有已批请假（或手工记的请假）时，
+            // 撤销这一条会把别节课的请假考勤一起删掉。
+            ScheduleLesson target = scheduleLessonMapper.selectById(lr.getScheduleId());
+            lessons = target == null ? List.of() : List.of(target);
+        } else {
+            // 历史数据无 scheduleId：退化为按日匹配，但只处理「审批自动生成/覆盖」的请假考勤
+            List<ClassStudent> enrollments = classStudentMapper.selectList(
+                    new LambdaQueryWrapper<ClassStudent>()
+                            .eq(ClassStudent::getStudentId, lr.getStudentId())
+                            .eq(ClassStudent::getStatus, 1));
+            if (enrollments.isEmpty()) return;
+            List<Long> classIds = enrollments.stream().map(ClassStudent::getClassId).toList();
+            lessons = scheduleLessonMapper.selectList(
+                    new LambdaQueryWrapper<ScheduleLesson>()
+                            .in(ScheduleLesson::getClassId, classIds)
+                            .eq(ScheduleLesson::getLessonDate, lr.getLessonDate())
+                            .in(ScheduleLesson::getStatus, 1, 2));
+        }
         for (ScheduleLesson lesson : lessons) {
             Attendance attendance = attendanceMapper.selectOne(
                     new LambdaQueryWrapper<Attendance>()
                             .eq(Attendance::getLessonId, lesson.getId())
                             .eq(Attendance::getStudentId, lr.getStudentId()));
             if (attendance == null || attendance.getStatus() == null || attendance.getStatus() != 3) {
+                continue;
+            }
+            // 无 scheduleId 的退化路径只清理由请假审批产生的考勤，避免误删教师手工记的请假
+            if (lr.getScheduleId() == null && (attendance.getRemark() == null
+                    || !attendance.getRemark().startsWith("请假审批"))) {
                 continue;
             }
             // 统计审批时回冲的课时流水（sourceType=3 考勤，sourceId=考勤id）

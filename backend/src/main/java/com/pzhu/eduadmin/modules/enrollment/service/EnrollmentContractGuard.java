@@ -31,6 +31,9 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class EnrollmentContractGuard {
 
+    /** 仍有效的报名状态：1待审核 / 2待缴费 / 3已完成（4已拒绝 / 5已失效 / 6已退费 视为作废）。 */
+    private static final List<Integer> ACTIVE_ENROLLMENT_STATUS = List.of(1, 2, 3);
+
     private final SysConfigService sysConfigService;
     private final ClassStudentMapper classStudentMapper;
     private final EnrollmentMapper enrollmentMapper;
@@ -58,17 +61,25 @@ public class EnrollmentContractGuard {
         if (studentIds.isEmpty()) {
             return;
         }
-        Map<Long, Long> studentEnrollment = enrollmentMapper.selectList(new LambdaQueryWrapper<Enrollment>()
-                        .in(Enrollment::getStudentId, studentIds)
-                        .eq(Enrollment::getCourseId, courseId)
-                        .orderByDesc(Enrollment::getId))
-                .stream().collect(Collectors.toMap(Enrollment::getStudentId, Enrollment::getId, (a, b) -> a));
-        if (studentEnrollment.isEmpty()) {
+        // INC-28：同一学员同一课程可能有多条报名（续费/重报/已退费），原实现只取最新一条，
+        // 一旦最新那条是「已退费/已失效」的旧单，就会拿它去比对合同 → 换班级后误判未签署，
+        // 或者反过来用已废报名上的合同放行。这里只认仍有效的报名（1待审核/2待缴费/3已完成）。
+        List<Enrollment> activeEnrollments = enrollmentMapper.selectList(new LambdaQueryWrapper<Enrollment>()
+                .in(Enrollment::getStudentId, studentIds)
+                .eq(Enrollment::getCourseId, courseId)
+                .in(Enrollment::getStatus, ACTIVE_ENROLLMENT_STATUS));
+        Map<Long, List<Long>> studentEnrollmentIds = activeEnrollments.stream()
+                .filter(e -> e.getStudentId() != null)
+                .collect(Collectors.groupingBy(Enrollment::getStudentId,
+                        Collectors.mapping(Enrollment::getId, Collectors.toList())));
+        if (studentEnrollmentIds.isEmpty()) {
             return;
         }
-        Set<Long> signedEnrollments = signedEnrollmentIds(studentEnrollment.values());
-        List<Long> unsignedStudentIds = studentEnrollment.entrySet().stream()
-                .filter(e -> !signedEnrollments.contains(e.getValue()))
+        Set<Long> signedEnrollments = signedEnrollmentIds(
+                studentEnrollmentIds.values().stream().flatMap(List::stream).collect(Collectors.toList()));
+        // 学员任一条有效报名已签署即视为已签署（同一课程多单共享课时，合同只需要一份）
+        List<Long> unsignedStudentIds = studentEnrollmentIds.entrySet().stream()
+                .filter(e -> e.getValue().stream().noneMatch(signedEnrollments::contains))
                 .map(Map.Entry::getKey).collect(Collectors.toList());
         if (unsignedStudentIds.isEmpty()) {
             return;
@@ -86,9 +97,11 @@ public class EnrollmentContractGuard {
         if (!required() || studentId == null || courseId == null) {
             return;
         }
+        // INC-28：只看仍有效的报名，避免用已退费/已失效旧单上的合同蒙混过关
         List<Enrollment> enrollments = enrollmentMapper.selectList(new LambdaQueryWrapper<Enrollment>()
                 .eq(Enrollment::getStudentId, studentId)
-                .eq(Enrollment::getCourseId, courseId));
+                .eq(Enrollment::getCourseId, courseId)
+                .in(Enrollment::getStatus, ACTIVE_ENROLLMENT_STATUS));
         if (enrollments.isEmpty()) {
             return;
         }

@@ -356,10 +356,9 @@ public class EnrollmentServiceImpl implements EnrollmentService {
             }
             // 班级容量校验：与缴费/转班口径一致，避免线索转正绕过容量限制
             if (classGroup.getMaxStudentCount() != null && classGroup.getMaxStudentCount() > 0) {
-                Long activeCount = classStudentMapper.selectCount(
-                        new LambdaQueryWrapper<ClassStudent>()
-                                .eq(ClassStudent::getClassId, enrollment.getClassId())
-                                .eq(ClassStudent::getStatus, 1));
+                // INC-31：名额占用 = 在班学员 + 已审核通过但还没缴费（status=1/2）的报名，
+                // 否则可以先批量提交报名「占位」，等别人报满后自己再缴费，把班级超卖。
+                long activeCount = countOccupiedSeats(enrollment.getClassId(), enrollment.getStudentId());
                 if (activeCount >= classGroup.getMaxStudentCount()) {
                     throw new BusinessException(409, "该班级已满员（" + classGroup.getMaxStudentCount() + "人），无法报名");
                 }
@@ -396,10 +395,71 @@ public class EnrollmentServiceImpl implements EnrollmentService {
 
     @Override
     public void updateClassId(Long id, Long classId) {
+        // INC-15：改班必须校验目标班存在、属于同课程、处于开班状态、且未满员，
+        // 否则已审核报名可被随意挪进已结课/已满班级（后续缴费、点名、课时全乱）
+        Enrollment enrollment = enrollmentMapper.selectById(id);
+        if (enrollment == null) {
+            throw new BusinessException(404, "报名记录不存在");
+        }
+        if (classId == null) {
+            throw new BusinessException(400, "班级ID不能为空");
+        }
+        ClassGroup target = classGroupMapper.selectById(classId);
+        if (target == null) {
+            throw new BusinessException(404, "目标班级不存在");
+        }
+        if (enrollment.getCourseId() != null && target.getCourseId() != null
+                && !enrollment.getCourseId().equals(target.getCourseId())) {
+            throw new BusinessException(400, "目标班级不属于该报名课程，无法改班");
+        }
+        if (target.getStatus() != null && target.getStatus() != 1) {
+            throw new BusinessException(409, "目标班级非开班状态，无法改班");
+        }
+        // 目标班已在该班则视为幂等成功
+        if (classId.equals(enrollment.getClassId())) {
+            return;
+        }
+        // INC-31：与报名同口径，把「已通过待缴」的留位算进名额
+        long activeCount = countOccupiedSeats(classId, enrollment.getStudentId());
+        int maxCount = Integer.valueOf(1).equals(target.getClassType())
+                ? 1
+                : (target.getMaxStudentCount() != null ? target.getMaxStudentCount() : 0);
+        if (maxCount > 0 && activeCount >= maxCount) {
+            throw new BusinessException(409, Integer.valueOf(1).equals(target.getClassType())
+                    ? "目标班级为1对1班型，仅允许1名在班学员，无法改班"
+                    : "目标班级已满，无法改班");
+        }
         // 仅更新 classId，避免 updateById 覆盖并发修改的其他字段
         enrollmentMapper.update(null, new LambdaUpdateWrapper<Enrollment>()
                 .eq(Enrollment::getId, id)
                 .set(Enrollment::getClassId, classId));
+    }
+
+    /**
+     * 计算班级已占用的名额（INC-31）。
+     *
+     * <p>= 在班学员（class_student status=1）∪ 该班已提交但未缴费的报名（enrollment status=1/2）
+     * 的学员去重集合；排除 excludeStudentId（本人续报/改班不占新座位）。</p>
+     */
+    private long countOccupiedSeats(Long classId, Long excludeStudentId) {
+        if (classId == null) {
+            return 0;
+        }
+        java.util.Set<Long> occupied = new java.util.HashSet<>();
+        classStudentMapper.selectList(new LambdaQueryWrapper<ClassStudent>()
+                        .eq(ClassStudent::getClassId, classId)
+                        .eq(ClassStudent::getStatus, 1))
+                .stream().map(ClassStudent::getStudentId).filter(java.util.Objects::nonNull)
+                .forEach(occupied::add);
+        enrollmentMapper.selectList(new LambdaQueryWrapper<Enrollment>()
+                        .eq(Enrollment::getClassId, classId)
+                        .in(Enrollment::getStatus, List.of(1, 2)))
+                .stream().map(Enrollment::getStudentId).filter(java.util.Objects::nonNull)
+                .forEach(occupied::add);
+        if (excludeStudentId != null) {
+            occupied.remove(excludeStudentId);
+        }
+        return occupied.size();
     }
 
     @Override
@@ -577,25 +637,33 @@ public class EnrollmentServiceImpl implements EnrollmentService {
             if (expired.isEmpty()) {
                 return;
             }
-            List<Long> ids = expired.stream().map(Enrollment::getId).toList();
-            int updated = enrollmentMapper.update(null,
-                    new LambdaUpdateWrapper<Enrollment>()
-                            .in(Enrollment::getId, ids)
-                            .eq(Enrollment::getStatus, 2)
-                            .set(Enrollment::getStatus, 5));
+            // INC-19：原实现先批量把选中的行全部置 5，再逐个发「已过期」通知。
+            // 但批量 UPDATE 只会命中仍为 status=2 的行——查询与更新之间刚缴完费的报名不会被改，
+            // 却照样收到"报名已过期"的家长通知。改为逐条 CAS，只有真正被置为失效的才通知。
+            int updated = 0;
+            for (Enrollment e : expired) {
+                int rows = enrollmentMapper.update(null,
+                        new LambdaUpdateWrapper<Enrollment>()
+                                .eq(Enrollment::getId, e.getId())
+                                .eq(Enrollment::getStatus, 2)
+                                .lt(Enrollment::getHoldExpireTime, LocalDateTime.now())
+                                .set(Enrollment::getStatus, 5));
+                if (rows == 0) {
+                    continue; // 已缴费/已取消，保持原状态且不通知
+                }
+                updated++;
+                e.setStatus(5);
+                // 通知失败只记日志，不影响批量失效
+                parentNotifyService.notifyEnrollmentExpired(e);
+                try {
+                    operationLogService.log("报名管理", "系统自动失效超时未缴费报名（学员="
+                            + nameResolver.getStudentName(e.getStudentId()) + "，报名id=" + e.getId() + "）");
+                } catch (Exception ex) {
+                    log.warn("过期报名审计日志写入失败, enrollmentId={}", e.getId(), ex);
+                }
+            }
             if (updated > 0) {
                 log.info("定时任务：过期报名记录 {} 条已标记为已失效", updated);
-                for (Enrollment e : expired) {
-                    e.setStatus(5);
-                    // 通知失败只记日志，不影响批量失效
-                    parentNotifyService.notifyEnrollmentExpired(e);
-                    try {
-                        operationLogService.log("报名管理", "系统自动失效超时未缴费报名（学员="
-                                + nameResolver.getStudentName(e.getStudentId()) + "，报名id=" + e.getId() + "）");
-                    } catch (Exception ex) {
-                        log.warn("过期报名审计日志写入失败, enrollmentId={}", e.getId(), ex);
-                    }
-                }
             }
         } catch (Exception e) {
             log.error("定时任务 expirePendingEnrollments 执行异常", e);

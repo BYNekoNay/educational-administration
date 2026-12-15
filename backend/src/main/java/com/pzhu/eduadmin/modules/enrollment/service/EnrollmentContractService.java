@@ -96,7 +96,12 @@ public class EnrollmentContractService {
         contract.setFileName(resolveFileName(request));
         contract.setContractVersion(StringUtils.hasText(request.getContractVersion())
                 ? request.getContractVersion() : "v1.0");
-        contract.setStatus(request.getStatus() != null ? validateStatus(request.getStatus()) : 1);
+        // INC-29：上传合同时只能是「待签署(1)」。原来允许直接传 status=2/3/4，
+        // 等于管理员可以手造一份「已签署」合同，跳过家长签署与 PDF 归档。
+        if (request.getStatus() != null && request.getStatus() != 1) {
+            throw new BusinessException(400, "新建合同状态只能为待签署(1)，签署请走家长签署流程");
+        }
+        contract.setStatus(1);
         contract.setRemark(request.getRemark());
         contract.setUploaderId(uploaderId);
         if (contract.getStatus() >= 2) contract.setSignedTime(LocalDateTime.now());
@@ -113,9 +118,21 @@ public class EnrollmentContractService {
         }
         if (request != null) {
             if (request.getStatus() != null) {
-                int status = validateStatus(request.getStatus());
-                contract.setStatus(status);
-                if (status >= 2 && contract.getSignedTime() == null) {
+                int target = validateStatus(request.getStatus());
+                int current = contract.getStatus() == null ? 1 : contract.getStatus();
+                // INC-29：状态机单向流转，禁止回退/跳跃：
+                // 1待签署 → 2已签署 → 3已归档；2 → 4已终止（退费自动终止，也允许手工终止）。
+                // 3/4 为终态，任何变更一律拒绝；跨级（1→3/4）同样拒绝。
+                if (target != current) {
+                    boolean allowed = (current == 1 && target == 2)
+                            || (current == 2 && (target == 3 || target == 4));
+                    if (!allowed) {
+                        throw new BusinessException(409, "合同状态不允许从 " + statusText(current)
+                                + " 变更为 " + statusText(target));
+                    }
+                }
+                contract.setStatus(target);
+                if (target >= 2 && contract.getSignedTime() == null) {
                     contract.setSignedTime(LocalDateTime.now());
                 }
             }
@@ -130,6 +147,10 @@ public class EnrollmentContractService {
         EnrollmentContract contract = contractMapper.selectById(contractId);
         if (contract == null || !enrollmentId.equals(contract.getEnrollmentId())) {
             throw new BusinessException(404, "合同不存在");
+        }
+        // INC-29：已签署及之后的状态不允许物理删除（审计链与退费凭证依赖该合同）
+        if (contract.getStatus() != null && contract.getStatus() >= 2) {
+            throw new BusinessException(409, "已签署/已归档的合同不可删除，如需作废请改为「已终止」");
         }
         contractMapper.deleteById(contractId);
     }
@@ -158,9 +179,19 @@ public class EnrollmentContractService {
         if (Integer.valueOf(3).equals(status)) {
             throw new BusinessException(409, "合同已归档，无法重复签署");
         }
-        // 幂等：已记录签署人且已生成 PDF，直接返回
-        if (contract.getSignerId() != null && StringUtils.hasText(contract.getSignedPdfUrl())) {
-            return getWithDisplay(contract);
+        // INC-53：合同一旦被某位家长签署，就不能被另一位家长再签并覆盖签署人。
+        // 原幂等条件要求「签署人 + PDF 地址」同时非空，PDF 生成失败的中间态（status=2、signerId 有值、
+        // PDF 为空）会让第二位家长直接续签，把签署人/IP/时间全部改写成自己。
+        boolean resumeSameSigner = false;
+        if (Integer.valueOf(2).equals(status)) {
+            if (contract.getSignerId() != null && !contract.getSignerId().equals(parentUserId)) {
+                throw new BusinessException(409, "该合同已由其他家长签署，不能重复签署；如需变更请联系教务");
+            }
+            if (contract.getSignerId() != null && StringUtils.hasText(contract.getSignedPdfUrl())) {
+                return getWithDisplay(contract); // 幂等返回
+            }
+            // 同一签署人但 PDF 缺失：继续补生成，签署信息不覆盖
+            resumeSameSigner = contract.getSignerId() != null;
         }
 
         String signerName = request != null && StringUtils.hasText(request.getSignerName())
@@ -170,12 +201,17 @@ public class EnrollmentContractService {
                 : (StringUtils.hasText(contract.getContractVersion()) ? contract.getContractVersion() : "v1.0");
 
         contract.setStatus(2);
-        contract.setSignedTime(LocalDateTime.now());
-        contract.setSignerId(parentUserId);
-        contract.setSignerName(signerName);
-        contract.setSignIp(ip);
-        contract.setSignUserAgent(truncate(userAgent, 255));
-        contract.setContractVersion(version);
+        if (!resumeSameSigner) {
+            contract.setSignedTime(LocalDateTime.now());
+            contract.setSignerId(parentUserId);
+            contract.setSignerName(signerName);
+            contract.setSignIp(ip);
+            contract.setSignUserAgent(truncate(userAgent, 255));
+            contract.setContractVersion(version);
+        } else {
+            signerName = contract.getSignerName() != null ? contract.getSignerName() : signerName;
+            version = contract.getContractVersion() != null ? contract.getContractVersion() : version;
+        }
         contract.setSignedPdfUrl(null);
         contractMapper.updateById(contract);
 
@@ -253,10 +289,20 @@ public class EnrollmentContractService {
     }
 
     private int validateStatus(Integer status) {
-        if (status == null || status < 1 || status > 3) {
-            throw new BusinessException(400, "合同状态仅支持 1-待签署、2-已签署、3-已归档");
+        if (status == null || status < 1 || status > 4) {
+            throw new BusinessException(400, "合同状态仅支持 1-待签署、2-已签署、3-已归档、4-已终止");
         }
         return status;
+    }
+
+    private String statusText(int status) {
+        return switch (status) {
+            case 1 -> "待签署";
+            case 2 -> "已签署";
+            case 3 -> "已归档";
+            case 4 -> "已终止";
+            default -> "未知(" + status + ")";
+        };
     }
 
     private String resolveFileName(EnrollmentContractRequest request) {

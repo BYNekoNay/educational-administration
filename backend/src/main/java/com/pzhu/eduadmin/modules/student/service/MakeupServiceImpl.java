@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.pzhu.eduadmin.common.BusinessException;
 import com.pzhu.eduadmin.common.EntityNameResolver;
+import com.pzhu.eduadmin.common.TimeRules;
 import com.pzhu.eduadmin.modules.attendance.entity.Attendance;
 import com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest;
 import com.pzhu.eduadmin.modules.attendance.mapper.AttendanceMapper;
@@ -181,6 +182,9 @@ public class MakeupServiceImpl implements MakeupService {
         if (target.getLessonDate() == null || target.getLessonDate().isBefore(LocalDate.now())) {
             throw new BusinessException(409, "目标课次已过期，请选择未来课次");
         }
+        // A1：今天且已过开始时刻的目标课次同样拒绝（INC-60：原实现仅按日期校验，
+        // 今天已上完的课仍可被选为补课目标，形成"补到已上完课次"的口子）
+        TimeRules.assertNotPastStart(target.getLessonDate(), target.getStartTime(), "目标课次");
         ClassGroup targetClass = classGroupMapper.selectById(target.getClassId());
         if (targetClass == null || !courseId.equals(targetClass.getCourseId())) {
             throw new BusinessException(409, "目标课次与请假课程不属于同一课程，无法插班补课");
@@ -232,6 +236,35 @@ public class MakeupServiceImpl implements MakeupService {
         MakeupLesson makeup = requireMakeup(id);
         if (makeup.getStatus() == null || makeup.getStatus() != STATUS_PENDING) {
             throw new BusinessException(409, "仅待补课记录可标记完成");
+        }
+        // INC-57：补课完成前置校验——目标课次必须存在且已开始，学员必须仍在读。
+        // 原实现只做状态 CAS，可以给未来课次「预记到课」，也能给已退班学员记到课，
+        // 直接虚高到课率并产生幽灵考勤。
+        if (makeup.getTargetScheduleId() == null) {
+            throw new BusinessException(409, "补课未绑定目标课次，无法标记完成");
+        }
+        ScheduleLesson targetLesson = scheduleLessonMapper.selectById(makeup.getTargetScheduleId());
+        if (targetLesson == null) {
+            throw new BusinessException(404, "补课目标课次不存在，无法标记完成");
+        }
+        if (targetLesson.getLessonDate() != null && targetLesson.getLessonDate().isAfter(java.time.LocalDate.now())) {
+            throw new BusinessException(409, "目标课次尚未开始，不能标记补课完成");
+        }
+        // INC-60：只比日期会让"今天但已经上完/还没开始"的课次混过去。
+        // 今天的目标课次必须已经开始（有开始时间时按时间点判断），否则补课到课是预记的假到课。
+        if (targetLesson.getLessonDate() != null
+                && targetLesson.getLessonDate().isEqual(java.time.LocalDate.now())
+                && targetLesson.getStartTime() != null
+                && LocalDateTime.of(targetLesson.getLessonDate(), targetLesson.getStartTime())
+                        .isAfter(LocalDateTime.now())) {
+            throw new BusinessException(409, "目标课次今天 " + targetLesson.getStartTime()
+                    + " 才开始，尚未到上课时间，不能标记补课完成");
+        }
+        Long activeMembership = classStudentMapper.selectCount(new LambdaQueryWrapper<ClassStudent>()
+                .eq(ClassStudent::getStudentId, makeup.getStudentId())
+                .eq(ClassStudent::getStatus, 1));
+        if (activeMembership == null || activeMembership == 0) {
+            throw new BusinessException(409, "该学员已不在任何在读班级（可能已退班），无法完成补课");
         }
         // CAS 0→1
         int updated = makeupLessonMapper.update(null, new LambdaUpdateWrapper<MakeupLesson>()
@@ -286,6 +319,18 @@ public class MakeupServiceImpl implements MakeupService {
         makeup.setStatus(STATUS_PENDING);
         makeup.setCompletedAt(null);
         makeup.setCompletedBy(null);
+        // INC-41：撤销完成必须回滚补课写入的考勤，否则目标课次会永久留下一条「补课到课」，
+        // 到课率分子虚高，且重新完成时不会再次写入（被 existing 提前 return 掉）。
+        if (makeup.getTargetScheduleId() != null) {
+            Attendance makeupAttendance = attendanceMapper == null ? null
+                    : attendanceMapper.selectOne(new LambdaQueryWrapper<Attendance>()
+                    .eq(Attendance::getLessonId, makeup.getTargetScheduleId())
+                    .eq(Attendance::getStudentId, makeup.getStudentId()));
+            if (makeupAttendance != null && makeupAttendance.getRemark() != null
+                    && makeupAttendance.getRemark().startsWith("补课到课")) {
+                attendanceMapper.deleteById(makeupAttendance.getId());
+            }
+        }
         operationLogService.logStrict("学员管理",
                 "撤销补课完成（学员=" + nameResolver.getStudentName(makeup.getStudentId())
                         + "，补课id=" + id + "，已完成→待补课，原因=" + reason + "）",

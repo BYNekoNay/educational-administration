@@ -46,6 +46,21 @@ public interface StudentMapper extends BaseMapper<Student> {
             + "GROUP BY student_id</script>")
     List<Map<String, Object>> selectRemainingLessonsByStudentIds(@Param("ids") Collection<Long> ids);
 
+    /**
+     * 学员剩余课时按课程拆分（INC-52）：用于列表「剩余课时」列的 hover 明细。
+     * 口径与 {@link #selectRemainingLessonsByStudentIds} 完全一致（未过期账户 + 软删过滤），
+     * 保证明细求和 = 列表合计。
+     */
+    @Select("<script>SELECT a.student_id AS student_id, a.course_id AS course_id, "
+            + "COALESCE(c.name, CONCAT('课程#', a.course_id)) AS course_name, "
+            + "SUM(a.remaining_lessons) AS amount FROM lesson_account a "
+            + "LEFT JOIN course c ON c.id = a.course_id AND c.is_deleted = 0 "
+            + "WHERE a.is_deleted = 0 AND (a.expire_date IS NULL OR a.expire_date &gt;= CURDATE()) AND a.student_id IN "
+            + "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach> "
+            + "GROUP BY a.student_id, a.course_id, c.name "
+            + "ORDER BY a.student_id, a.course_id</script>")
+    List<Map<String, Object>> selectRemainingByCourse(@Param("ids") Collection<Long> ids);
+
     /** 学员欠费课时合计（attendance.arrear_lessons>0 按学员聚合） */
     @Select("<script>SELECT student_id, SUM(arrear_lessons) AS amount FROM attendance "
             + "WHERE is_deleted = 0 AND arrear_lessons &gt; 0 AND student_id IN "

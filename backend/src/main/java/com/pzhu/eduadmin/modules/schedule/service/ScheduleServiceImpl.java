@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.pzhu.eduadmin.common.BusinessException;
 import com.pzhu.eduadmin.common.CacheNames;
 import com.pzhu.eduadmin.common.QueryHelper;
+import com.pzhu.eduadmin.common.TimeRules;
 import com.pzhu.eduadmin.modules.attendance.entity.Attendance;
 import com.pzhu.eduadmin.modules.attendance.service.AttendanceService;
 import com.pzhu.eduadmin.modules.course.entity.ClassGroup;
@@ -27,6 +28,7 @@ import com.pzhu.eduadmin.modules.course.entity.ClassStudent;
 import com.pzhu.eduadmin.modules.course.mapper.ClassStudentMapper;
 import com.pzhu.eduadmin.modules.notification.entity.Notification;
 import com.pzhu.eduadmin.modules.notification.service.NotificationService;
+import com.pzhu.eduadmin.modules.notification.service.ParentNotifyService;
 import com.pzhu.eduadmin.modules.schedule.dto.QuickAdjustRequest;
 import com.pzhu.eduadmin.modules.statistics.service.OperationLogService;
 import com.pzhu.eduadmin.modules.student.entity.ParentStudent;
@@ -84,6 +86,10 @@ public class ScheduleServiceImpl implements ScheduleService {
     @Autowired
     private SubstituteExecutor substituteExecutor;
 
+    /** A4 家长通知聚合入口：纯单元测试（无 Spring 上下文）下为 null，调用处统一判空跳过。 */
+    @Autowired(required = false)
+    private ParentNotifyService parentNotifyService;
+
     /** 合同强约束（可选依赖，默认关闭；单测环境为 null 时跳过）。 */
     @Autowired(required = false)
     private com.pzhu.eduadmin.modules.enrollment.service.EnrollmentContractGuard contractGuard;
@@ -101,7 +107,7 @@ public class ScheduleServiceImpl implements ScheduleService {
             adjustRequestService = new AdjustRequestServiceImpl(
                     scheduleAdjustRequestMapper, scheduleLessonMapper, classGroupMapper, courseMapper,
                     periodMapper, userMapper, classroomMapper, attendanceService, operationLogService,
-                    scheduleConflictService, classroomService(), substituteExecutor);
+                    scheduleConflictService, classroomService(), substituteExecutor, parentNotifyService);
         }
         return adjustRequestService;
     }
@@ -284,6 +290,8 @@ public class ScheduleServiceImpl implements ScheduleService {
         if (!lesson.getEndTime().isAfter(lesson.getStartTime())) {
             throw new BusinessException(400, "结束时间必须晚于开始时间");
         }
+        // A1：新增课次不允许落在过去日期（允许补录今天，考勤可对今天课次提交）
+        TimeRules.assertNotPastDate(lesson.getLessonDate(), "上课日期");
         // 校验引用的教室存在（无外键约束，冲突检测对未知教室恒通过，会留下悬空引用）
         classroomService().validateClassroomExists(lesson.getClassroomId());
         validateTeacherAndClass(lesson.getTeacherId(), lesson.getClassId());
@@ -297,6 +305,8 @@ public class ScheduleServiceImpl implements ScheduleService {
         }
         scheduleLessonMapper.insert(lesson);
         notifyLessonTeacher(lesson, "SCHEDULE_CHANGE", "新增课次安排");
+        // A4：新增课次同步通知班级家长（afterCommit，失败不影响主流程）
+        notifyParents(() -> parentNotifyService.notifyLessonCreated(lesson));
         return lesson;
     }
 
@@ -418,6 +428,16 @@ public class ScheduleServiceImpl implements ScheduleService {
             }
         }
 
+        // A4：合并前快照排课要素，更新后比对，用于家长「课程调整」通知
+        ScheduleLesson before = new ScheduleLesson();
+        before.setId(existing.getId());
+        before.setLessonDate(existing.getLessonDate());
+        before.setStartTime(existing.getStartTime());
+        before.setEndTime(existing.getEndTime());
+        before.setTeacherId(existing.getTeacherId());
+        before.setClassroomId(existing.getClassroomId());
+        before.setClassId(existing.getClassId());
+
         if (hasAttendance) {
             // 已产生考勤的历史课次禁止改动排课要素：考勤冲销按课次当前 classId 定位账户，
             // 改班级/教师/时间会导致回冲串账或考勤与实际上课事实不一致。
@@ -470,6 +490,16 @@ public class ScheduleServiceImpl implements ScheduleService {
         scheduleLessonMapper.updateById(existing);
         ScheduleLesson updated = scheduleLessonMapper.selectById(lesson.getId());
         notifyLessonTeacher(updated, "SCHEDULE_CHANGE", "课次已更新");
+        // A4：排课要素（日期/时间/教室/教师/班级）确有变更才通知家长；仅改状态不打扰
+        boolean scheduleChanged = !java.util.Objects.equals(before.getLessonDate(), updated.getLessonDate())
+                || !java.util.Objects.equals(before.getStartTime(), updated.getStartTime())
+                || !java.util.Objects.equals(before.getEndTime(), updated.getEndTime())
+                || !java.util.Objects.equals(before.getTeacherId(), updated.getTeacherId())
+                || !java.util.Objects.equals(before.getClassroomId(), updated.getClassroomId())
+                || !java.util.Objects.equals(before.getClassId(), updated.getClassId());
+        if (scheduleChanged) {
+            notifyParents(() -> parentNotifyService.notifyLessonUpdated(before, updated));
+        }
         return updated;
     }
 
@@ -495,7 +525,9 @@ public class ScheduleServiceImpl implements ScheduleService {
         // 课次记录消失后 reverseDeductByLessonId 无从回冲，学员课时账户凭空少账且无流水。
         // 这里显式检查是否存在已扣课时的考勤，有则拒绝删除并引导走调课/取消流程。
         List<Attendance> lessonAttendances = attendanceService.getByLessonId(id);
-        if (lessonAttendances != null) {
+        if (lessonAttendances != null && !lessonAttendances.isEmpty()) {
+            // INC-16：原实现只拦「deductLessons>0」。补课到课（不扣课时）、请假、缺勤这几类考勤
+            // 扣减为 0，删课会把这些考勤记录连同到课率分子分母一起抹掉，且无法追溯。
             boolean hasDeduction = lessonAttendances.stream()
                     .anyMatch(a -> a.getDeductLessons() != null
                             && a.getDeductLessons().compareTo(BigDecimal.ZERO) > 0);
@@ -503,10 +535,14 @@ public class ScheduleServiceImpl implements ScheduleService {
                 throw new BusinessException(409,
                         "该课次已产生课时扣减，删除将导致课时无法回冲。请使用调课或取消功能");
             }
+            throw new BusinessException(409,
+                    "该课次已有考勤记录（" + lessonAttendances.size() + " 条），删除会丢失考勤与到课率数据。请使用调课或取消功能");
         }
         boolean deleted = scheduleLessonMapper.deleteById(id) > 0;
         if (deleted) {
             notifyLessonTeacher(lesson, "SCHEDULE_CHANGE", "课次已取消");
+            // A4：课次取消同步通知班级家长（afterCommit，失败不影响主流程）
+            notifyParents(() -> parentNotifyService.notifyLessonCancelled(lesson));
         }
         // 日志失败不应影响删除结果（删除已提交）
         try {
@@ -534,6 +570,16 @@ public class ScheduleServiceImpl implements ScheduleService {
             }
             if (!lesson.getEndTime().isAfter(lesson.getStartTime())) {
                 throw new BusinessException(400, "第 " + (idx + 1) + " 节课次结束时间必须晚于开始时间");
+            }
+            // A1：批量排课同样不允许落在过去日期
+            TimeRules.assertNotPastDate(lesson.getLessonDate(), "第 " + (idx + 1) + " 节上课日期");
+            // INC-30：批量排课/导入同样要过教师与班级主数据校验（原实现直接跳过，
+            // 可以把课排给已离职/已停用教师或已关闭班级）
+            try {
+                validateTeacherAndClass(lesson.getTeacherId(), lesson.getClassId());
+                classroomService().validateClassroomExists(lesson.getClassroomId());
+            } catch (BusinessException e) {
+                throw new BusinessException(e.getCode(), "第 " + (idx + 1) + " 节：" + e.getMessage());
             }
             // 教室容量校验（与单条创建同口径）
             validateClassroomCapacity(lesson.getClassId(), lesson.getClassroomId());
@@ -575,6 +621,28 @@ public class ScheduleServiceImpl implements ScheduleService {
             scheduleLessonMapper.insert(lesson);
             notifyLessonTeacher(lesson, "SCHEDULE_CHANGE", "新增课次安排");
         }
+        // A4：批量排课按班级各发一条汇总通知（逐条通知会刷屏），afterCommit 派发
+        if (parentNotifyService != null && !lessons.isEmpty()) {
+            java.util.Map<Long, java.time.LocalDate[]> rangeByClass = new java.util.HashMap<>();
+            for (ScheduleLesson lesson : lessons) {
+                if (lesson.getClassId() == null || lesson.getLessonDate() == null) {
+                    continue;
+                }
+                rangeByClass.computeIfAbsent(lesson.getClassId(),
+                        k -> new java.time.LocalDate[]{lesson.getLessonDate(), lesson.getLessonDate()});
+                java.time.LocalDate[] range = rangeByClass.get(lesson.getClassId());
+                if (lesson.getLessonDate().isBefore(range[0])) range[0] = lesson.getLessonDate();
+                if (lesson.getLessonDate().isAfter(range[1])) range[1] = lesson.getLessonDate();
+            }
+            for (java.util.Map.Entry<Long, java.time.LocalDate[]> entry : rangeByClass.entrySet()) {
+                final Long classId = entry.getKey();
+                final java.time.LocalDate from = entry.getValue()[0];
+                final java.time.LocalDate to = entry.getValue()[1];
+                final int count = (int) lessons.stream()
+                        .filter(l -> classId.equals(l.getClassId())).count();
+                notifyParents(() -> parentNotifyService.notifyLessonsBatchCreated(classId, from, to, count));
+            }
+        }
     }
 
     @Override
@@ -590,6 +658,8 @@ public class ScheduleServiceImpl implements ScheduleService {
         if (!request.getEndTime().isAfter(request.getStartTime())) {
             throw new BusinessException(400, "结束时间必须晚于开始时间");
         }
+        // A1：排课区间起点不允许早于今天（INC-36：智能排课原可整段落到过去）
+        TimeRules.assertNotPastDate(request.getStartDate(), "排课开始日期");
 
         ClassGroup classGroup = classGroupMapper.selectById(request.getClassId());
         if (classGroup == null) throw new BusinessException(404, "班级不存在");
@@ -811,9 +881,8 @@ public class ScheduleServiceImpl implements ScheduleService {
         if (!request.getEndTime().isAfter(request.getStartTime())) {
             throw new BusinessException(400, "结束时间必须晚于开始时间");
         }
-        if (request.getLessonDate().isBefore(today)) {
-            throw new BusinessException(400, "目标日期不能早于今天");
-        }
+        // A1：目标时刻粒度校验——过去日期拦，「今天但开始时刻已过」同样拦（INC-36）
+        TimeRules.assertNotPastStart(request.getLessonDate(), request.getStartTime(), "目标日期");
         // 教室存在且启用（无物理外键，历史/停用教室需显式拦截）
         classroomService().validateClassroomExists(lesson.getClassroomId());
         // 拖拽调课沿用原教室，但班级人数可能已增加，仍需容量校验
@@ -969,6 +1038,17 @@ public class ScheduleServiceImpl implements ScheduleService {
                 // 通知失败不影响主业务
             }
         }
+    }
+
+    /**
+     * A4 家长通知统一派发口：parentNotifyService 未注入（纯单测）时直接跳过，
+     * 派发时机复用 {@link #runAfterCommit}（事务内延迟到提交后，避免幽灵通知）。
+     */
+    private void notifyParents(Runnable task) {
+        if (parentNotifyService == null) {
+            return;
+        }
+        runAfterCommit(task);
     }
 
     /** 判断两个课次是否在同一天且时间段有重叠（复用 ScheduleConflictServiceImpl 的重叠公式） */

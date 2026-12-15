@@ -103,11 +103,31 @@ public class ScheduleImportService {
         if (teacher == null) {
             throw new IllegalArgumentException("教师(id=" + teacherId + ")不存在");
         }
+        // INC-30：导入同样要校验教师角色/启用状态/离职日期，不能把课排给已离职或非教师账号
+        if (!"TEACHER".equals(teacher.getRoleCode())) {
+            throw new IllegalArgumentException("用户(id=" + teacherId + ")不是教师");
+        }
+        if (!Integer.valueOf(1).equals(teacher.getStatus())) {
+            throw new IllegalArgumentException("教师(id=" + teacherId + ")已停用");
+        }
+        if (teacher.getLeaveDate() != null && !teacher.getLeaveDate().isAfter(LocalDate.now())) {
+            throw new IllegalArgumentException("教师(id=" + teacherId + ")已离职，不能排课");
+        }
         Long classroomId = classroomIdStr.isEmpty() ? null : requireId(classroomIdStr, "教室ID");
         if (classroomId != null) {
             Classroom room = classroomMapper.selectById(classroomId);
             if (room == null) {
                 throw new IllegalArgumentException("教室(id=" + classroomId + ")不存在");
+            }
+            // INC-30：停用教室不允许被导入排课
+            if (room.getStatus() != null && !Integer.valueOf(1).equals(room.getStatus())) {
+                throw new IllegalArgumentException("教室「" + room.getName() + "」已停用，不能排课");
+            }
+            // 教室容量必须容纳班级上限
+            if (group.getMaxStudentCount() != null && room.getCapacity() != null
+                    && room.getCapacity() < group.getMaxStudentCount()) {
+                throw new IllegalArgumentException(String.format("教室容量不足：%s 可容纳 %d 人，班级上限 %d 人",
+                        room.getName(), room.getCapacity(), group.getMaxStudentCount()));
             }
         }
 
@@ -128,6 +148,7 @@ public class ScheduleImportService {
         if (!end.isAfter(start)) {
             throw new IllegalArgumentException("结束时间(" + endStr + ")必须晚于开始时间(" + startStr + ")");
         }
+        // 说明：导入允许历史日期（用于补录/迁移历史课表），过去日期拦截只作用于新增/批量排课入口。
 
         ScheduleLesson lesson = new ScheduleLesson();
         lesson.setClassId(classId);

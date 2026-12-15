@@ -65,6 +65,15 @@ public class StudentServiceImpl implements StudentService {
     private final com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper scheduleLessonMapper;
     private final com.pzhu.eduadmin.modules.finance.mapper.LessonAccountMapper lessonAccountMapper;
 
+    /**
+     * 退班收尾用（INC-57）。刻意用非 final + required=false：
+     * StudentLifecycleTest 等处手工 new 本类并按构造器顺序传参，加 final 字段会直接编译失败。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.student.mapper.MakeupLessonMapper makeupLessonMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.attendance.mapper.LeaveRequestMapper leaveRequestMapper;
+
     private static final Map<String, SFunction<Student, ?>> STUDENT_SORT_MAP = Map.of(
             "id", Student::getId,
             "name", Student::getName,
@@ -153,6 +162,20 @@ public class StudentServiceImpl implements StudentService {
             return;
         }
         Map<Long, BigDecimal> remainingMap = toDecimalMap(studentMapper.selectRemainingLessonsByStudentIds(studentIds));
+        // INC-52：剩余课时按课程拆分（明细求和 = 合计），供列表 hover 查看不同课程各剩多少
+        Map<Long, List<Map<String, Object>>> remainingByCourseMap = new HashMap<>();
+        List<Map<String, Object>> byCourseRows = studentMapper.selectRemainingByCourse(studentIds);
+        for (Map<String, Object> row : byCourseRows == null ? List.<Map<String, Object>>of() : byCourseRows) {
+            Long studentId = toLong(row.get("student_id"));
+            if (studentId == null) {
+                continue;
+            }
+            Map<String, Object> item = new java.util.LinkedHashMap<>();
+            item.put("courseId", toLong(row.get("course_id")));
+            item.put("courseName", row.get("course_name"));
+            item.put("amount", toDecimal(row.get("amount")));
+            remainingByCourseMap.computeIfAbsent(studentId, k -> new java.util.ArrayList<>()).add(item);
+        }
         Map<Long, BigDecimal> arrearsMap = toDecimalMap(studentMapper.selectArrearsByStudentIds(studentIds));
         Map<Long, String> lastLessonMap = new HashMap<>();
         for (Map<String, Object> row : studentMapper.selectLastLessonDatesByStudentIds(studentIds)) {
@@ -171,6 +194,7 @@ public class StudentServiceImpl implements StudentService {
         }
         for (Student student : records) {
             student.setRemainingLessons(remainingMap.getOrDefault(student.getId(), BigDecimal.ZERO));
+            student.setRemainingByCourse(remainingByCourseMap.getOrDefault(student.getId(), List.of()));
             student.setArrears(arrearsMap.getOrDefault(student.getId(), BigDecimal.ZERO));
             student.setLastLessonDate(lastLessonMap.get(student.getId()));
             student.setContractStatus(contractStatusMap.getOrDefault(student.getId(), "NONE"));
@@ -592,6 +616,9 @@ public class StudentServiceImpl implements StudentService {
         if (existingTarget != null) {
             existingTarget.setStatus(1);
             existingTarget.setJoinTime(LocalDateTime.now());
+            // INC-20：转回曾退出的班级必须清空离班时间，否则 leaveTime < joinTime 的脏区间
+            // 会让「当时是否在班」回溯、流失统计与退费口径全部错位
+            existingTarget.setLeaveTime(null);
             classStudentMapper.updateById(existingTarget);
         } else {
             ClassStudent newRecord = new ClassStudent();
@@ -631,7 +658,11 @@ public class StudentServiceImpl implements StudentService {
                         .orderByAsc(com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson::getLessonDate)
                         .orderByAsc(com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson::getStartTime));
         for (com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson lesson : upcomingLessons) {
-            checkStudentScheduleConflict(studentId, sourceRecord.getClassId(),
+            // INC-01：排除项必须是「目标班」而不是「源班」。
+            // 此时目标班在班记录已插入（status=1），学员活跃班级集合里已含目标班；
+            // 若仍排除源班（它已置 status=2 自然不在集合内），就会拿目标班自己的课次
+            // 和学员自己比出冲突，导致任何有未来课次的目标班都转不进去。
+            checkStudentScheduleConflict(studentId, targetClassId,
                     lesson.getLessonDate(), lesson.getStartTime(), lesson.getEndTime());
         }
 
@@ -684,6 +715,26 @@ public class StudentServiceImpl implements StudentService {
         student.setStatus(4);
         studentMapper.updateById(student);
 
+        // INC-57：退班必须收尾在途补课与请假。
+        // 原实现只改状态，退班学员的待补课/待审批请假仍然有效，仍可被「补课完成」记到课、
+        // 被「请假审批通过」写入请假考勤，直接把到课率与考勤数据带偏。
+        if (makeupLessonMapper != null) {
+            makeupLessonMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<
+                    com.pzhu.eduadmin.modules.student.entity.MakeupLesson>()
+                    .eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getStudentId, studentId)
+                    .eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getStatus, 0)
+                    .set(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getStatus, 2));
+        }
+        if (leaveRequestMapper != null) {
+            leaveRequestMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<
+                    com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest>()
+                    .eq(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getStudentId, studentId)
+                    .eq(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getStatus, 1)
+                    .set(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getStatus, 4)
+                    .set(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getAuditRemark,
+                            "学员退班，系统自动撤回"));
+        }
+
         // 退班后同步将关联的报名记录状态更新为 6（已退班/终止），
         // 避免报名记录仍显示为有效状态（待审核/待缴费/已完成）。
         // 仅更新非终态记录，已处于终态（4=已拒绝, 5=已失效, 6=已退班）的不重复处理。
@@ -699,7 +750,7 @@ public class StudentServiceImpl implements StudentService {
                 new LambdaQueryWrapper<PaymentRecord>()
                         .eq(PaymentRecord::getStudentId, studentId)
                         .isNotNull(PaymentRecord::getEnrollmentId)
-                        .and(w -> w.eq(PaymentRecord::getStatus, 1).or().isNull(PaymentRecord::getStatus)));
+                        .and(com.pzhu.eduadmin.common.QueryConditions.validPayment()));
 
         // 按 enrollmentId 去重（同一报名可能有多笔缴费，只需一张退费单）
         Set<Long> paidEnrollmentIds = allPayments.stream()

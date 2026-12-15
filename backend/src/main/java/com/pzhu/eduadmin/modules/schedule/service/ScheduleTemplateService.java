@@ -156,6 +156,9 @@ public class ScheduleTemplateService {
         if (end.isBefore(start)) {
             throw new BusinessException(400, "结束日期不能早于开始日期");
         }
+        // A1：生成区间起点不允许早于今天（逐条 createLesson 也会拦，但前置给出明确错误，
+        // 避免整段过去区间被逐条记为 skipped/冲突却返回"成功"）
+        com.pzhu.eduadmin.common.TimeRules.assertNotPastDate(start, "生成开始日期");
         long days = ChronoUnit.DAYS.between(start, end) + 1;
         if (days > MAX_RANGE_DAYS) {
             throw new BusinessException(400, "单次最多生成 " + MAX_RANGE_DAYS + " 天的课次，请缩短日期范围");

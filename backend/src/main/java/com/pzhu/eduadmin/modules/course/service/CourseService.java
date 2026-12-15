@@ -38,6 +38,16 @@ public interface CourseService {
     Page<ClassGroup> pageClassGroups(int pageNum, int pageSize, String keyword,
                                      Long courseId, Long teacherId, Integer status);
 
+    /**
+     * 班级分页（INC-59：支持白名单排序）。
+     *
+     * @param sortField 可选：className/maxStudentCount/startDate/status/createTime，其它值忽略
+     * @param sortOrder 可选：asc/desc，默认 desc（按 id 倒序）
+     */
+    Page<ClassGroup> pageClassGroups(int pageNum, int pageSize, String keyword,
+                                     Long courseId, Long teacherId, Integer status,
+                                     String sortField, String sortOrder);
+
     ClassGroup getClassGroupById(Long id);
 
     ClassGroup createClassGroup(ClassGroup classGroup);

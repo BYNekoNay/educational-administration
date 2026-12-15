@@ -114,6 +114,16 @@ public class CourseServiceImpl implements CourseService {
             }
         }
         // 白名单更新：仅允许修改 name、price、totalLessons、status
+        // INC-13：无缴费记录时也必须拦住 0/负数，否则可把价格改 0 后低价报名、把课时改负数
+        if (course.getPrice() != null && course.getPrice().compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException(400, "课程价格必须大于0");
+        }
+        if (course.getTotalLessons() != null && course.getTotalLessons() <= 0) {
+            throw new BusinessException(400, "课时总数必须大于0");
+        }
+        if (course.getName() != null && course.getName().isBlank()) {
+            throw new BusinessException(400, "课程名称不能为空");
+        }
         if (course.getName() != null) existing.setName(course.getName());
         if (course.getCategory() != null) existing.setCategory(course.getCategory());
         if (course.getPrice() != null) existing.setPrice(course.getPrice());
@@ -163,6 +173,13 @@ public class CourseServiceImpl implements CourseService {
     @Override
     public Page<ClassGroup> pageClassGroups(int pageNum, int pageSize, String keyword,
                                             Long courseId, Long teacherId, Integer status) {
+        return pageClassGroups(pageNum, pageSize, keyword, courseId, teacherId, status, null, null);
+    }
+
+    @Override
+    public Page<ClassGroup> pageClassGroups(int pageNum, int pageSize, String keyword,
+                                            Long courseId, Long teacherId, Integer status,
+                                            String sortField, String sortOrder) {
         LambdaQueryWrapper<ClassGroup> wrapper = new LambdaQueryWrapper<>();
         if (keyword != null && !keyword.isBlank()) {
             wrapper.like(ClassGroup::getClassName, keyword.trim());
@@ -176,7 +193,18 @@ public class CourseServiceImpl implements CourseService {
         if (status != null) {
             wrapper.eq(ClassGroup::getStatus, status);
         }
-        wrapper.orderByDesc(ClassGroup::getId);
+        // INC-59：班级列表支持白名单排序（此前 sortField 被丢弃，表头排序箭头是假的）
+        boolean asc = "asc".equalsIgnoreCase(sortOrder);
+        String field = sortField == null ? "" : sortField;
+        switch (field) {
+            case "className" -> wrapper.orderBy(true, asc, ClassGroup::getClassName);
+            case "maxStudentCount" -> wrapper.orderBy(true, asc, ClassGroup::getMaxStudentCount);
+            case "startDate" -> wrapper.orderBy(true, asc, ClassGroup::getStartDate);
+            case "status" -> wrapper.orderBy(true, asc, ClassGroup::getStatus);
+            case "createTime" -> wrapper.orderBy(true, asc, ClassGroup::getCreateTime);
+            // id 及未知字段：老行为，按 id 倒序（新建的班在前）
+            default -> wrapper.orderByDesc(ClassGroup::getId);
+        }
 
         Page<ClassGroup> page = classGroupMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
         enrichClassGroupNames(page.getRecords());
@@ -402,6 +430,22 @@ public class CourseServiceImpl implements CourseService {
         if (futureLessonCount > 0) {
             throw new BusinessException(409, "该班级存在未来的排课记录，无法删除");
         }
+        // INC-38：只查在班学员和未来课次不够——
+        // ① 历史课次一旦失去班级引用，考勤/课消/统计页的班级维度会全部变空；
+        // ② enrollment.class_id 仍指向该班的有效报名会变成悬空引用，缴费/改班/退费都会 404。
+        Long anyLessonCount = scheduleLessonMapper.selectCount(
+                new LambdaQueryWrapper<ScheduleLesson>().eq(ScheduleLesson::getClassId, id));
+        if (anyLessonCount > 0) {
+            throw new BusinessException(409, "该班级存在历史课次记录（" + anyLessonCount
+                    + " 节），为保留考勤与课消台账，请改为「结班」而不是删除");
+        }
+        Long activeEnrollmentCount = enrollmentMapper.selectCount(new LambdaQueryWrapper<Enrollment>()
+                .eq(Enrollment::getClassId, id)
+                .in(Enrollment::getStatus, 1, 2, 3));
+        if (activeEnrollmentCount > 0) {
+            throw new BusinessException(409, "该班级仍有 " + activeEnrollmentCount
+                    + " 条报名记录指向它，请先处理报名（退班/改班）再删除");
+        }
         ClassGroup classGroup = classGroupMapper.selectById(id);
         if (classGroup == null) {
             throw new BusinessException(404, "班级不存在");
@@ -463,6 +507,10 @@ public class CourseServiceImpl implements CourseService {
         if (classGroup == null) {
             throw new BusinessException(404, "班级不存在");
         }
+        // INC-04：只能往「开班中」的班级加人。已结课/已关闭班级在班记录会污染统计与考勤。
+        if (classGroup.getStatus() != null && classGroup.getStatus() != 1) {
+            throw new BusinessException(409, "该班级非开班状态（可能已结课或已关闭），无法加入学员");
+        }
         // 校验学员存在，防止插入引用不存在学员的孤立 ClassStudent 记录
         if (classStudent.getStudentId() == null) {
             throw new BusinessException(400, "学员ID不能为空");
@@ -485,6 +533,54 @@ public class CourseServiceImpl implements CourseService {
                 .eq(ClassStudent::getStatus, 1));
         if (existCount > 0) {
             throw new BusinessException(409, "该学员已在此班级中");
+        }
+        // INC-04：禁止同一课程同时在读两个班（会重复点名、课时双扣、到课率分母翻倍）。
+        // 转班请走 StudentService.transferStudent，移除请走 removeStudentFromClass。
+        List<Long> sameCourseClassIds = classGroupMapper.selectList(
+                        new LambdaQueryWrapper<ClassGroup>()
+                                .eq(ClassGroup::getCourseId, classGroup.getCourseId()))
+                .stream().map(ClassGroup::getId).toList();
+        if (!sameCourseClassIds.isEmpty()) {
+            Long otherActive = classStudentMapper.selectCount(new LambdaQueryWrapper<ClassStudent>()
+                    .eq(ClassStudent::getStudentId, classStudent.getStudentId())
+                    .in(ClassStudent::getClassId, sameCourseClassIds)
+                    .eq(ClassStudent::getStatus, 1));
+            if (otherActive != null && otherActive > 0) {
+                throw new BusinessException(409, "该学员已在本课程的其他班级在读，请先转班或退出后再加入");
+            }
+        }
+        // INC-04：加入前做学员课表冲突预检（目标班未来课次 vs 学员其他在读班级课次）。
+        // 原实现只校验容量与报名，学员可在同一时段被塞进两个班。
+        List<ScheduleLesson> targetUpcoming = scheduleLessonMapper.selectList(
+                new LambdaQueryWrapper<ScheduleLesson>()
+                        .eq(ScheduleLesson::getClassId, classStudent.getClassId())
+                        .eq(ScheduleLesson::getStatus, 1)
+                        .ge(ScheduleLesson::getLessonDate, LocalDate.now()));
+        if (!targetUpcoming.isEmpty()) {
+            List<Long> otherClassIds = classStudentMapper.selectList(new LambdaQueryWrapper<ClassStudent>()
+                            .eq(ClassStudent::getStudentId, classStudent.getStudentId())
+                            .eq(ClassStudent::getStatus, 1))
+                    .stream().map(ClassStudent::getClassId)
+                    .filter(id -> !id.equals(classStudent.getClassId()))
+                    .toList();
+            if (!otherClassIds.isEmpty()) {
+                for (ScheduleLesson candidate : targetUpcoming) {
+                    if (candidate.getStartTime() == null || candidate.getEndTime() == null) {
+                        continue;
+                    }
+                    Long clash = scheduleLessonMapper.selectCount(new LambdaQueryWrapper<ScheduleLesson>()
+                            .in(ScheduleLesson::getClassId, otherClassIds)
+                            .eq(ScheduleLesson::getLessonDate, candidate.getLessonDate())
+                            .eq(ScheduleLesson::getStatus, 1)
+                            .lt(ScheduleLesson::getStartTime, candidate.getEndTime())
+                            .gt(ScheduleLesson::getEndTime, candidate.getStartTime()));
+                    if (clash != null && clash > 0) {
+                        throw new BusinessException(409, String.format(
+                                "该学员 %s %s-%s 在其他班级已有课次，无法加入本班",
+                                candidate.getLessonDate(), candidate.getStartTime(), candidate.getEndTime()));
+                    }
+                }
+            }
         }
         // 校验班级容量上限（仅统计活跃学员）
         Long currentCount = classStudentMapper.selectCount(
@@ -533,6 +629,25 @@ public class CourseServiceImpl implements CourseService {
                         : "班级已满（容量" + maxCount + "），无法加入更多学员");
             }
         }
+        // INC-17：加人口径与移出口径对齐。移除时按 enrollment.class_id 精确匹配报名，
+        // 而历史上手工加人不会回写 enrollment.class_id（仍为 null），退出后报名会一直挂在"已缴费"。
+        // 入班成功后把该学员本课程尚未绑定班级的已缴费报名归位到本班。
+        if (inserted) {
+            // 用字符串列名的 UpdateWrapper（不用 lambda）：本方法在大量单测里以纯 Mock 运行，
+            // 那些用例未初始化 Enrollment/Student 的 TableInfo，lambda 列解析会直接抛异常。
+            enrollmentMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Enrollment>()
+                    .eq("student_id", classStudent.getStudentId())
+                    .eq("course_id", classGroup.getCourseId())
+                    .eq("status", 3)
+                    .isNull("class_id")
+                    .set("class_id", classStudent.getClassId()));
+            // INC-42：退班后再入班，学员状态必须回到在读，否则列表与统计里仍是"已退班"
+            studentMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<
+                    com.pzhu.eduadmin.modules.student.entity.Student>()
+                    .eq("id", classStudent.getStudentId())
+                    .eq("status", 4)
+                    .set("status", 1));
+        }
         return inserted;
     }
 
@@ -560,6 +675,19 @@ public class CourseServiceImpl implements CourseService {
                     .eq(Enrollment::getStudentId, studentId)
                     .eq(Enrollment::getClassId, classId)
                     .eq(Enrollment::getStatus, 3));
+            // INC-17 兜底：报名未回写 class_id（历史手工加人）时按「学员 + 本班所属课程」兜底匹配，
+            // 否则退出后报名永远停留在已缴费，退费/统计都会失真。
+            if (enrollments.isEmpty()) {
+                ClassGroup removingClass = classGroupMapper.selectById(classId);
+                if (removingClass != null && removingClass.getCourseId() != null) {
+                    enrollments = enrollmentMapper.selectList(new LambdaQueryWrapper<Enrollment>()
+                            .eq(Enrollment::getStudentId, studentId)
+                            .eq(Enrollment::getCourseId, removingClass.getCourseId())
+                            .eq(Enrollment::getStatus, 3)
+                            .and(w -> w.isNull(Enrollment::getClassId)
+                                    .or().eq(Enrollment::getClassId, classId)));
+                }
+            }
             List<Long> enrollmentIds = enrollments.stream().map(Enrollment::getId).toList();
             if (!enrollmentIds.isEmpty()) {
                 enrollmentMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Enrollment>()
@@ -575,7 +703,7 @@ public class CourseServiceImpl implements CourseService {
                     List<PaymentRecord> validPayments = paymentRecordMapper.selectList(
                             new LambdaQueryWrapper<PaymentRecord>()
                                     .eq(PaymentRecord::getEnrollmentId, enrollment.getId())
-                                    .and(w -> w.eq(PaymentRecord::getStatus, 1).or().isNull(PaymentRecord::getStatus)));
+                                    .and(com.pzhu.eduadmin.common.QueryConditions.validPayment()));
                     if (validPayments.isEmpty()) continue;
                     RefundRecord refund = new RefundRecord();
                     refund.setStudentId(studentId);

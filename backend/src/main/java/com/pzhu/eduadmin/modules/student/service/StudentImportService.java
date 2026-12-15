@@ -100,10 +100,14 @@ public class StudentImportService {
         if (!phone.matches("1\\d{10}")) {
             throw new IllegalArgumentException("联系手机号应为 11 位数字（1 开头），实际为「" + phone + "」");
         }
+        // INC-34：手机号是「家长联系电话」，兄弟姐妹共用同一个号是普遍情况，不能当唯一键。
+        // 真正的重复档案应按「姓名 + 联系手机号」判定，否则同一家长的第二个孩子永远导不进来。
         Long duplicated = studentMapper.selectCount(new LambdaQueryWrapper<Student>()
-                .eq(Student::getContactPhone, phone));
+                .eq(Student::getContactPhone, phone)
+                .eq(Student::getName, name));
         if (duplicated != null && duplicated > 0) {
-            throw new IllegalArgumentException("联系手机号「" + phone + "」已存在学员档案，请勿重复导入");
+            throw new IllegalArgumentException("学员「" + name + "」（联系手机号 " + phone
+                    + "）已存在档案，请勿重复导入；同手机号的其他孩子请换用不同姓名行");
         }
 
         Student student = new Student();

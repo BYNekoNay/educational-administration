@@ -193,6 +193,10 @@ public class ParentController {
         record.setBonusLessons(quote.getBonusLessons());
         record.setUnitPrice(quote.getUnitPrice());
         record.setPayType(2);  // 2-模拟支付
+        // INC-06：一次报名的待缴费只允许成交一笔。用「报名ID」派生固定业务流水号，
+        // 双击/连点/网络重试落到 createPayment 的 bizNo 幂等分支（uk_payment_biz_no 兜底），
+        // 不会再插出第二笔缴费把课时和营收翻倍。
+        record.setBizNo("PARENT-PAY-" + enrollmentId);
         record.setPayTime(LocalDateTime.now());
         record.setOperatorId(loginUser.getUserId());
         record.setOperatorRole("PARENT");

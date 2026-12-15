@@ -5,8 +5,10 @@ import com.pzhu.eduadmin.modules.course.entity.ClassStudent;
 import com.pzhu.eduadmin.modules.course.mapper.ClassStudentMapper;
 import com.pzhu.eduadmin.modules.schedule.entity.RoomBooking;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
+import com.pzhu.eduadmin.modules.schedule.entity.TeacherLeave;
 import com.pzhu.eduadmin.modules.schedule.mapper.RoomBookingMapper;
 import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
+import com.pzhu.eduadmin.modules.schedule.mapper.TeacherLeaveMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -25,6 +27,7 @@ public class ScheduleConflictServiceImpl implements ScheduleConflictService {
     private final ScheduleLessonMapper scheduleLessonMapper;
     private final RoomBookingMapper roomBookingMapper;
     private final ClassStudentMapper classStudentMapper;
+    private final TeacherLeaveMapper teacherLeaveMapper;
 
     @Override
     public List<String> checkConflict(ScheduleLesson lesson) {
@@ -66,6 +69,22 @@ public class ScheduleConflictServiceImpl implements ScheduleConflictService {
             if (lesson.getClassId() != null && lesson.getClassId().equals(existing.getClassId())) {
                 conflicts.add(String.format("班级冲突：班级(id=%d) %s %s-%s 已有课次(id=%d)",
                         existing.getClassId(), existing.getLessonDate(), existing.getStartTime(), existing.getEndTime(), existing.getId()));
+            }
+        }
+
+        // 3.5 教师请假冲突（INC-03）：请假期间该教师不能被排课/安排代课，
+        // 原实现只看已有课次，教师请假后仍可排课，产生「请假人还要上课」的死单。
+        if (lesson.getTeacherId() != null && teacherLeaveMapper != null) {
+            List<TeacherLeave> activeLeaves = teacherLeaveMapper.selectList(
+                    new LambdaQueryWrapper<TeacherLeave>()
+                            .eq(TeacherLeave::getTeacherId, lesson.getTeacherId())
+                            // 1=待审核 2=全部已安排 4=部分已安排；3=已驳回 5=已关闭 不拦
+                            .in(TeacherLeave::getStatus, 1, 2, 4)
+                            .le(TeacherLeave::getStartDate, lesson.getLessonDate())
+                            .ge(TeacherLeave::getEndDate, lesson.getLessonDate()));
+            for (TeacherLeave leave : activeLeaves) {
+                conflicts.add(String.format("教师请假冲突：该教师 %s 至 %s 请假中(id=%d)，请改派教师或调整日期",
+                        leave.getStartDate(), leave.getEndDate(), leave.getId()));
             }
         }
 

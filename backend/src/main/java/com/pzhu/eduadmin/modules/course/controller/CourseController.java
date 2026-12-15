@@ -73,7 +73,7 @@ public class CourseController {
             @org.springframework.web.bind.annotation.RequestParam(required = false) Integer status) {
         return Result.success(PageResult.of(courseService.pageClassGroups(
                 (int) query.getPageNum(), (int) query.getPageSize(), query.getKeyword(),
-                courseId, teacherId, status)));
+                courseId, teacherId, status, query.getSortField(), query.getSortOrder())));
     }
 
     @GetMapping("/classes/{id}")

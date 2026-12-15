@@ -330,15 +330,9 @@ public class AttendanceServiceImpl implements AttendanceService {
         // 1.1 教师角色校验课次归属（行级数据隔离）
         checkTeacherLessonOwnership(lesson);
 
-        // 1.2 校验学员是否在该班级报名（status=1 表示活跃报名）
-        Long enrollmentCount = classStudentMapper.selectCount(
-                new LambdaQueryWrapper<ClassStudent>()
-                        .eq(ClassStudent::getClassId, lesson.getClassId())
-                        .eq(ClassStudent::getStudentId, attendance.getStudentId())
-                        .eq(ClassStudent::getStatus, 1));
-        if (enrollmentCount == 0) {
-            throw new BusinessException(409, "该学员未在此班级报名，无法考勤");
-        }
+        // 1.2 校验学员是否在该班级报名（status=1 表示活跃报名）——A5 公共件统一口径
+        com.pzhu.eduadmin.common.ClassMembership.assertInClass(classStudentMapper,
+                attendance.getStudentId(), lesson.getClassId(), "该学员未在此班级报名，无法考勤");
 
         // 1.3 合同强约束：开启后未签署报名合同不允许记到课/上课
         if (contractGuard != null) {
@@ -353,12 +347,16 @@ public class AttendanceServiceImpl implements AttendanceService {
                 new LambdaQueryWrapper<Attendance>()
                         .eq(Attendance::getLessonId, attendance.getLessonId())
                         .eq(Attendance::getStudentId, attendance.getStudentId()));
-        // 服务端强制扣减口径：到课(1)/迟到(2)均扣 1 课时，请假(3)/缺勤(4)不扣。
-        // 不采信客户端提交的 deductLessons——两端历史提交值不一致（管理端 1 / 教师端 0.5），
-        // 且客户端可任意指定扣减值属审计风险；口径以服务端为准
+        // 服务端强制扣减口径：到课(1)/迟到(2)按课次课节数（periodCount，80 分钟课=2 节）扣减，
+        // 请假(3)/缺勤(4)不扣。不采信客户端提交的 deductLessons——两端历史提交值不一致
+        // （管理端 1 / 教师端 0.5），且客户端可任意指定扣减值属审计风险；口径以服务端为准。
+        // periodCount 缺失（历史课次/单测构造）按 1 节兜底，与 PeriodService.migrateExistingLessons
+        // 的 ceil(时长/40) 口径一致；课消（lesson_flow 汇总）随实际扣减自动跟随，回冲按存量对称。
+        int deductPeriods = lesson.getPeriodCount() != null && lesson.getPeriodCount() > 0
+                ? lesson.getPeriodCount() : 1;
         attendance.setDeductLessons(
                 (attendance.getStatus() == 1 || attendance.getStatus() == 2)
-                        ? BigDecimal.ONE : BigDecimal.ZERO);
+                        ? BigDecimal.valueOf(deductPeriods) : BigDecimal.ZERO);
 
         if (existing != null) {
             // 保护请假记录：已有请假审批（status=3, deductLessons=0），不允许覆盖为到课/迟到
@@ -366,6 +364,12 @@ public class AttendanceServiceImpl implements AttendanceService {
                     existing.getDeductLessons() != null ? existing.getDeductLessons() : BigDecimal.ZERO) == 0
                     && (attendance.getStatus() == 1 || attendance.getStatus() == 2)) {
                 throw new BusinessException(409, "该学员已通过请假审批，不可覆盖为到课/迟到；请先撤销请假审批");
+            }
+            // INC-33：已批准请假也不能被改成「缺勤」——缺勤会进到课率分母/欠费口径，
+            // 等于绕过审批把合法请假变成旷课。必须先在请假管理里撤销审批再重记。
+            if (existing.getStatus() == 3 && Integer.valueOf(4).equals(attendance.getStatus())
+                    && hasApprovedLeave(attendance.getStudentId(), lesson)) {
+                throw new BusinessException(409, "该学员已通过请假审批，不可覆盖为缺勤；请先撤销请假审批");
             }
             Integer oldStatus = existing.getStatus();
             reverseDeduct(existing);
@@ -402,6 +406,12 @@ public class AttendanceServiceImpl implements AttendanceService {
                         && BigDecimal.ZERO.compareTo(conflicted.getDeductLessons() != null ? conflicted.getDeductLessons() : BigDecimal.ZERO) == 0
                         && (attendance.getStatus() == 1 || attendance.getStatus() == 2)) {
                     throw new BusinessException(409, "该学员已通过请假审批，不可覆盖为到课/迟到；请先撤销请假审批");
+                }
+                // INC-33：并发分支同样禁止把已批请假改成缺勤
+                if (Integer.valueOf(3).equals(conflicted.getStatus())
+                        && Integer.valueOf(4).equals(attendance.getStatus())
+                        && hasApprovedLeave(attendance.getStudentId(), lesson)) {
+                    throw new BusinessException(409, "该学员已通过请假审批，不可覆盖为缺勤；请先撤销请假审批");
                 }
                 reverseDeduct(conflicted);
                 conflicted.setStatus(attendance.getStatus());
@@ -697,6 +707,27 @@ public class AttendanceServiceImpl implements AttendanceService {
     }
 
     // ===== 私有方法 =====
+
+    /**
+     * 该学员在该课次上是否存在「已通过」的请假（INC-33）。
+     * 优先按 scheduleId 精确匹配，历史无 scheduleId 的请假退回按日期匹配。
+     */
+    private boolean hasApprovedLeave(Long studentId, ScheduleLesson lesson) {
+        if (studentId == null || lesson == null) {
+            return false;
+        }
+        Long count = leaveRequestMapper.selectCount(new LambdaQueryWrapper<LeaveRequest>()
+                .eq(LeaveRequest::getStudentId, studentId)
+                .eq(LeaveRequest::getStatus, 2)
+                .and(w -> {
+                    w.eq(LeaveRequest::getScheduleId, lesson.getId());
+                    if (lesson.getLessonDate() != null) {
+                        w.or(o -> o.isNull(LeaveRequest::getScheduleId)
+                                .eq(LeaveRequest::getLessonDate, lesson.getLessonDate()));
+                    }
+                }));
+        return count != null && count > 0;
+    }
 
     /** 校验教师角色：当前课次是否属于当前登录教师 */
     private void checkTeacherLessonOwnership(ScheduleLesson lesson) {
