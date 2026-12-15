@@ -223,6 +223,25 @@ class MakeupServiceTest {
     }
 
     @Test
+    @DisplayName("目标课次为今天且开始时间已过：400（A1 时间公共件，INC-60）")
+    void createMakeup_rejectTargetStartedToday() {
+        ScheduleLesson target = new ScheduleLesson();
+        target.setId(50L);
+        target.setClassId(200L);
+        target.setLessonDate(LocalDate.now());
+        target.setStartTime(LocalTime.of(0, 0)); // 当天凌晨已过 → 课已上完
+        target.setEndTime(LocalTime.of(1, 30));
+        target.setStatus(1);
+        target.setClassroomId(3L);
+        when(scheduleLessonMapper.selectById(50L)).thenReturn(target);
+
+        assertThatThrownBy(() -> service.createMakeup(request(), 2L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("目标课次的开始时间已过");
+        verify(makeupLessonMapper, never()).insert(any(MakeupLesson.class));
+    }
+
+    @Test
     @DisplayName("学员其他班级时段冲突：409 且不落库")
     void createMakeup_rejectConflict() {
         ScheduleLesson conflicting = new ScheduleLesson();
@@ -253,6 +272,13 @@ class MakeupServiceTest {
         makeup.setStatus(0);
         when(makeupLessonMapper.selectById(9L)).thenReturn(makeup);
         when(makeupLessonMapper.update(any(), any())).thenReturn(1);
+        // INC-57：完成前置校验要求目标课次已开始 + 学员仍在读
+        ScheduleLesson target = new ScheduleLesson();
+        target.setId(50L);
+        target.setClassId(100L);
+        target.setLessonDate(LocalDate.now().minusDays(1));
+        when(scheduleLessonMapper.selectById(50L)).thenReturn(target);
+        when(classStudentMapper.selectCount(any())).thenReturn(1L);
 
         MakeupVO vo = service.completeMakeup(9L, 2L);
 

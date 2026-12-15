@@ -32,6 +32,12 @@ public interface FinanceService {
      */
     PaymentRecord voidPayment(Long id, Long operatorId, String reason);
 
+    /**
+     * INC-61：作废时若该报名将因此没有任何有效缴费（会连带退班），
+     * 必须 confirmWithdraw=true 才执行；否则抛 409 让前端二次确认。
+     */
+    PaymentRecord voidPayment(Long id, Long operatorId, String reason, boolean confirmWithdraw);
+
     /** 家长撤回本人待审核退费申请（status 1→4），幂等。 */
     RefundRecord withdrawRefund(Long id, Long parentUserId, String reason);
 

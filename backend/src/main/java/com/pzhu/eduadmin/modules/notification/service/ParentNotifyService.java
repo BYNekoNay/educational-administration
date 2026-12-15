@@ -6,6 +6,7 @@ import com.pzhu.eduadmin.modules.attendance.entity.Attendance;
 import com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest;
 import com.pzhu.eduadmin.modules.enrollment.entity.Enrollment;
 import com.pzhu.eduadmin.modules.finance.entity.LessonAccount;
+import com.pzhu.eduadmin.modules.finance.entity.LessonFlow;
 import com.pzhu.eduadmin.modules.finance.entity.PaymentRecord;
 import com.pzhu.eduadmin.modules.finance.entity.RefundRecord;
 import com.pzhu.eduadmin.modules.finance.mapper.LessonAccountMapper;
@@ -21,7 +22,9 @@ import com.pzhu.eduadmin.modules.student.dto.MakeupVO;
 import com.pzhu.eduadmin.modules.student.entity.StudentStatusLog;
 import com.pzhu.eduadmin.modules.notification.entity.Notification;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
+import com.pzhu.eduadmin.modules.schedule.entity.Classroom;
 import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
+import com.pzhu.eduadmin.modules.schedule.mapper.ClassroomMapper;
 import com.pzhu.eduadmin.modules.student.entity.ParentStudent;
 import com.pzhu.eduadmin.modules.student.mapper.ParentStudentMapper;
 import com.pzhu.eduadmin.modules.system.service.SysConfigService;
@@ -31,8 +34,12 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 
 /**
  * 核心业务事件的家长站内通知聚合入口。
@@ -61,6 +68,8 @@ public class ParentNotifyService {
     private final LessonAccountMapper lessonAccountMapper;
     private final EntityNameResolver nameResolver;
     private final SysConfigService sysConfigService;
+    /** A4：排课调整通知需要教室名（构造顺序追加在末尾，兼容既有手工构造的单测）。 */
+    private final ClassroomMapper classroomMapper;
 
     // ==================== 1. 考勤提交（扣课时） ====================
 
@@ -601,8 +610,22 @@ public class ParentNotifyService {
             String time = newLesson.getLessonDate() + " "
                     + (newLesson.getStartTime() != null ? newLesson.getStartTime() : "")
                     + "-" + (newLesson.getEndTime() != null ? newLesson.getEndTime() : "");
-            String content = "「" + className + "」" + time + " 的课程教师由「" + oldTeacherName
-                    + "」变更为「" + newTeacherName + "」，课程时间不变，请提醒孩子按时到课。";
+            // A4：调课申请指定代课教师且携带期望时间时，新课次时间也会变化——
+            // 原文案恒为「课程时间不变」会向家长传递错误信息，按是否改期分流。
+            boolean timeChanged = !Objects.equals(oldLesson.getLessonDate(), newLesson.getLessonDate())
+                    || !Objects.equals(oldLesson.getStartTime(), newLesson.getStartTime());
+            String content;
+            if (timeChanged) {
+                String oldTime = oldLesson.getLessonDate() + " "
+                        + (oldLesson.getStartTime() != null ? oldLesson.getStartTime() : "")
+                        + "-" + (oldLesson.getEndTime() != null ? oldLesson.getEndTime() : "");
+                content = "「" + className + "」" + oldTime + " 的课程已调整为 " + time
+                        + "，教师由「" + oldTeacherName + "」变更为「" + newTeacherName
+                        + "」，请提醒孩子按时到课。";
+            } else {
+                content = "「" + className + "」" + time + " 的课程教师由「" + oldTeacherName
+                        + "」变更为「" + newTeacherName + "」，课程时间不变，请提醒孩子按时到课。";
+            }
             notifyParents(boundParentIdsOfClass(newLesson.getClassId()), "LESSON_SUBSTITUTE",
                     "课程教师变更通知", content, newLesson.getId(),
                     "SUBSTITUTE:" + newLesson.getId() + ":L" + (leaveId != null ? leaveId : 0) + ":");
@@ -640,7 +663,300 @@ public class ParentNotifyService {
         }
     }
 
+    // ==================== 4i. 排课变更（A4 / INC-18：增改删与批量排课） ====================
+
+    /** 排课新增后，通知班级在读学员的全部绑定家长。dedupeKey 以课次 ID 幂等。 */
+    public void notifyLessonCreated(ScheduleLesson lesson) {
+        if (lesson == null || lesson.getId() == null) {
+            return;
+        }
+        try {
+            StringBuilder content = new StringBuilder("「").append(safeClassName(lesson.getClassId()))
+                    .append("」").append(timeText(lesson)).append(" 新增课次");
+            if (lesson.getTeacherId() != null) {
+                content.append("，授课教师：").append(nameResolver.getUserDisplayName(lesson.getTeacherId()));
+            }
+            content.append("，请提醒孩子按时到课。");
+            notifyParents(boundParentIdsOfClass(lesson.getClassId()), "LESSON_CREATED",
+                    "新课次安排", content.toString(), lesson.getId(),
+                    "LESSON_CREATE:" + lesson.getId() + ":");
+        } catch (Exception e) {
+            log.warn("排课新增家长通知发送失败, lessonId={}",
+                    lesson == null ? null : lesson.getId(), e);
+        }
+    }
+
+    /**
+     * 排课要素调整（日期/时间/教室/教师/班级任一变化）后，通知新旧班级全部家长。
+     * 内容逐项列出「原值 → 新值」；无要素变化（如仅状态编辑）不发送。
+     * dedupeKey 含调整后的全部要素：同状态重试不重复投递，再次编辑会生成新通知。
+     */
+    public void notifyLessonUpdated(ScheduleLesson before, ScheduleLesson after) {
+        if (after == null || after.getId() == null || before == null) {
+            return;
+        }
+        try {
+            List<String> changes = new ArrayList<>();
+            if (!Objects.equals(before.getLessonDate(), after.getLessonDate())) {
+                changes.add("日期 " + before.getLessonDate() + " → " + after.getLessonDate());
+            }
+            if (!Objects.equals(before.getStartTime(), after.getStartTime())
+                    || !Objects.equals(before.getEndTime(), after.getEndTime())) {
+                changes.add("时间 " + before.getStartTime() + "-" + before.getEndTime()
+                        + " → " + after.getStartTime() + "-" + after.getEndTime());
+            }
+            if (!Objects.equals(before.getClassroomId(), after.getClassroomId())) {
+                changes.add("教室 " + classroomText(before.getClassroomId())
+                        + " → " + classroomText(after.getClassroomId()));
+            }
+            if (!Objects.equals(before.getTeacherId(), after.getTeacherId())) {
+                changes.add("教师 " + userText(before.getTeacherId())
+                        + " → " + userText(after.getTeacherId()));
+            }
+            if (!Objects.equals(before.getClassId(), after.getClassId())) {
+                changes.add("班级 " + safeClassName(before.getClassId())
+                        + " → " + safeClassName(after.getClassId()));
+            }
+            if (changes.isEmpty()) {
+                return;
+            }
+            String content = "「" + safeClassName(after.getClassId()) + "」" + timeText(after)
+                    + " 的课次已调整：" + String.join("；", changes) + "。请留意最新安排。";
+            // 换班级场景：新旧班级家长都要收到
+            Set<Long> recipients = new LinkedHashSet<>();
+            recipients.addAll(boundParentIdsOfClass(before.getClassId()));
+            recipients.addAll(boundParentIdsOfClass(after.getClassId()));
+            notifyParents(new ArrayList<>(recipients), "SCHEDULE_CHANGE", "课程调整通知",
+                    content, after.getId(),
+                    "LESSON_UPDATE:" + after.getId() + ":" + after.getLessonDate() + ":"
+                            + after.getStartTime() + ":" + after.getTeacherId() + ":"
+                            + after.getClassroomId() + ":" + after.getClassId() + ":");
+        } catch (Exception e) {
+            log.warn("排课调整家长通知发送失败, lessonId={}",
+                    after == null ? null : after.getId(), e);
+        }
+    }
+
+    /** 课次取消（删除）后，通知班级在读学员的全部绑定家长。dedupeKey 以课次 ID 幂等。 */
+    public void notifyLessonCancelled(ScheduleLesson lesson) {
+        if (lesson == null || lesson.getId() == null) {
+            return;
+        }
+        try {
+            String content = "「" + safeClassName(lesson.getClassId()) + "」" + timeText(lesson)
+                    + " 的课次已取消，请留意后续安排。";
+            notifyParents(boundParentIdsOfClass(lesson.getClassId()), "LESSON_CANCELLED",
+                    "课次取消通知", content, lesson.getId(),
+                    "LESSON_CANCEL:" + lesson.getId() + ":");
+        } catch (Exception e) {
+            log.warn("课次取消家长通知发送失败, lessonId={}",
+                    lesson == null ? null : lesson.getId(), e);
+        }
+    }
+
+    /**
+     * 批量排课完成后，按班级各发一条汇总通知——逐条通知会把家长消息刷屏；
+     * dedupeKey 含班级+区间+条数，同批次重试只投递一次。
+     */
+    public void notifyLessonsBatchCreated(Long classId, java.time.LocalDate from,
+                                          java.time.LocalDate to, int count) {
+        if (classId == null || from == null || to == null || count <= 0) {
+            return;
+        }
+        try {
+            String content = "「" + safeClassName(classId) + "」" + from + " 至 " + to
+                    + " 共 " + count + " 节新课次已排入课表，可在「课表」中查看。";
+            notifyParents(boundParentIdsOfClass(classId), "LESSON_BATCH",
+                    "批量排课通知", content, null,
+                    "LESSON_BATCH:" + classId + ":" + from + ":" + to + ":" + count + ":");
+        } catch (Exception e) {
+            log.warn("批量排课家长通知发送失败, classId={}", classId, e);
+        }
+    }
+
+    // ==================== 4j. 退班 / 成绩 / 财务结果（A4） ====================
+
+    /**
+     * 退班办理完成后，通知学员绑定的全部家长。
+     * 内容 = 学员名 + 退班处理结果明细（含生成的退费单数等）；退班每学员仅一次，dedupeKey 以学员 ID 幂等。
+     */
+    public void notifyStudentWithdrawn(Long studentId, String detail) {
+        if (studentId == null) {
+            return;
+        }
+        try {
+            String studentName = nameResolver.getStudentName(studentId);
+            StringBuilder content = new StringBuilder("学员「").append(studentName).append("」的退班已处理");
+            if (detail != null && !detail.isBlank()) {
+                content.append("：").append(detail);
+            }
+            content.append("。");
+            notifyParents(boundParentIds(studentId), "STUDENT_WITHDRAW",
+                    "退班办理通知", content.toString(), studentId,
+                    "WITHDRAW:" + studentId + ":");
+        } catch (Exception e) {
+            log.warn("退班家长通知发送失败, studentId={}", studentId, e);
+        }
+    }
+
+    /**
+     * 考级成绩录入后，通知学员绑定的全部家长。
+     * dedupeKey 含成绩值：同分重试不重复投递，改分后会再次提醒。
+     */
+    public void notifyExamScore(ExamSignup signup) {
+        if (signup == null || signup.getId() == null || signup.getStudentId() == null
+                || signup.getScore() == null) {
+            return;
+        }
+        try {
+            String studentName = nameResolver.getStudentName(signup.getStudentId());
+            String examName = signup.getExamName() != null ? signup.getExamName() : "考级项目";
+            String content = "学员「" + studentName + "」的「" + examName + "」成绩已录入："
+                    + signup.getScore().stripTrailingZeros().toPlainString()
+                    + "，可在「考级与证书」中查看。";
+            notifyParents(boundParentIds(signup.getStudentId()), "EXAM_SCORE",
+                    "考级成绩录入通知", content, signup.getId(),
+                    "EXAM_SCORE:" + signup.getId() + ":" + signup.getScore() + ":");
+        } catch (Exception e) {
+            log.warn("考级成绩家长通知发送失败, signupId={}",
+                    signup == null ? null : signup.getId(), e);
+        }
+    }
+
+    /** 财务登记缴费（含续费登记）后，通知学员绑定的全部家长。dedupeKey 以缴费记录 ID 幂等。 */
+    public void notifyPaymentRecorded(PaymentRecord record) {
+        if (record == null || record.getId() == null || record.getStudentId() == null) {
+            return;
+        }
+        try {
+            String studentName = nameResolver.getStudentName(record.getStudentId());
+            String courseName = record.getCourseId() != null
+                    ? nameResolver.getCourseName(record.getCourseId()) : "课程";
+            StringBuilder content = new StringBuilder("学员「").append(studentName).append("」的「")
+                    .append(courseName).append("」缴费已登记：实付 ¥")
+                    .append(record.getAmount() != null ? record.getAmount().stripTrailingZeros().toPlainString() : "0")
+                    .append("，新增 ")
+                    .append(record.getLessonCount() != null
+                            ? record.getLessonCount().stripTrailingZeros().toPlainString() : "0")
+                    .append(" 课时");
+            if (record.getReceiptNo() != null && !record.getReceiptNo().isBlank()) {
+                content.append("，电子收据编号 ").append(record.getReceiptNo());
+            }
+            content.append("。");
+            notifyParents(boundParentIds(record.getStudentId()), "PAYMENT_RECORDED",
+                    "缴费登记通知", content.toString(), record.getId(),
+                    "PAYMENT_RECORDED:" + record.getId() + ":");
+        } catch (Exception e) {
+            log.warn("缴费登记家长通知发送失败, paymentId={}",
+                    record == null ? null : record.getId(), e);
+        }
+    }
+
+    /** 缴费作废/冲正后，通知学员绑定的全部家长（款项与课时均已回冲）。dedupeKey 以缴费记录 ID 幂等。 */
+    public void notifyPaymentVoided(PaymentRecord record) {
+        if (record == null || record.getId() == null || record.getStudentId() == null) {
+            return;
+        }
+        try {
+            String studentName = nameResolver.getStudentName(record.getStudentId());
+            String courseName = record.getCourseId() != null
+                    ? nameResolver.getCourseName(record.getCourseId()) : "课程";
+            StringBuilder content = new StringBuilder("学员「").append(studentName).append("」的「")
+                    .append(courseName).append("」缴费单（¥")
+                    .append(record.getAmount() != null ? record.getAmount().stripTrailingZeros().toPlainString() : "0")
+                    .append("）已作废");
+            if (record.getVoidReason() != null && !record.getVoidReason().isBlank()) {
+                content.append("，原因：").append(record.getVoidReason());
+            }
+            content.append("，对应课时已回冲。");
+            notifyParents(boundParentIds(record.getStudentId()), "PAYMENT_VOIDED",
+                    "缴费作废通知", content.toString(), record.getId(),
+                    "PAYMENT_VOIDED:" + record.getId() + ":");
+        } catch (Exception e) {
+            log.warn("缴费作废家长通知发送失败, paymentId={}",
+                    record == null ? null : record.getId(), e);
+        }
+    }
+
+    /** 财务人工调整课时后，通知学员绑定的全部家长（含调整前后余额与原因）。dedupeKey 以流水 ID 幂等。 */
+    public void notifyLessonAccountAdjusted(LessonFlow flow) {
+        if (flow == null || flow.getId() == null) {
+            return;
+        }
+        try {
+            Long studentId = flow.getStudentId();
+            LessonAccount account = flow.getAccountId() != null
+                    ? lessonAccountMapper.selectById(flow.getAccountId()) : null;
+            if (studentId == null && account != null) {
+                studentId = account.getStudentId();
+            }
+            if (studentId == null) {
+                log.warn("课时调整通知跳过：无法确定学员 flowId={}", flow.getId());
+                return;
+            }
+            String studentName = nameResolver.getStudentName(studentId);
+            String courseName = account != null && account.getCourseId() != null
+                    ? nameResolver.getCourseName(account.getCourseId()) : "课程";
+            StringBuilder content = new StringBuilder("学员「").append(studentName).append("」的「")
+                    .append(courseName).append("」课时账户已由财务调整：");
+            if (flow.getChangeAmount() != null) {
+                content.append(flow.getChangeAmount().compareTo(BigDecimal.ZERO) >= 0 ? "+" : "")
+                        .append(plain(flow.getChangeAmount())).append(" 课时");
+            }
+            if (flow.getBeforeBalance() != null && flow.getAfterBalance() != null) {
+                content.append("，余额 ").append(plain(flow.getBeforeBalance()))
+                        .append(" → ").append(plain(flow.getAfterBalance())).append(" 课时");
+            }
+            if (flow.getRemark() != null && !flow.getRemark().isBlank()) {
+                content.append("（原因：").append(flow.getRemark()).append("）");
+            }
+            content.append("。");
+            notifyParents(boundParentIds(studentId), "LESSON_ADJUSTED",
+                    "课时调整通知", content.toString(), flow.getId(),
+                    "LESSON_ADJ:" + flow.getId() + ":");
+        } catch (Exception e) {
+            log.warn("课时调整家长通知发送失败, flowId={}",
+                    flow == null ? null : flow.getId(), e);
+        }
+    }
+
     // ==================== 内部工具 ====================
+
+    /** 班级显示名（班级缺失/未命名时降级为「班级」，不让通知失败）。 */
+    private String safeClassName(Long classId) {
+        String name = classId != null ? nameResolver.getClassName(classId) : null;
+        return (name == null || name.isBlank()) ? "班级" : name;
+    }
+
+    /** 课次时间文案：日期 + 起止时刻（缺失字段降级展示，不抛异常）。 */
+    private String timeText(ScheduleLesson lesson) {
+        return (lesson.getLessonDate() != null ? lesson.getLessonDate().toString() : "?")
+                + " " + (lesson.getStartTime() != null ? lesson.getStartTime() : "?")
+                + "-" + (lesson.getEndTime() != null ? lesson.getEndTime() : "?");
+    }
+
+    /** 教室显示名（查询失败/已删除降级为 id 文案）。 */
+    private String classroomText(Long classroomId) {
+        if (classroomId == null) {
+            return "未知";
+        }
+        try {
+            Classroom classroom = classroomMapper.selectById(classroomId);
+            return classroom != null && classroom.getName() != null
+                    ? classroom.getName() : ("教室" + classroomId);
+        } catch (Exception e) {
+            return "教室" + classroomId;
+        }
+    }
+
+    /** 用户显示名（用户缺失降级为「未知」）。 */
+    private String userText(Long userId) {
+        if (userId == null) {
+            return "未知";
+        }
+        String name = nameResolver.getUserDisplayName(userId);
+        return (name == null || name.isBlank()) ? "未知" : name;
+    }
 
     /** 班级在读学员绑定的全部家长 userId（去重）。 */
     private List<Long> boundParentIdsOfClass(Long classId) {

@@ -241,6 +241,15 @@ public class FinanceServiceImpl implements FinanceService {
         record.setStudentId(enrollment.getStudentId());
         record.setCourseId(enrollment.getCourseId());
 
+        // INC-15：报名挂靠的班级必须仍在开班状态，否则不允许缴费
+        // （原实现只校验报名状态，班级已结课/已关闭仍可收钱，进来就欠着课上不完）
+        if (enrollment.getClassId() != null) {
+            ClassGroup payingClass = classGroupMapper.selectById(enrollment.getClassId());
+            if (payingClass != null && payingClass.getStatus() != null && payingClass.getStatus() != 1) {
+                throw new BusinessException(409, "报名所在班级已结课或已关闭，无法缴费，请先调整班级");
+            }
+        }
+
         // V23：bizNo 幂等 —— 双击/重试直接返回原缴费记录（必须核对学员，防止跨学员泄露）
         if (record.getBizNo() != null && !record.getBizNo().isBlank()) {
             record.setBizNo(record.getBizNo().trim());
@@ -307,7 +316,7 @@ public class FinanceServiceImpl implements FinanceService {
             Long priorPayments = paymentRecordMapper.selectCount(new LambdaQueryWrapper<PaymentRecord>()
                     .eq(PaymentRecord::getStudentId, record.getStudentId())
                     .eq(PaymentRecord::getCourseId, record.getCourseId())
-                    .and(w -> w.eq(PaymentRecord::getStatus, 1).or().isNull(PaymentRecord::getStatus)));
+                    .and(com.pzhu.eduadmin.common.QueryConditions.validPayment()));
             record.setPayCategory(priorPayments != null && priorPayments > 0 ? 2 : 1);
         }
         try {
@@ -407,6 +416,16 @@ public class FinanceServiceImpl implements FinanceService {
             }
         }
 
+        // INC-42/INC-48：退班（student.status=4）后重新报名缴费，必须把学员状态恢复为在读，
+        // 否则重报学员在学员列表里永远显示"已退班"，但实际在班上课、消耗课时。
+        Student payingStudent = studentMapper.selectById(record.getStudentId());
+        if (payingStudent != null && Integer.valueOf(4).equals(payingStudent.getStatus())) {
+            studentMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Student>()
+                    .eq("id", record.getStudentId())
+                    .eq("status", 4)
+                    .set("status", 1));
+        }
+
         // 操作日志（日志失败不回滚业务事务）
         try {
             operationLogService.log("财务管理", "登记收费（学员=" + nameResolver.getStudentName(record.getStudentId())
@@ -422,6 +441,18 @@ public class FinanceServiceImpl implements FinanceService {
     @Transactional(rollbackFor = Exception.class)
     @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public PaymentRecord voidPayment(Long id, Long operatorId, String reason) {
+        // 内部/测试调用保持原语义（视为已确认）
+        return doVoidPayment(id, operatorId, reason, true);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
+    public PaymentRecord voidPayment(Long id, Long operatorId, String reason, boolean confirmWithdraw) {
+        return doVoidPayment(id, operatorId, reason, confirmWithdraw);
+    }
+
+    private PaymentRecord doVoidPayment(Long id, Long operatorId, String reason, boolean confirmWithdraw) {
         PaymentRecord record = paymentRecordMapper.selectById(id);
         if (record == null) throw new BusinessException(404, "缴费记录不存在");
         // 幂等：已作废直接返回
@@ -450,10 +481,21 @@ public class FinanceServiceImpl implements FinanceService {
             throw new BusinessException(409, "该笔课时已消耗，剩余课时不足回冲，不能作废");
         }
         LocalDateTime now = LocalDateTime.now();
+        // INC-61：作废最后一笔有效缴费会连带把报名置 6 并把学员移出班级（不可逆联动）。
+        // 前端必须先弹二次确认，确认后带 confirmWithdraw=true 再提交。
+        Long otherValidPayments = paymentRecordMapper.selectCount(new LambdaQueryWrapper<PaymentRecord>()
+                .eq(PaymentRecord::getEnrollmentId, record.getEnrollmentId())
+                .ne(PaymentRecord::getId, id)
+                .and(com.pzhu.eduadmin.common.QueryConditions.validPayment()));
+        if ((otherValidPayments == null || otherValidPayments == 0) && !confirmWithdraw) {
+            throw new BusinessException(409,
+                    "这是该报名最后一笔有效缴费，作废会联动退班（课时清零、移出班级）。"
+                            + "如确需作废，请确认后勾选“同时退班”再提交");
+        }
         // CAS：仅正常状态可作废
         int updated = paymentRecordMapper.update(null, new LambdaUpdateWrapper<PaymentRecord>()
                 .eq(PaymentRecord::getId, id)
-                .and(w -> w.eq(PaymentRecord::getStatus, 1).or().isNull(PaymentRecord::getStatus))
+                .and(com.pzhu.eduadmin.common.QueryConditions.validPaymentForUpdate())
                 .set(PaymentRecord::getStatus, 2)
                 .set(PaymentRecord::getVoidReason, reason)
                 .set(PaymentRecord::getVoidTime, now)
@@ -493,7 +535,7 @@ public class FinanceServiceImpl implements FinanceService {
         // 之前只把报名退回待缴费(2)，会留下“待缴费、人在班、课时 0”的悬空状态。
         Long validPayments = paymentRecordMapper.selectCount(new LambdaQueryWrapper<PaymentRecord>()
                 .eq(PaymentRecord::getEnrollmentId, record.getEnrollmentId())
-                .and(w -> w.eq(PaymentRecord::getStatus, 1).or().isNull(PaymentRecord::getStatus)));
+                .and(com.pzhu.eduadmin.common.QueryConditions.validPayment()));
         if (validPayments == null || validPayments == 0) {
             Enrollment enrollment = enrollmentMapper.selectById(record.getEnrollmentId());
             enrollmentMapper.update(null, new LambdaUpdateWrapper<Enrollment>()
@@ -1022,13 +1064,37 @@ public class FinanceServiceImpl implements FinanceService {
             pricePerLesson = totalPaid.divide(originalTotalLessons, 4, java.math.RoundingMode.HALF_UP);
         }
 
+        // INC-05：课时账户按 (student_id, course_id) 维度共享，同一学员同课程多次报名共用一个余额。
+        // 退费只能在本报名自身购买（减已退）的课时范围内回退，否则会把其他报名的课时扣掉。
+        BigDecimal enrollmentRemaining = originalTotalLessons == null ? BigDecimal.ZERO : originalTotalLessons;
+        BigDecimal alreadyRefundedLessons = refundRecordMapper.sumApprovedLessonCountByEnrollmentId(record.getEnrollmentId());
+        if (alreadyRefundedLessons != null) {
+            enrollmentRemaining = enrollmentRemaining.subtract(alreadyRefundedLessons);
+        }
+        if (enrollmentRemaining.compareTo(BigDecimal.ZERO) < 0) {
+            enrollmentRemaining = BigDecimal.ZERO;
+        }
+        BigDecimal refundableRemaining;
+        if (originalTotalLessons == null || originalTotalLessons.compareTo(BigDecimal.ZERO) <= 0) {
+            // 历史数据缺 lesson_count：无法划定报名维度上限，退回账户余额口径（不误拦旧数据）
+            refundableRemaining = account.getRemainingLessons() == null
+                    ? BigDecimal.ZERO : account.getRemainingLessons();
+        } else {
+            refundableRemaining = account.getRemainingLessons() == null
+                    ? BigDecimal.ZERO
+                    : account.getRemainingLessons().min(enrollmentRemaining);
+        }
+        if (refundableRemaining.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException(409, "该报名名下已无可退课时（课时可能已被其他报名或上课消耗），退费申请只能驳回");
+        }
+
         // 自动计算退费金额（审核人未显式指定时）
         // 与家长端 ParentRefundController 保持一致，采用单步比例公式
         // totalPaid × remain / originalTotal（scale 2, HALF_UP），避免两步法（先算 4 位单价再相乘）的舍入偏差
         if (refundAmount == null || refundAmount.compareTo(BigDecimal.ZERO) <= 0) {
             if (originalTotalLessons != null && originalTotalLessons.compareTo(BigDecimal.ZERO) > 0
                     && totalPaid.compareTo(BigDecimal.ZERO) > 0) {
-                refundAmount = totalPaid.multiply(account.getRemainingLessons())
+                refundAmount = totalPaid.multiply(refundableRemaining)
                         .divide(originalTotalLessons, 2, java.math.RoundingMode.HALF_UP);
             } else {
                 refundAmount = BigDecimal.ZERO;
@@ -1049,7 +1115,7 @@ public class FinanceServiceImpl implements FinanceService {
         BigDecimal lessonValueCap = BigDecimal.ZERO;
         if (originalTotalLessons != null && originalTotalLessons.compareTo(BigDecimal.ZERO) > 0
                 && totalPaid.compareTo(BigDecimal.ZERO) > 0) {
-            lessonValueCap = totalPaid.multiply(account.getRemainingLessons())
+            lessonValueCap = totalPaid.multiply(refundableRemaining)
                     .divide(originalTotalLessons, 2, java.math.RoundingMode.HALF_UP);
         }
         if (refundAmount.compareTo(lessonValueCap) > 0) {
@@ -1091,24 +1157,50 @@ public class FinanceServiceImpl implements FinanceService {
             pricePerLesson = totalPaid.divide(originalTotalLessons, 4, java.math.RoundingMode.HALF_UP);
         }
 
+        // INC-05：本报名自身可退课时上限 = 本报名累计购买 - 本报名已退；
+        // 课时账户按 (student, course) 共享，回退不得侵占同一课程其他报名购买的课时
+        BigDecimal enrollmentRemaining = originalTotalLessons == null ? BigDecimal.ZERO : originalTotalLessons;
+        // 排除当前退费单：进入本方法时它已被 CAS 置为 status=2，会被统计进「已退课时」
+        BigDecimal alreadyRefundedLessons = refundRecordMapper
+                .sumApprovedLessonCountByEnrollmentIdExcluding(record.getEnrollmentId(), record.getId());
+        if (alreadyRefundedLessons != null) {
+            enrollmentRemaining = enrollmentRemaining.subtract(alreadyRefundedLessons);
+        }
+        if (enrollmentRemaining.compareTo(BigDecimal.ZERO) < 0) {
+            enrollmentRemaining = BigDecimal.ZERO;
+        }
+        BigDecimal refundableRemaining;
+        if (originalTotalLessons == null || originalTotalLessons.compareTo(BigDecimal.ZERO) <= 0) {
+            // 历史数据缺 lesson_count：退回账户余额口径（不误拦旧数据）
+            refundableRemaining = account.getRemainingLessons();
+        } else {
+            refundableRemaining = account.getRemainingLessons().min(enrollmentRemaining);
+        }
+        if (refundableRemaining.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException(409, "该报名名下已无可退课时（课时可能已被其他报名或上课消耗），无法退费");
+        }
+
         // lessonCount 为 null 时根据退费金额反算课时数
         BigDecimal refundLessonCount;
         if (record.getLessonCount() != null && record.getLessonCount().compareTo(BigDecimal.ZERO) > 0) {
-            // 提交时的 lessonCount 可能已过期（期间有考勤消耗），上限为当前剩余
-            refundLessonCount = record.getLessonCount().min(account.getRemainingLessons());
+            // 提交时的 lessonCount 可能已过期（期间有考勤消耗），上限为本报名可退课时
+            refundLessonCount = record.getLessonCount().min(refundableRemaining);
         } else if (pricePerLesson.compareTo(BigDecimal.ZERO) > 0 && finalAmount.compareTo(BigDecimal.ZERO) > 0) {
             // 反算课时数用高精度(scale=10)，避免 2 位小数舍入误差(最高 0.005×单价)超过下方 0.01 容差，
             // 误拒合法退费（如 50元/单价150 → 0.33课时×150=49.50 < 50 触发假 409）
             refundLessonCount = finalAmount.divide(pricePerLesson, 10, java.math.RoundingMode.HALF_UP);
-            // 不超过剩余课时
-            if (refundLessonCount.compareTo(account.getRemainingLessons()) > 0) {
-                refundLessonCount = account.getRemainingLessons();
+            // 不超过本报名可退课时
+            if (refundLessonCount.compareTo(refundableRemaining) > 0) {
+                refundLessonCount = refundableRemaining;
             }
         } else if (finalAmount.compareTo(BigDecimal.ZERO) > 0) {
             throw new BusinessException(400, "无法自动计算退费课时数，请手动填写 lessonCount");
         } else {
             refundLessonCount = BigDecimal.ZERO;
         }
+        // 本报名是否被退干净（用于决定报名状态 6），与账户整体是否归零分开判断，
+        // 避免同一课程还有其他报名余额时把报名状态错误置为已退费
+        boolean enrollmentFullyRefunded = refundLessonCount.compareTo(refundableRemaining) >= 0;
 
         // 退费金额不得超过"实际回退课时"的价值，防止"退全款只扣 1 课时"的超额退费。
         // validateAndCalculateRefund 的上限是按全部剩余课时计算的，此处按真正回退的课时数二次校验。
@@ -1142,12 +1234,26 @@ public class FinanceServiceImpl implements FinanceService {
         flow.setRemark("退费审核通过，回退课时");
         lessonFlowMapper.insert(flow);
 
-        // 4. 全额退费时将报名状态更新为已退费(6)，防止重复退费
-        if (account.getRemainingLessons().compareTo(BigDecimal.ZERO) <= 0) {
+        // 3.1 回写实际回退课时数：lessonCount 为空（按金额反算）时原实现不留痕，
+        // 导致该报名「已退课时」统计为 0，下次退费会重复侵占配额（INC-05 配套）
+        record.setLessonCount(refundLessonCount);
+        refundRecordMapper.update(null,
+                new LambdaUpdateWrapper<RefundRecord>()
+                        .eq(RefundRecord::getId, record.getId())
+                        .set(RefundRecord::getLessonCount, refundLessonCount));
+
+        // 4. 本报名被退干净时更新为已退费(6)，防止重复退费。
+        // 用「本报名可退课时是否退完」而不是「账户是否归零」判断：
+        // 同一课程还有其他报名余额时账户不会归零，报名状态却应当置 6。
+        if (enrollmentFullyRefunded) {
             enrollmentMapper.update(null,
                     new LambdaUpdateWrapper<Enrollment>()
                             .eq(Enrollment::getId, record.getEnrollmentId())
+                            .eq(Enrollment::getStatus, 3)
                             .set(Enrollment::getStatus, 6));
+        }
+        // 账户整体归零才把学员从该课程所有班级退出（否则会误退其他报名所在班级）
+        if (account.getRemainingLessons().compareTo(BigDecimal.ZERO) <= 0) {
             Set<Long> courseClassIds = classGroupMapper.selectList(
                     new LambdaQueryWrapper<ClassGroup>()
                             .eq(ClassGroup::getCourseId, courseId))

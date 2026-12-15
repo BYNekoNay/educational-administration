@@ -163,6 +163,11 @@ public class FileStorageService {
                 expected, 0, expected.length) == -1;
     }
 
+    /** 上传根目录（供孤儿文件清理任务扫描，INC-46）。 */
+    public Path getUploadRoot() {
+        return uploadRoot;
+    }
+
     public Path resolveForRead(String fileName) {
         if (fileName == null || !STORED_NAME_PATTERN.matcher(fileName).matches()) {
             throw new BusinessException(400, "非法文件路径");

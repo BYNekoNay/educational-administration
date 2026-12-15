@@ -83,6 +83,15 @@ public class HomeworkSubmissionServiceImpl implements HomeworkSubmissionService 
         }
         // 2. 学员必须在该作业对应班级在册
         checkStudentInClass(request.getStudentId(), lesson.getClassId());
+        // 2.5 截止时间硬拦截（INC-64）：教师端设置了 deadline 就以此为准，
+        // 逾期一律 409，教师可通过修改截止时间放行。原实现只在布置作业时校验，
+        // 家长端可以无限期补交，deadline 形同虚设。
+        if (homework.getDeadline() != null && LocalDateTime.now().isAfter(homework.getDeadline())) {
+            throw new BusinessException(409, "作业已过截止时间（"
+                    + homework.getDeadline().toLocalDate() + " "
+                    + homework.getDeadline().toLocalTime().withNano(0)
+                    + "），无法提交，请联系教师延期");
+        }
         // 3. 内容与附件至少一项
         boolean hasContent = StringUtils.hasText(request.getContent());
         boolean hasAttachments = request.getAttachmentUrls() != null
@@ -299,13 +308,9 @@ public class HomeworkSubmissionServiceImpl implements HomeworkSubmissionService 
     // ==================== 内部工具 ====================
 
     private void checkStudentInClass(Long studentId, Long classId) {
-        Long enrolled = classStudentMapper.selectCount(new LambdaQueryWrapper<ClassStudent>()
-                .eq(ClassStudent::getStudentId, studentId)
-                .eq(ClassStudent::getClassId, classId)
-                .eq(ClassStudent::getStatus, 1));
-        if (enrolled == null || enrolled == 0) {
-            throw new BusinessException(403, "该学员不在该作业对应的班级中");
-        }
+        // A5：统一走「学员是否在班」公共件（class_student.status=1），与考勤/补课同口径
+        com.pzhu.eduadmin.common.ClassMembership.assertInClass(classStudentMapper,
+                studentId, classId, "该学员不在该作业对应的班级中");
     }
 
     /** 附件列表 → JSON 数组字符串；过滤非法前缀与空白项，最多 9 个。 */

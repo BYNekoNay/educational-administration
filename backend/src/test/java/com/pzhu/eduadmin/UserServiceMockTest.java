@@ -89,7 +89,7 @@ class UserServiceMockTest {
     private CreateUserRequest buildCreateRequest() {
         CreateUserRequest req = new CreateUserRequest();
         req.setUsername("testuser");
-        req.setPassword("123456");
+        req.setPassword("edu123456"); // INC-45：建号需过 PasswordPolicy（字母+数字）
         req.setRealName("测试用户");
         req.setPhone("13800138000");
         req.setRoleCode("STUDENT");

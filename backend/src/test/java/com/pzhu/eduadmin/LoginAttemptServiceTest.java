@@ -111,15 +111,17 @@ class LoginAttemptServiceTest {
     }
 
     @Test
-    @DisplayName("登录成功清除该维度的计数")
+    @DisplayName("登录成功只清账号维度计数，IP 维度保持累计（防止用自有账号无限重置 IP 限流）")
     void clearSuccess_ResetsCounter() {
         for (int i = 0; i < 5; i++) {
             service.recordFailure("admin", "203.0.113.7");
         }
         service.clearSuccess("admin", "203.0.113.7");
 
-        service.checkLocked("admin", "203.0.113.7"); // 不应再抛
-        verify(redis, times(2)).delete(anyString());
+        service.checkLocked("admin", "203.0.113.7"); // 账号维度已清，IP 维度仅 5 次未触顶 → 不应再抛
+        verify(redis, times(1)).delete("auth:login-fail:user:admin");
+        verify(redis, never()).delete("auth:login-fail:ip:203.0.113.7:ip");
+        assertThat(redisStore).containsKey("auth:login-fail:ip:203.0.113.7:ip");
     }
 
     @Test

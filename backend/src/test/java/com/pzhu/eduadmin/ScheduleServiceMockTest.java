@@ -43,6 +43,7 @@ import java.util.Collections;
 import java.util.List;
 
 import com.pzhu.eduadmin.modules.attendance.entity.Attendance;
+import com.pzhu.eduadmin.modules.notification.service.ParentNotifyService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -66,6 +67,7 @@ class ScheduleServiceMockTest {
     @Mock private CourseMapper courseMapper;
     @Mock private NotificationService notificationService;
     @Mock private com.pzhu.eduadmin.modules.attendance.service.AttendanceService attendanceService;
+    @Mock private ParentNotifyService parentNotifyService;
 
     @InjectMocks
     private ScheduleServiceImpl scheduleService;
@@ -92,6 +94,10 @@ class ScheduleServiceMockTest {
         queryHelperMock = mockStatic(QueryHelper.class);
         ipUtilMock = mockStatic(IpUtil.class);
         ipUtilMock.when(IpUtil::getCurrentIp).thenReturn("127.0.0.1");
+        // @InjectMocks 对 @RequiredArgsConstructor 类只走构造器注入（仅含 final 字段），
+        // 可选依赖 parentNotifyService 是普通字段不会被注入 → 手动注入以便断言 A4 家长通知
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                scheduleService, "parentNotifyService", parentNotifyService);
     }
 
     @AfterEach
@@ -129,8 +135,8 @@ class ScheduleServiceMockTest {
         AutoScheduleRequest request = new AutoScheduleRequest();
         request.setClassId(10L);
         request.setTeacherId(20L);
-        request.setStartDate(LocalDate.of(2026, 7, 6));
-        request.setEndDate(LocalDate.of(2026, 7, 20));
+        request.setStartDate(LocalDate.now().with(DayOfWeek.MONDAY).plusWeeks(1));
+        request.setEndDate(LocalDate.now().with(DayOfWeek.MONDAY).plusWeeks(3));
         request.setStartTime(LocalTime.of(9, 0));
         request.setEndTime(LocalTime.of(10, 0));
         request.setLessonCount(2);
@@ -140,6 +146,8 @@ class ScheduleServiceMockTest {
         when(scheduleLessonMapper.lockAutoSchedule()).thenReturn(1L);
         when(userMapper.selectById(20L)).thenReturn(teacher);
         when(classroomMapper.selectList(any())).thenReturn(List.of(smallRoom, suitableRoom));
+        // INC-30：batchCreate 现在会逐条校验教室主数据，selectById 也要桩上
+        when(classroomMapper.selectById(2L)).thenReturn(suitableRoom);
         when(scheduleConflictService.checkConflict(any())).thenReturn(Collections.emptyList());
         when(scheduleLessonMapper.insert(any(ScheduleLesson.class))).thenReturn(1);
 
@@ -199,7 +207,7 @@ class ScheduleServiceMockTest {
     @DisplayName("创建课次无冲突")
     void createLesson_NoConflict() {
         ScheduleLesson sl = new ScheduleLesson();
-        sl.setLessonDate(LocalDate.of(2026, 7, 20));
+        sl.setLessonDate(LocalDate.now().plusDays(7));
         sl.setStartTime(LocalTime.of(14, 0));
         sl.setEndTime(LocalTime.of(15, 30));
         when(scheduleConflictService.checkConflict(any(ScheduleLesson.class))).thenReturn(Collections.emptyList());
@@ -209,13 +217,30 @@ class ScheduleServiceMockTest {
         ScheduleLesson result = scheduleService.createLesson(sl);
 
         assertThat(result.getId()).isEqualTo(100L);
+        // A4：新增课次同步通知班级家长
+        verify(parentNotifyService).notifyLessonCreated(result);
+    }
+
+    @Test
+    @DisplayName("创建课次日期早于今天 — 400 且不落库（A1 时间公共件）")
+    void createLesson_PastDateRejected() {
+        ScheduleLesson sl = new ScheduleLesson();
+        sl.setLessonDate(LocalDate.now().minusDays(1));
+        sl.setStartTime(LocalTime.of(14, 0));
+        sl.setEndTime(LocalTime.of(15, 30));
+
+        assertThatThrownBy(() -> scheduleService.createLesson(sl))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("上课日期不能早于今天");
+        verify(scheduleLessonMapper, never()).insert(any(ScheduleLesson.class));
+        verify(parentNotifyService, never()).notifyLessonCreated(any(ScheduleLesson.class));
     }
 
     @Test
     @DisplayName("创建课次有冲突 — 抛出 409")
     void createLesson_HasConflict() {
         ScheduleLesson sl = new ScheduleLesson();
-        sl.setLessonDate(LocalDate.of(2026, 7, 20));
+        sl.setLessonDate(LocalDate.now().plusDays(7));
         sl.setStartTime(LocalTime.of(14, 0));
         sl.setEndTime(LocalTime.of(15, 30));
         when(scheduleConflictService.checkConflict(any(ScheduleLesson.class)))
@@ -238,6 +263,8 @@ class ScheduleServiceMockTest {
 
         assertThat(scheduleService.deleteLesson(1L)).isTrue();
         verify(operationLogService).log(anyString(), anyString());
+        // A4：课次取消同步通知班级家长
+        verify(parentNotifyService).notifyLessonCancelled(lesson);
     }
 
     @Test
@@ -265,15 +292,14 @@ class ScheduleServiceMockTest {
     }
 
     @Test
-    @DisplayName("删除仅有零扣减考勤的课次 — 允许（不误伤请假等不扣课时的记录）")
+    @DisplayName("删除仅有请假考勤的课次 — 拒绝（INC-16：任何考勤记录都不能随课消失）")
     void deleteLesson_AllowWhenNoDeduction() {
         ScheduleLesson lesson = new ScheduleLesson();
         lesson.setId(1L);
         lesson.setStatus(1);
         when(scheduleLessonMapper.selectById(1L)).thenReturn(lesson);
-        when(scheduleLessonMapper.deleteById(1L)).thenReturn(1);
 
-        // 请假(status=3)不扣课时，不应阻止删除
+        // 请假(status=3)不扣课时，但仍是该课次的考勤台账，删课会让请假审批记录与统计悬空
         Attendance leave = new Attendance();
         leave.setId(11L);
         leave.setLessonId(1L);
@@ -281,8 +307,10 @@ class ScheduleServiceMockTest {
         leave.setDeductLessons(BigDecimal.ZERO);
         when(attendanceService.getByLessonId(1L)).thenReturn(List.of(leave));
 
-        assertThat(scheduleService.deleteLesson(1L)).isTrue();
-        verify(scheduleLessonMapper).deleteById(1L);
+        assertThatThrownBy(() -> scheduleService.deleteLesson(1L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("考勤");
+        verify(scheduleLessonMapper, never()).deleteById(anyLong());
     }
 
     // ============ 更新课次 ============
@@ -294,7 +322,7 @@ class ScheduleServiceMockTest {
         sl.setId(100L);
         sl.setClassId(10L);
         sl.setTeacherId(1L);
-        sl.setLessonDate(LocalDate.of(2026, 7, 20));
+        sl.setLessonDate(LocalDate.now().plusDays(7));
         when(scheduleConflictService.checkConflict(any(ScheduleLesson.class))).thenReturn(Collections.emptyList());
         when(scheduleLessonMapper.updateById(any(ScheduleLesson.class))).thenReturn(1);
         when(scheduleLessonMapper.selectById(100L)).thenReturn(sl);
@@ -312,6 +340,46 @@ class ScheduleServiceMockTest {
         ScheduleLesson result = scheduleService.updateLesson(sl);
 
         assertThat(result.getId()).isEqualTo(100L);
+        // A4：仅状态编辑、排课要素无变化 → 不打扰家长
+        verify(parentNotifyService, never()).notifyLessonUpdated(any(), any());
+    }
+
+    @Test
+    @DisplayName("更新课次日期变化 — 通知家长「课程调整」并携带原值快照（A4）")
+    void updateLesson_ScheduleChangeNotifiesParents() {
+        ScheduleLesson existing = new ScheduleLesson();
+        existing.setId(100L);
+        existing.setClassId(10L);
+        existing.setTeacherId(1L);
+        existing.setLessonDate(LocalDate.now().plusDays(1));
+        existing.setStartTime(LocalTime.of(14, 0));
+        existing.setEndTime(LocalTime.of(15, 30));
+        existing.setStatus(1);
+        when(scheduleLessonMapper.selectById(100L)).thenReturn(existing);
+
+        ScheduleLesson request = new ScheduleLesson();
+        request.setId(100L);
+        request.setLessonDate(LocalDate.now().plusDays(7));
+
+        when(scheduleConflictService.checkConflict(any(ScheduleLesson.class))).thenReturn(Collections.emptyList());
+        when(scheduleLessonMapper.updateById(any(ScheduleLesson.class))).thenReturn(1);
+        com.pzhu.eduadmin.modules.user.entity.User teacher = new com.pzhu.eduadmin.modules.user.entity.User();
+        teacher.setId(1L);
+        teacher.setRoleCode("TEACHER");
+        teacher.setStatus(1);
+        when(userMapper.selectById(1L)).thenReturn(teacher);
+        com.pzhu.eduadmin.modules.course.entity.ClassGroup group =
+                new com.pzhu.eduadmin.modules.course.entity.ClassGroup();
+        group.setId(10L);
+        group.setStatus(1);
+        when(classGroupMapper.selectById(10L)).thenReturn(group);
+
+        scheduleService.updateLesson(request);
+
+        ArgumentCaptor<ScheduleLesson> beforeCaptor = ArgumentCaptor.forClass(ScheduleLesson.class);
+        verify(parentNotifyService).notifyLessonUpdated(beforeCaptor.capture(),
+                any(ScheduleLesson.class));
+        assertThat(beforeCaptor.getValue().getLessonDate()).isEqualTo(LocalDate.now().plusDays(1));
     }
 
     @Test
@@ -521,7 +589,7 @@ class ScheduleServiceMockTest {
     void createAdjustRequest_Success() {
         ScheduleAdjustRequest req = new ScheduleAdjustRequest();
         req.setLessonId(10L);
-        req.setExpectTime(java.time.LocalDateTime.of(2026, 12, 1, 10, 0));
+        req.setExpectTime(java.time.LocalDateTime.now().plusDays(3));
         // 需要校验课次存在；仅待上课(status=1)课次可发起调课
         ScheduleLesson adjustLesson = new ScheduleLesson();
         adjustLesson.setStatus(1);
@@ -539,7 +607,7 @@ class ScheduleServiceMockTest {
     void createAdjustRequest_ConflictRejected() {
         ScheduleAdjustRequest req = new ScheduleAdjustRequest();
         req.setLessonId(10L);
-        req.setExpectTime(LocalDateTime.of(2026, 12, 1, 10, 0));
+        req.setExpectTime(LocalDateTime.now().plusDays(3));
         ScheduleLesson lesson = new ScheduleLesson();
         lesson.setId(10L);
         lesson.setStatus(1);
@@ -625,7 +693,7 @@ class ScheduleServiceMockTest {
         req.setId(reqId);
         req.setStatus(1);
         req.setLessonId(oldLessonId);
-        req.setExpectTime(LocalDateTime.of(2026, 7, 25, 14, 0));
+        req.setExpectTime(LocalDateTime.now().plusDays(3));
         when(scheduleAdjustRequestMapper.selectById(reqId)).thenReturn(req);
         when(scheduleAdjustRequestMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
 
@@ -662,6 +730,9 @@ class ScheduleServiceMockTest {
         // 误判为代课，教师该课次少结算 20%。
         // 与快捷调课路径保持一致：ScheduleQuickAdjustTest 同样断言调课不生成 sourceLessonId。
         assertThat(newLesson.getSourceLessonId()).isNull();
+        // A4：审批通过落地新课次后，通知新旧班级家长「课程调整」
+        verify(parentNotifyService).notifyLessonUpdated(any(ScheduleLesson.class),
+                any(ScheduleLesson.class));
     }
 
     @Test
@@ -671,7 +742,7 @@ class ScheduleServiceMockTest {
         req.setId(1L);
         req.setStatus(1);
         req.setLessonId(10L);
-        req.setExpectTime(LocalDateTime.of(2026, 7, 25, 14, 0));
+        req.setExpectTime(LocalDateTime.now().plusDays(3));
         when(scheduleAdjustRequestMapper.selectById(1L)).thenReturn(req);
         when(scheduleAdjustRequestMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
         when(scheduleLessonMapper.selectById(10L)).thenReturn(null);
@@ -688,7 +759,7 @@ class ScheduleServiceMockTest {
         req.setId(1L);
         req.setStatus(1);
         req.setLessonId(10L);
-        req.setExpectTime(LocalDateTime.of(2026, 7, 25, 14, 0));
+        req.setExpectTime(LocalDateTime.now().plusDays(3));
         when(scheduleAdjustRequestMapper.selectById(1L)).thenReturn(req);
         when(scheduleAdjustRequestMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
 
@@ -716,6 +787,7 @@ class ScheduleServiceMockTest {
     @Test
     @DisplayName("批量排课批次内教师冲突")
     void batchCreate_TeacherConflict() {
+        stubMasterData();
         ScheduleLesson a = buildLesson(1L, 1L, 1L, "09:00", "10:00");
         ScheduleLesson b = buildLesson(1L, 1L, 2L, "09:30", "10:30");
 
@@ -727,6 +799,7 @@ class ScheduleServiceMockTest {
     @Test
     @DisplayName("批量排课成功")
     void batchCreate_Success() {
+        stubMasterData();
         ScheduleLesson a = buildLesson(null, 1L, 1L, "09:00", "10:00");
         ScheduleLesson b = buildLesson(null, 2L, 2L, "10:00", "11:00");
         when(scheduleConflictService.checkConflict(any(ScheduleLesson.class)))
@@ -738,12 +811,38 @@ class ScheduleServiceMockTest {
         verify(scheduleLessonMapper, times(2)).insert(any(ScheduleLesson.class));
     }
 
+    /** 批量排课/智能排课的公共主数据桩（INC-30 后批量排课也会校验教师、班级、教室）。 */
+    private void stubMasterData() {
+        lenient().when(userMapper.selectById(anyLong())).thenAnswer(inv -> {
+            User u = new User();
+            u.setId(inv.getArgument(0));
+            u.setRoleCode("TEACHER");
+            u.setStatus(1);
+            return u;
+        });
+        lenient().when(classGroupMapper.selectById(anyLong())).thenAnswer(inv -> {
+            ClassGroup g = new ClassGroup();
+            g.setId(inv.getArgument(0));
+            g.setStatus(1);
+            g.setMaxStudentCount(100);
+            return g;
+        });
+        lenient().when(classroomMapper.selectById(anyLong())).thenAnswer(inv -> {
+            Classroom c = new Classroom();
+            c.setId(inv.getArgument(0));
+            c.setName("Room");
+            c.setCapacity(100);
+            c.setStatus(1);
+            return c;
+        });
+    }
+
     private ScheduleLesson buildLesson(Long classId, Long teacherId, Long classroomId, String start, String end) {
         ScheduleLesson sl = new ScheduleLesson();
         sl.setClassId(classId);
         sl.setTeacherId(teacherId);
         sl.setClassroomId(classroomId);
-        sl.setLessonDate(LocalDate.of(2026, 7, 20));
+        sl.setLessonDate(LocalDate.now().plusDays(7));
         sl.setStartTime(LocalTime.parse(start));
         sl.setEndTime(LocalTime.parse(end));
         return sl;
@@ -752,6 +851,7 @@ class ScheduleServiceMockTest {
     @Test
     @DisplayName("与已有课次冲突时抛出异常")
     void batchCreate_ExternalConflict() {
+        stubMasterData();
         ScheduleLesson a = buildLesson(null, 1L, 1L, "09:00", "10:00");
         when(scheduleConflictService.checkConflict(any(ScheduleLesson.class)))
                 .thenReturn(List.of("教师时间冲突"));
@@ -764,6 +864,7 @@ class ScheduleServiceMockTest {
     @Test
     @DisplayName("批量排课批次内教室冲突 — 不同教师同一教室同一时段")
     void batchCreate_ClassroomConflict() {
+        stubMasterData();
         ScheduleLesson a = buildLesson(null, 1L, 1L, "09:00", "10:00");
         ScheduleLesson b = buildLesson(null, 2L, 1L, "09:30", "10:30");
 
@@ -775,6 +876,7 @@ class ScheduleServiceMockTest {
     @Test
     @DisplayName("批量排课批次内班级冲突 — 同一班级同一时段不同教师")
     void batchCreate_ClassConflict() {
+        stubMasterData();
         ScheduleLesson a = buildLesson(1L, 1L, 1L, "09:00", "10:00");
         ScheduleLesson b = buildLesson(1L, 2L, 2L, "09:30", "10:30");
 
@@ -795,6 +897,7 @@ class ScheduleServiceMockTest {
     @Test
     @DisplayName("批量排课单个元素 — 不走内层循环")
     void batchCreate_SingleElement() {
+        stubMasterData();
         ScheduleLesson a = buildLesson(1L, 1L, 1L, "09:00", "10:00");
         when(scheduleConflictService.checkConflict(any(ScheduleLesson.class))).thenReturn(Collections.emptyList());
         when(scheduleLessonMapper.insert(any(ScheduleLesson.class))).thenReturn(1);

@@ -133,19 +133,22 @@ class SubstituteExecutorTest {
     }
 
     @Test
-    @DisplayName("代课冲突：冲突检测失败时不翻转原课次、不落库")
+    @DisplayName("代课冲突：CAS 先翻转原课次（避免自冲突），冲突检测失败时不落库")
     void executeSubstitute_conflictRejected() {
         initExecutor();
         ScheduleLesson old = oldLesson();
         when(userMapper.selectById(16L)).thenReturn(targetTeacher(16L));
         when(scheduleConflictService.checkConflict(any()))
                 .thenReturn(List.of("教师在该时段已有课次"));
+        when(scheduleLessonMapper.update(any(), any())).thenReturn(1);
 
         assertThatThrownBy(() -> executor.executeSubstitute(old, 16L, 1L, null, 4L))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("代课冲突");
 
-        verify(scheduleLessonMapper, never()).update(any(), any());
+        // INC-56/INC-02：CAS 已提前到冲突检测之前（事务回滚负责复原），因此 update 会被调用一次，
+        // 但冲突时绝不插入新课次
+        verify(scheduleLessonMapper, times(1)).update(any(), any());
         verify(scheduleLessonMapper, never()).insert(any(ScheduleLesson.class));
     }
 

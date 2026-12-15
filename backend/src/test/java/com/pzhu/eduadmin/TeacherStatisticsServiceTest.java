@@ -30,6 +30,7 @@ class TeacherStatisticsServiceTest {
 
     @Mock private ScheduleLessonMapper scheduleLessonMapper;
     @Mock private AttendanceMapper attendanceMapper;
+    @Mock private com.pzhu.eduadmin.modules.statistics.service.AttendanceRateCalculator attendanceRateCalculator;
     @InjectMocks private TeacherStatisticsServiceImpl statisticsService;
 
     private static final Long TEACHER_ID = 5L;
@@ -70,8 +71,10 @@ class TeacherStatisticsServiceTest {
         Attendance a1 = new Attendance(); a1.setStudentId(10L); a1.setStatus(1);
         Attendance a2 = new Attendance(); a2.setStudentId(11L); a2.setStatus(2);
         Attendance a3 = new Attendance(); a3.setStudentId(10L); a3.setStatus(3);
-        when(attendanceMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(3L, 2L);
         when(attendanceMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(a1, a2, a3));
+        // A2：到课率统一走 AttendanceRateCalculator（2/3 → 0.67）
+        when(attendanceRateCalculator.calculate(any(), any(), eq(TEACHER_ID)))
+                .thenReturn(new com.pzhu.eduadmin.modules.statistics.service.AttendanceRateCalculator.RateStat(2, 3));
 
         Map<String, Object> result = statisticsService.getOverview(TEACHER_ID);
 
@@ -86,6 +89,8 @@ class TeacherStatisticsServiceTest {
     void overview_emptyData_returnsZeros() {
         when(scheduleLessonMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
         when(scheduleLessonMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(Collections.emptyList());
+        when(attendanceRateCalculator.calculate(any(), any(), eq(TEACHER_ID)))
+                .thenReturn(new com.pzhu.eduadmin.modules.statistics.service.AttendanceRateCalculator.RateStat(0, 0));
 
         Map<String, Object> result = statisticsService.getOverview(TEACHER_ID);
 
@@ -141,6 +146,8 @@ class TeacherStatisticsServiceTest {
         when(scheduleLessonMapper.selectCount(any(LambdaQueryWrapper.class)))
                 .thenReturn(5L)  // total
                 .thenReturn(5L); // completed
+        when(attendanceRateCalculator.calculate(any(), any(), eq(TEACHER_ID)))
+                .thenReturn(new com.pzhu.eduadmin.modules.statistics.service.AttendanceRateCalculator.RateStat(0, 0));
 
         Map<String, Object> result = statisticsService.getOverview(TEACHER_ID);
         assertThat(result.get("completionRate")).isEqualTo(1.0);

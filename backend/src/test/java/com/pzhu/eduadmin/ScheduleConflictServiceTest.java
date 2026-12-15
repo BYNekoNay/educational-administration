@@ -4,8 +4,10 @@ import com.pzhu.eduadmin.modules.course.entity.ClassStudent;
 import com.pzhu.eduadmin.modules.course.mapper.ClassStudentMapper;
 import com.pzhu.eduadmin.modules.schedule.entity.RoomBooking;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
+import com.pzhu.eduadmin.modules.schedule.entity.TeacherLeave;
 import com.pzhu.eduadmin.modules.schedule.mapper.RoomBookingMapper;
 import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
+import com.pzhu.eduadmin.modules.schedule.mapper.TeacherLeaveMapper;
 import com.pzhu.eduadmin.modules.schedule.service.ScheduleConflictServiceImpl;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -37,6 +39,8 @@ class ScheduleConflictServiceTest {
     private RoomBookingMapper roomBookingMapper;
     @Mock
     private ClassStudentMapper classStudentMapper;
+    @Mock
+    private TeacherLeaveMapper teacherLeaveMapper;
 
     @InjectMocks
     private ScheduleConflictServiceImpl conflictService;
@@ -285,6 +289,41 @@ class ScheduleConflictServiceTest {
         when(classStudentMapper.selectList(any()))
                 .thenReturn(List.of(inClass))
                 .thenReturn(List.of());
+
+        List<String> conflicts = conflictService.checkConflict(lesson);
+
+        assertThat(conflicts).isEmpty();
+    }
+
+    @Test
+    @DisplayName("INC-03：教师请假期间排课应报「教师请假冲突」")
+    void shouldDetectTeacherLeaveConflict() {
+        ScheduleLesson lesson = newLesson(1L, 1L, 1L, "2026-07-10", "14:00", "15:30");
+
+        TeacherLeave leave = new TeacherLeave();
+        leave.setId(7L);
+        leave.setTeacherId(1L);
+        leave.setStartDate(LocalDate.parse("2026-07-08"));
+        leave.setEndDate(LocalDate.parse("2026-07-12"));
+        leave.setStatus(2);
+
+        when(scheduleLessonMapper.selectList(any())).thenReturn(List.of());
+        when(roomBookingMapper.selectList(any())).thenReturn(List.of());
+        when(teacherLeaveMapper.selectList(any())).thenReturn(List.of(leave));
+
+        List<String> conflicts = conflictService.checkConflict(lesson);
+
+        assertThat(conflicts).anyMatch(c -> c.contains("教师请假冲突"));
+    }
+
+    @Test
+    @DisplayName("INC-03 反例：请假区间不覆盖课次日期时不误报")
+    void shouldNotDetectTeacherLeaveConflictOutsideRange() {
+        ScheduleLesson lesson = newLesson(1L, 1L, 1L, "2026-07-20", "14:00", "15:30");
+
+        when(scheduleLessonMapper.selectList(any())).thenReturn(List.of());
+        when(roomBookingMapper.selectList(any())).thenReturn(List.of());
+        when(teacherLeaveMapper.selectList(any())).thenReturn(List.of());
 
         List<String> conflicts = conflictService.checkConflict(lesson);
 

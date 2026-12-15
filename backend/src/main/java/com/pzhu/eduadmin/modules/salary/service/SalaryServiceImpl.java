@@ -63,6 +63,16 @@ public class SalaryServiceImpl implements SalaryService {
     private final CourseMapper courseMapper;
     private final ClassGroupMapper classGroupMapper;
 
+    /**
+     * 自身代理（INC-23）：批量结算里逐个教师调用 calculateSalary 时，
+     * 若直接 this.calculateSalary(...) 会绕过 Spring 事务代理，@Transactional 形同虚设——
+     * 单个教师算到一半失败（薪资主表已插、明细未插）会留下半条脏数据，且失败的那次不回滚。
+     * 用手工注入的自身代理调用，才能让每个教师各自一个独立事务、"单教师失败不阻断整体"真正成立。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private SalaryService self;
+
     private static final Map<String, SFunction<SalaryRule, ?>> RULE_SORT_MAP = Map.of("id", SalaryRule::getId);
     private static final Map<String, SFunction<TeacherSalary, ?>> SALARY_SORT_MAP = Map.of(
             "id", TeacherSalary::getId, "salaryMonth", TeacherSalary::getSalaryMonth,
@@ -499,7 +509,9 @@ public class SalaryServiceImpl implements SalaryService {
 
         for (User teacher : teachers) {
             try {
-                TeacherSalary salary = calculateSalary(salaryMonth, teacher.getId(),
+                // INC-23：走自身代理，确保 calculateSalary 的 @Transactional 生效（单测中 self 为空则退回 this）
+                SalaryService target = self != null ? self : this;
+                TeacherSalary salary = target.calculateSalary(salaryMonth, teacher.getId(),
                         bonusAmount != null ? bonusAmount : BigDecimal.ZERO, force);
                 successCount++;
                 if (salary.getTotalAmount() != null) {

@@ -3,6 +3,7 @@ package com.pzhu.eduadmin.modules.evaluation.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.pzhu.eduadmin.common.BusinessException;
 import com.pzhu.eduadmin.modules.attendance.service.AttendanceService;
+import com.pzhu.eduadmin.modules.evaluation.dto.PublicScheduleItem;
 import com.pzhu.eduadmin.modules.evaluation.dto.PublicScheduleShareVO;
 import com.pzhu.eduadmin.modules.evaluation.dto.ScheduleShareCreateRequest;
 import com.pzhu.eduadmin.modules.evaluation.entity.ScheduleShare;
@@ -120,8 +121,24 @@ public class ScheduleShareService {
         vo.setContactPhone(student != null ? maskPhone(student.getContactPhone()) : "");
         vo.setExpireTime(share.getExpireTime());
         List<ScheduleLesson> lessons = attendanceService.getStudentSchedules(share.getStudentId());
-        // 公开接口限制返回量，避免超长响应
-        vo.setLessons(lessons != null && lessons.size() > 200 ? lessons.subList(0, 200) : lessons);
+        // INC-44：公开链接只返回白名单字段。原来直接把 ScheduleLesson 实体（含 leaveStatus、
+        // teacherId/teacherName、classroomId、考勤待办标记）吐给未登录访客，等于把孩子的请假
+        // 记录和内部主键一起公开了。
+        List<PublicScheduleItem> items = (lessons == null ? List.<ScheduleLesson>of() : lessons).stream()
+                .map(l -> {
+                    PublicScheduleItem item = new PublicScheduleItem();
+                    item.setLessonDate(l.getLessonDate());
+                    item.setStartTime(l.getStartTime());
+                    item.setEndTime(l.getEndTime());
+                    item.setStatus(l.getStatus());
+                    item.setClassName(l.getClassName());
+                    item.setCourseName(l.getCourseName());
+                    return item;
+                })
+                // 公开接口限制返回量，避免超长响应
+                .limit(200)
+                .toList();
+        vo.setLessons(items);
         return vo;
     }
 

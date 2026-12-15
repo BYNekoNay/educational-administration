@@ -133,7 +133,16 @@ public class ExamController {
     @RequirePermission({"menu:exam"})
     public Result<ExamSignup> updateExamSignup(@PathVariable Long id, @RequestBody ExamSignup signup) {
         signup.setId(id);
-        return Result.success(examService.updateExamSignup(signup));
+        ExamSignup updated = examService.updateExamSignup(signup);
+        // A4：携带成绩的编辑视为成绩录入，通知学员绑定家长（异常隔离，不影响保存）
+        if (signup.getScore() != null) {
+            try {
+                parentNotifyService.notifyExamScore(updated);
+            } catch (Exception ignored) {
+                // 家长通知失败不影响成绩保存
+            }
+        }
+        return Result.success(updated);
     }
 
     /**
@@ -172,7 +181,13 @@ public class ExamController {
                 req.setId(signupId);
                 req.setScore(item.getScore());
                 req.setStatus(2);
-                examService.updateExamSignup(req);
+                ExamSignup updated = examService.updateExamSignup(req);
+                // A4：成绩录入后通知学员绑定家长（逐条异常隔离，与发证通知同口径）
+                try {
+                    parentNotifyService.notifyExamScore(updated);
+                } catch (Exception ignored) {
+                    // 家长通知失败不影响成绩录入结果
+                }
                 result.success();
             } catch (Exception e) {
                 result.fail(signupId, e.getMessage() != null ? e.getMessage() : "录入成绩失败");

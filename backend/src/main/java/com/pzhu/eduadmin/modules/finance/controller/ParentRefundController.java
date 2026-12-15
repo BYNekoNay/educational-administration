@@ -86,10 +86,12 @@ public class ParentRefundController {
                         c -> c.getName() == null ? "" : c.getName(), (a, b) -> a));
 
         // 取缴费金额和剩余课时
+        // A6：原 `.ne(status, 2)` 会漏掉历史 status 为 NULL 的缴费行（SQL 中 NULL != 2 为 UNKNOWN），
+        // 导致已缴金额偏小、可退金额虚高；改走公共「有效缴费」条件（status=1 或 NULL）。
         List<PaymentRecord> payments = paymentRecordMapper.selectList(
                 new LambdaQueryWrapper<PaymentRecord>()
                         .in(PaymentRecord::getEnrollmentId, enrollmentIds)
-                        .ne(PaymentRecord::getStatus, 2));
+                        .and(com.pzhu.eduadmin.common.QueryConditions.validPayment()));
         Map<Long, BigDecimal> paidMap = new HashMap<>();
         for (PaymentRecord p : payments) {
             paidMap.merge(p.getEnrollmentId(), p.getAmount() != null ? p.getAmount() : BigDecimal.ZERO, BigDecimal::add);

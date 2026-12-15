@@ -85,12 +85,13 @@ public class LoginAttemptService {
         }
     }
 
-    /** 登录成功后清除该账号的失败计数（成功一次即重置，避免累计误伤） */
+    /** 登录成功后清除该账号的失败计数（成功一次即重置，避免累计误伤）。
+     *
+     * <p>INC-37：<b>只清账号维度，不清 IP 维度</b>。原来成功登录会连 IP 计数一起清零，
+     * 攻击者只要手上有任意一个能登录的账号，就能「试几次 → 登录一次」把 IP 限流无限重置。</p>
+     */
     public void clearSuccess(String username, String clientIp) {
         clear(userDimension(username));
-        if (clientIp != null && !clientIp.isBlank()) {
-            clear(ipDimension(clientIp));
-        }
     }
 
     // ====== 存储层：Redis 优先，失败降级 ======
@@ -113,7 +114,17 @@ public class LoginAttemptService {
         try {
             if (redis != null) {
                 Long count = redis.opsForValue().increment(key);
-                if (count != null && count == 1) {
+                if (count == null) {
+                    return;
+                }
+                if (count == 1) {
+                    redis.expire(key, ttlSeconds, TimeUnit.SECONDS);
+                    return;
+                }
+                // INC-37：INCR 与 EXPIRE 是两条命令，中间崩溃/断连会让 key 永不过期 → 账号被永久锁定。
+                // 这里对后续每次失败做自愈：发现 TTL 丢失（-1）就补一次过期时间，且不延长正常窗口。
+                Long ttl = redis.getExpire(key, TimeUnit.SECONDS);
+                if (ttl != null && ttl < 0) {
                     redis.expire(key, ttlSeconds, TimeUnit.SECONDS);
                 }
                 return;

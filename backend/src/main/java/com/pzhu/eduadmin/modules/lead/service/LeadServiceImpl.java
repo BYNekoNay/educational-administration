@@ -213,14 +213,33 @@ public class LeadServiceImpl implements LeadService {
             throw new BusinessException(409, "该线索已转化或已关闭，无法重复转正");
         }
         // 2. 创建正式学员（在读）
-        Student student = new Student();
-        student.setName(lead.getStudentName());
-        student.setContactPhone(lead.getParentPhone());
-        student.setStatus(1);
-        try {
-            studentMapper.insert(student);
-        } catch (DuplicateKeyException e) {
-            throw new BusinessException(409, "学员创建冲突，请重试");
+        // INC-25：先按「姓名 + 联系电话」复用已有学员档案，避免同一孩子被转正出多条学员记录
+        // （重复档案会导致课时账户分裂、家长绑定错乱、到课率统计翻倍）。
+        Student student = null;
+        if (lead.getParentPhone() != null && !lead.getParentPhone().isBlank()
+                && lead.getStudentName() != null && !lead.getStudentName().isBlank()) {
+            student = studentMapper.selectList(new LambdaQueryWrapper<Student>()
+                            .eq(Student::getContactPhone, lead.getParentPhone())
+                            .eq(Student::getName, lead.getStudentName())
+                            .orderByAsc(Student::getId))
+                    .stream().findFirst().orElse(null);
+        }
+        if (student != null) {
+            // 已存在（可能已退班）→ 恢复在读，不再新建
+            if (!Integer.valueOf(1).equals(student.getStatus())) {
+                student.setStatus(1);
+                studentMapper.updateById(student);
+            }
+        } else {
+            student = new Student();
+            student.setName(lead.getStudentName());
+            student.setContactPhone(lead.getParentPhone());
+            student.setStatus(1);
+            try {
+                studentMapper.insert(student);
+            } catch (DuplicateKeyException e) {
+                throw new BusinessException(409, "学员创建冲突，请重试");
+            }
         }
 
         // 2.1 解析家长：优先试听预约记录的 parent_user_id，其次手机号匹配 PARENT，

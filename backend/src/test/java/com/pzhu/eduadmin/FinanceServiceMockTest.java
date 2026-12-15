@@ -808,8 +808,9 @@ class FinanceServiceMockTest {
 
             // auto-calculated amount (1000) must be set on record and persisted
             assertThat(result.getAmount()).isEqualByComparingTo(new BigDecimal("1000.00"));
-            // Verify amount persistence update was called (CAS update + amount update = 2 calls)
-            verify(refundMapper, times(2)).update(any(), any());
+            // Verify amount persistence update was called
+            // CAS 状态更新 + 回退课时数回写（INC-05 配套）+ 金额持久化 = 3 次
+            verify(refundMapper, times(3)).update(any(), any());
         }
 
         @Test

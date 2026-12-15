@@ -358,7 +358,15 @@ public class ExamServiceImpl implements ExamService {
             if (certificateNo.length() > 60) {
                 throw new BusinessException(400, "证书编号长度不能超过60");
             }
-            wrapper.set(ExamSignup::getCertificateNo, certificateNo.trim());
+            // INC-08：证书编号必须全局唯一，否则验真接口按编号取最新会指错证书
+            String normalizedNo = certificateNo.trim();
+            Long dup = examSignupMapper.selectCount(new LambdaQueryWrapper<ExamSignup>()
+                    .eq(ExamSignup::getCertificateNo, normalizedNo)
+                    .ne(ExamSignup::getId, signupId));
+            if (dup != null && dup > 0) {
+                throw new BusinessException(409, "证书编号【" + normalizedNo + "】已被其他报名占用，请重新编号");
+            }
+            wrapper.set(ExamSignup::getCertificateNo, normalizedNo);
         }
         if (hasFile) {
             // 只接受本系统受保护下载路径，防止注入外链或越权路径

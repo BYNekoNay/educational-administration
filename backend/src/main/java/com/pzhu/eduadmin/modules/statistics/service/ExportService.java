@@ -1,6 +1,7 @@
 package com.pzhu.eduadmin.modules.statistics.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.pzhu.eduadmin.common.BusinessException;
 import com.pzhu.eduadmin.modules.course.entity.ClassGroup;
 import com.pzhu.eduadmin.modules.course.entity.Course;
 import com.pzhu.eduadmin.modules.course.mapper.ClassGroupMapper;
@@ -91,7 +92,7 @@ public class ExportService {
                 .ge(startDate != null, PaymentRecord::getPayTime, startDate != null ? startDate + " 00:00:00" : null)
                 .lt(endDate != null, PaymentRecord::getPayTime, endDate != null ? java.time.LocalDate.parse(endDate).plusDays(1) + " 00:00:00" : null)
                 .eq(payType != null, PaymentRecord::getPayType, payType)
-                .and(w -> w.eq(PaymentRecord::getStatus, 1).or().isNull(PaymentRecord::getStatus))
+                .and(com.pzhu.eduadmin.common.QueryConditions.validPayment())
                 .orderByDesc(PaymentRecord::getPayTime);
         if (keyword != null && !keyword.isBlank()) {
             List<Long> ids = studentMapper.selectIdsByNameLikeIncludeDeleted(keyword.trim()).stream()
@@ -103,6 +104,7 @@ public class ExportService {
             }
         }
         List<PaymentRecord> records = paymentRecordMapper.selectList(qw);
+        assertExportRows(records.size(), "收费台账");
         SXSSFWorkbook wb = new SXSSFWorkbook(100);
         ByteArrayOutputStream buf = new ByteArrayOutputStream(256 * 1024);
         try {
@@ -154,6 +156,7 @@ public class ExportService {
                         .ge(startDate != null, LessonFlow::getCreateTime, startDate != null ? startDate + " 00:00:00" : null)
                         .lt(endDate != null, LessonFlow::getCreateTime, endDate != null ? java.time.LocalDate.parse(endDate).plusDays(1) + " 00:00:00" : null)
                         .orderByDesc(LessonFlow::getCreateTime));
+        assertExportRows(records.size(), "课时流水");
 
         SXSSFWorkbook wb = new SXSSFWorkbook(100);
         ByteArrayOutputStream buf = new ByteArrayOutputStream(256 * 1024);
@@ -207,6 +210,7 @@ public class ExportService {
                 new LambdaQueryWrapper<TeacherSalary>()
                         .eq(hasMonth, TeacherSalary::getSalaryMonth, month)
                         .orderByDesc(TeacherSalary::getSalaryMonth));
+        assertExportRows(records.size(), "薪资结算");
 
         SXSSFWorkbook wb = new SXSSFWorkbook(100);
         ByteArrayOutputStream buf = new ByteArrayOutputStream(256 * 1024);
@@ -392,6 +396,7 @@ public class ExportService {
         applyEnrollmentKeyword(wrapper, keyword);
         wrapper.orderByDesc(Enrollment::getCreateTime);
         List<Enrollment> records = enrollmentMapper.selectList(wrapper);
+        assertExportRows(records.size(), "报名台账");
         enrichEnrollmentNames(records);
         Map<Long, BigDecimal> amounts = buildEnrollmentAmounts(records);
 
@@ -470,6 +475,7 @@ public class ExportService {
         }
         wrapper.orderByDesc(ExamSignup::getId);
         List<ExamSignup> records = examSignupMapper.selectList(wrapper);
+        assertExportRows(records.size(), "考级报名");
         if (records.isEmpty()) {
             return Collections.emptyList();
         }
@@ -865,6 +871,17 @@ public class ExportService {
      * （内容其实是完整的）。改后顺序固定为：设头 → 设长度 → 取流写出，
      * 一旦开始写流响应即提交，之后设 header 全部被丢弃。</p>
      */
+    /** 单次导出最大行数（INC-10）：超过直接拒绝，避免全量 selectList + 内存行对象把堆撑爆。 */
+    private static final int MAX_EXPORT_ROWS = 50000;
+
+    /** 导出规模闸门：请求方需缩小时间范围/加筛选条件后再导。 */
+    private void assertExportRows(int size, String what) {
+        if (size > MAX_EXPORT_ROWS) {
+            throw new BusinessException(400, what + "导出数据量过大（" + size + " 行，单次上限 "
+                    + MAX_EXPORT_ROWS + " 行），请缩小时间范围或补充筛选条件后重试");
+        }
+    }
+
     private void flushWorkbook(HttpServletResponse response, byte[] bytes, String filename) throws IOException {
         setResponseHeader(response, filename);
         response.setContentLengthLong(bytes.length);

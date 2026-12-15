@@ -6,7 +6,9 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.pzhu.eduadmin.common.BusinessException;
 import com.pzhu.eduadmin.common.EntityNameResolver;
 import com.pzhu.eduadmin.modules.course.entity.ClassGroup;
+import com.pzhu.eduadmin.modules.course.entity.ClassStudent;
 import com.pzhu.eduadmin.modules.course.mapper.ClassGroupMapper;
+import com.pzhu.eduadmin.modules.course.mapper.ClassStudentMapper;
 import com.pzhu.eduadmin.modules.lead.dto.ParentTrialRequest;
 import com.pzhu.eduadmin.modules.lead.entity.LeadInfo;
 import com.pzhu.eduadmin.modules.lead.entity.TrialBooking;
@@ -53,6 +55,7 @@ public class TrialServiceImpl implements TrialService {
     private final ParentNotifyService parentNotifyService;
     private final ScheduleLessonMapper scheduleLessonMapper;
     private final ClassGroupMapper classGroupMapper;
+    private final ClassStudentMapper classStudentMapper;
     private final ClassroomMapper classroomMapper;
     private final EntityNameResolver nameResolver;
     private final OperationLogService operationLogService;
@@ -123,13 +126,19 @@ public class TrialServiceImpl implements TrialService {
         if (trialClass == null || (booking.getCourseId() != null && !booking.getCourseId().equals(trialClass.getCourseId()))) {
             throw new BusinessException(409, "试听课次与预约课程不一致");
         }
-        // 试听不占正式在班名额，但同一课次的已确认试听人数要受班级容量约束
+        // 试听不占正式在班名额，但教室座位是共享的（INC-32）：
+        // 原实现只数同课次的已确认试听人数，忽略了该班正式在班学员，班级 8 人满员时仍能塞 8 个试听。
         Long activeCount = trialBookingMapper.selectCount(new LambdaQueryWrapper<TrialBooking>()
                 .eq(TrialBooking::getScheduleId, scheduleId)
                 .eq(TrialBooking::getStatus, STATUS_CONFIRMED));
+        Long enrolledCount = classStudentMapper.selectCount(new LambdaQueryWrapper<ClassStudent>()
+                .eq(ClassStudent::getClassId, lesson.getClassId())
+                .eq(ClassStudent::getStatus, 1));
+        long used = (activeCount == null ? 0 : activeCount) + (enrolledCount == null ? 0 : enrolledCount);
         int max = trialClass.getMaxStudentCount() != null ? trialClass.getMaxStudentCount() : 0;
-        if (max > 0 && activeCount != null && activeCount >= max) {
-            throw new BusinessException(409, "该试听课次已满（容量" + max + "），请换课次");
+        if (max > 0 && used >= max) {
+            throw new BusinessException(409, "该课次班级已满（在班 " + enrolledCount + " 人 + 试听 "
+                    + activeCount + " 人，容量 " + max + "），请换课次");
         }
         // CAS 0→1 + 绑定课次
         int updated = trialBookingMapper.update(null, new LambdaUpdateWrapper<TrialBooking>()
@@ -163,6 +172,12 @@ public class TrialServiceImpl implements TrialService {
         if (booking.getStatus() == null || booking.getStatus() != STATUS_CONFIRMED) {
             throw new BusinessException(409, "仅已确认的预约可签到试听");
         }
+        // INC-32：签到要有时间窗，否则可以提前几天把"已到店"点掉，试听到店率失真
+        LocalDateTime start = trialLessonStart(booking);
+        if (start != null && LocalDateTime.now().isBefore(start.minusMinutes(30))) {
+            throw new BusinessException(409, "试听课次 " + start.toLocalDate() + " " + start.toLocalTime()
+                    + " 才开始，开课前 30 分钟内才能签到");
+        }
         int updated = trialBookingMapper.update(null, new LambdaUpdateWrapper<TrialBooking>()
                 .eq(TrialBooking::getId, id)
                 .eq(TrialBooking::getStatus, STATUS_CONFIRMED)
@@ -192,6 +207,12 @@ public class TrialServiceImpl implements TrialService {
         TrialBooking booking = requireTrial(id);
         if (booking.getStatus() == null || booking.getStatus() != STATUS_CONFIRMED) {
             throw new BusinessException(409, "仅已确认的预约可标记爽约");
+        }
+        // INC-32：爽约只能在课次开始之后判定，课前无法知道家长到底来不来
+        LocalDateTime start = trialLessonStart(booking);
+        if (start != null && LocalDateTime.now().isBefore(start)) {
+            throw new BusinessException(409, "试听课次尚未开始（" + start.toLocalDate() + " " + start.toLocalTime()
+                    + "），不能标记爽约");
         }
         int updated = trialBookingMapper.update(null, new LambdaUpdateWrapper<TrialBooking>()
                 .eq(TrialBooking::getId, id)
@@ -243,10 +264,16 @@ public class TrialServiceImpl implements TrialService {
         }
         String parentName = StringUtils.hasText(request.getParentName())
                 ? request.getParentName() : parent.getRealName();
-        // 自动创建/关联线索：同手机号已有线索则复用（保留原来源渠道），否则新建线上H5线索
-        LeadInfo lead = leadInfoMapper.selectOne(new LambdaQueryWrapper<LeadInfo>()
-                .eq(LeadInfo::getParentPhone, phone)
-                .orderByDesc(LeadInfo::getId));
+        // 自动创建/关联线索（INC-26）：
+        // 同一手机号可能对应多个孩子（兄弟姐妹），只按手机号取「任意最新线索」会把二宝的试听
+        // 挂到大宝的线索上，甚至复用到已转化/已关闭线索。改为「手机号 + 学员姓名」且仅限
+        // 仍在跟进的线索（0新/1跟进中/2已预约/3已到访）。
+        LeadInfo lead = leadInfoMapper.selectList(new LambdaQueryWrapper<LeadInfo>()
+                        .eq(LeadInfo::getParentPhone, phone)
+                        .eq(LeadInfo::getStudentName, request.getStudentName())
+                        .in(LeadInfo::getStatus, java.util.List.of(0, 1, 2, 3))
+                        .orderByDesc(LeadInfo::getId))
+                .stream().findFirst().orElse(null);
         if (lead == null) {
             lead = new LeadInfo();
             lead.setStudentName(request.getStudentName());
@@ -267,10 +294,13 @@ public class TrialServiceImpl implements TrialService {
         booking.setPreferredDate(request.getPreferredDate());
         booking.setStatus(STATUS_PENDING);
         if (StringUtils.hasText(request.getRemark())) {
-            // 备注无独立列，并入 lead.remark 便于顾问跟进
+            // 备注无独立列，并入 lead.remark 便于顾问跟进。
+            // INC-26：追加而不是覆盖——原实现会把顾问已写的跟进笔记整段冲掉。
+            String merged = StringUtils.hasText(lead.getRemark())
+                    ? lead.getRemark() + "；" + request.getRemark() : request.getRemark();
             leadInfoMapper.update(null, new LambdaUpdateWrapper<LeadInfo>()
                     .eq(LeadInfo::getId, lead.getId())
-                    .set(LeadInfo::getRemark, request.getRemark()));
+                    .set(LeadInfo::getRemark, merged));
         }
         trialBookingMapper.insert(booking);
         return booking;
@@ -364,6 +394,18 @@ public class TrialServiceImpl implements TrialService {
             throw new BusinessException(404, "试听预约不存在");
         }
         return booking;
+    }
+
+    /** 试听课次开始时间；未绑课次或课次缺时间时返回 null（历史数据不阻断操作）。 */
+    private LocalDateTime trialLessonStart(TrialBooking booking) {
+        if (booking.getScheduleId() == null) {
+            return null;
+        }
+        ScheduleLesson lesson = scheduleLessonMapper.selectById(booking.getScheduleId());
+        if (lesson == null || lesson.getLessonDate() == null || lesson.getStartTime() == null) {
+            return null;
+        }
+        return LocalDateTime.of(lesson.getLessonDate(), lesson.getStartTime());
     }
 
     /** 推进关联线索至目标状态（仅低阶段可推进：新线索/跟进中→已约试听；已约→已试听）。 */

@@ -254,6 +254,43 @@ public class LessonEvaluationService {
         return getWithDisplay(evaluation.getId());
     }
 
+    /**
+     * 家长修改自己提交的评价（INC-58）。
+     *
+     * <p>允许范围：本人提交、且机构尚未回复（reply 为空）。已回复/已审核的评价不允许改动，
+     * 否则机构基于旧内容做的回复会与展示内容不符。评分与内容校验口径与创建一致。</p>
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public LessonEvaluation updateMine(Long parentUserId, Long id, EvaluationCreateRequest request) {
+        LessonEvaluation evaluation = evaluationMapper.selectById(id);
+        if (evaluation == null) {
+            throw new BusinessException(404, "评价不存在");
+        }
+        if (!Objects.equals(evaluation.getParentUserId(), parentUserId)) {
+            throw new BusinessException(403, "无权修改他人评价");
+        }
+        if (StringUtils.hasText(evaluation.getReply())) {
+            throw new BusinessException(409, "机构已回复该评价，不能再修改");
+        }
+        if (request == null) {
+            throw new BusinessException(400, "请求内容不能为空");
+        }
+        if (request.getRating() == null || request.getRating() < 1 || request.getRating() > 5) {
+            throw new BusinessException(400, "评分必须为 1-5 星");
+        }
+        String content = request.getContent() != null ? request.getContent().trim() : null;
+        if (content != null && content.length() > 500) {
+            throw new BusinessException(400, "评价内容不能超过 500 字");
+        }
+        evaluation.setRating(request.getRating());
+        evaluation.setContent(content);
+        evaluationMapper.updateById(evaluation);
+        operationLogService.log("家长评价",
+                "修改评价（评价id=" + id + "，评分=" + request.getRating() + "）",
+                "LESSON_EVALUATION", id);
+        return getWithDisplay(id);
+    }
+
     public Page<LessonEvaluation> pageAdmin(int pageNum, int pageSize, Integer evaluationType,
                                             Integer rating, Long teacherId, Long courseId,
                                             Integer status, Boolean replied, String keyword) {
@@ -411,14 +448,25 @@ public class LessonEvaluationService {
                 : classGroupMapper.selectBatchIds(classIds).stream()
                 .collect(Collectors.toMap(ClassGroup::getId, ClassGroup::getClassName, (a, b) -> a));
         for (LessonEvaluation e : list) {
-            e.setStudentName(studentNames.getOrDefault(e.getStudentId(), ""));
-            e.setCourseName(courseNames.getOrDefault(e.getCourseId(), ""));
-            e.setTeacherName(teacherNames.getOrDefault(e.getTeacherId(), ""));
-            ScheduleLesson lesson = lessons.get(e.getLessonId());
-            if (lesson != null) {
-                e.setLessonDate(lesson.getLessonDate());
-                e.setClassName(classNames.getOrDefault(lesson.getClassId(), ""));
+            e.setStudentName(nameOf(studentNames, e.getStudentId()));
+            e.setCourseName(nameOf(courseNames, e.getCourseId()));
+            e.setTeacherName(nameOf(teacherNames, e.getTeacherId()));
+            // 课程/教师级评价（evaluationType=2）没有 lessonId，Map.of() 对 null key 会抛 NPE，
+            // 必须显式判空，否则家长提交课程评价直接 500。
+            if (e.getLessonId() != null) {
+                ScheduleLesson lesson = lessons.get(e.getLessonId());
+                if (lesson != null) {
+                    e.setLessonDate(lesson.getLessonDate());
+                    e.setClassName(nameOf(classNames, lesson.getClassId()));
+                }
             }
         }
+    }
+
+    /** 名称映射取值：key 为空或 Map 为不可变空 Map 时都安全，返回空串。 */
+    private static String nameOf(Map<Long, String> map, Long key) {
+        if (key == null || map == null || map.isEmpty()) return "";
+        String value = map.get(key);
+        return value == null ? "" : value;
     }
 }

@@ -81,6 +81,7 @@ class LeadTrialTest {
     @Mock private ParentNotifyService parentNotifyService;
     @Mock private ScheduleLessonMapper scheduleLessonMapper;
     @Mock private com.pzhu.eduadmin.modules.course.mapper.ClassGroupMapper classGroupMapper;
+    @Mock private com.pzhu.eduadmin.modules.course.mapper.ClassStudentMapper classStudentMapper;
     @Mock private ClassroomMapper classroomMapper;
 
     @Mock private com.pzhu.eduadmin.modules.statistics.service.OperationLogService operationLogService;
@@ -108,8 +109,8 @@ class LeadTrialTest {
                 studentMapper, enrollmentMapper, nameResolver, userMapper, operationLogService,
                 enrollmentService, trialBookingMapper, parentStudentMapper, parentNotifyService, userService);
         trialService = new TrialServiceImpl(trialBookingMapper, leadInfoMapper, userMapper,
-                parentNotifyService, scheduleLessonMapper, classGroupMapper, classroomMapper,
-                nameResolver, operationLogService);
+                parentNotifyService, scheduleLessonMapper, classGroupMapper, classStudentMapper,
+                classroomMapper, nameResolver, operationLogService);
         lenient().when(nameResolver.getStudentName(anyLong())).thenReturn("周子墨");
         lenient().when(nameResolver.getCourseName(anyLong())).thenReturn("主持人班");
         lenient().when(nameResolver.getUserDisplayName(anyLong())).thenReturn("王顾问");
@@ -375,12 +376,13 @@ class LeadTrialTest {
     }
 
     @Test
-    @DisplayName("家长提交试听：同手机号已有线索则复用，不重复建线索")
+    @DisplayName("家长提交试听：同手机号同姓名的在跟进线索则复用，不重复建线索")
     void parentCreateTrial_reusesLeadByPhone() {
         when(userMapper.selectById(7L)).thenReturn(parent());
         LeadInfo existing = lead(1);
         existing.setId(20L);
-        when(leadInfoMapper.selectOne(any())).thenReturn(existing);
+        // INC-26：改为「手机号 + 学员姓名 + 在跟进状态」查列表
+        when(leadInfoMapper.selectList(any())).thenReturn(java.util.List.of(existing));
         when(trialBookingMapper.insert(any(TrialBooking.class))).thenReturn(1);
 
         TrialBooking result = trialService.parentCreateTrial(7L, parentRequest());

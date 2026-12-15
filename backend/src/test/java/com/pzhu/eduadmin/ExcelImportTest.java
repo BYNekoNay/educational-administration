@@ -226,10 +226,15 @@ class ExcelImportTest {
         lenient().when(classGroupMapper.selectById(1L)).thenReturn(group);
         User teacher = new User();
         teacher.setId(3L);
+        teacher.setRoleCode("TEACHER"); // INC-30：导入校验教师角色/启用状态
+        teacher.setStatus(1);
         lenient().when(userMapper.selectById(3L)).thenReturn(teacher);
         com.pzhu.eduadmin.modules.schedule.entity.Classroom room =
                 new com.pzhu.eduadmin.modules.schedule.entity.Classroom();
         room.setId(2L);
+        room.setName("Room");
+        room.setCapacity(20);
+        room.setStatus(1);
         lenient().when(classroomMapper.selectById(2L)).thenReturn(room);
     }
 

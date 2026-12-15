@@ -1,12 +1,11 @@
 package com.pzhu.eduadmin.modules.evaluation.dto;
 
-import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
 import lombok.Data;
 
 import java.time.LocalDateTime;
 import java.util.List;
 
-/** 免登录分享的脱敏课表。 */
+/** 免登录分享的脱敏课表（INC-44：课次改为字段白名单视图，不再直接回 ScheduleLesson 实体）。 */
 @Data
 public class PublicScheduleShareVO {
 
@@ -16,5 +15,5 @@ public class PublicScheduleShareVO {
 
     private LocalDateTime expireTime;
 
-    private List<ScheduleLesson> lessons;
+    private List<PublicScheduleItem> lessons;
 }

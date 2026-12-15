@@ -64,6 +64,7 @@ class ParentNotifyServiceTest {
     @Mock private LessonAccountMapper lessonAccountMapper;
     @Mock private EntityNameResolver nameResolver;
     @Mock private com.pzhu.eduadmin.modules.system.service.SysConfigService sysConfigService;
+    @Mock private com.pzhu.eduadmin.modules.schedule.mapper.ClassroomMapper classroomMapper;
 
     private ParentNotifyService service;
 
@@ -71,7 +72,7 @@ class ParentNotifyServiceTest {
     void setUp() {
         service = new ParentNotifyService(notificationService, parentStudentMapper,
                 scheduleLessonMapper, classGroupMapper, classStudentMapper, lessonAccountMapper,
-                nameResolver, sysConfigService);
+                nameResolver, sysConfigService, classroomMapper);
         lenient().when(sysConfigService.getInt(org.mockito.ArgumentMatchers.eq("enrollment.hold_hours"),
                 org.mockito.ArgumentMatchers.anyInt())).thenReturn(24);
         // 两个绑定家长 7 / 9
@@ -449,5 +450,160 @@ class ParentNotifyServiceTest {
         assertThat(captor.getAllValues().get(0).getContent())
                 .contains("张老师").contains("周老师").contains("美术周末A班");
         assertThat(captor.getAllValues().get(0).getType()).isEqualTo("LESSON_SUBSTITUTE");
+    }
+
+    // ==================== 排课变更 / 财务结果（A4） ====================
+
+    /** 班级在读学员（学员 5 在班），配合 setUp 的家长绑定 [7,9] 构成收件人。 */
+    private void givenClassParentRecipients() {
+        com.pzhu.eduadmin.modules.course.entity.ClassStudent cs =
+                new com.pzhu.eduadmin.modules.course.entity.ClassStudent();
+        cs.setStudentId(5L);
+        cs.setStatus(1);
+        when(classStudentMapper.selectList(any())).thenReturn(List.of(cs));
+    }
+
+    @Test
+    @DisplayName("排课新增：按班级在读学员家长发送，dedupe 含课次ID（A4）")
+    void notifyLessonCreated_notifiesClassParents() {
+        givenClassParentRecipients();
+        when(nameResolver.getClassName(3L)).thenReturn("主持B班");
+        when(nameResolver.getUserDisplayName(4L)).thenReturn("王老师");
+
+        ScheduleLesson lesson = new ScheduleLesson();
+        lesson.setId(60L);
+        lesson.setClassId(3L);
+        lesson.setTeacherId(4L);
+        lesson.setLessonDate(java.time.LocalDate.now().plusDays(2));
+        lesson.setStartTime(java.time.LocalTime.of(14, 0));
+        lesson.setEndTime(java.time.LocalTime.of(15, 30));
+
+        service.notifyLessonCreated(lesson);
+
+        verify(notificationService, times(2)).sendOnce(anyLong(), any(Notification.class),
+                contains("LESSON_CREATE:60:"));
+        org.mockito.ArgumentCaptor<Notification> captor =
+                org.mockito.ArgumentCaptor.forClass(Notification.class);
+        verify(notificationService, atLeastOnce()).sendOnce(anyLong(), captor.capture(), anyString());
+        Notification n = captor.getValue();
+        assertThat(n.getType()).isEqualTo("LESSON_CREATED");
+        assertThat(n.getTitle()).isEqualTo("新课次安排");
+        assertThat(n.getContent()).contains("主持B班").contains("王老师");
+    }
+
+    @Test
+    @DisplayName("排课调整：逐项列出日期/时间/教师变更（A4）")
+    void notifyLessonUpdated_listsChanges() {
+        givenClassParentRecipients();
+        when(nameResolver.getClassName(3L)).thenReturn("主持B班");
+        when(nameResolver.getUserDisplayName(4L)).thenReturn("王老师");
+        when(nameResolver.getUserDisplayName(6L)).thenReturn("李老师");
+
+        ScheduleLesson before = new ScheduleLesson();
+        before.setId(61L);
+        before.setClassId(3L);
+        before.setTeacherId(4L);
+        before.setLessonDate(java.time.LocalDate.now().plusDays(2));
+        before.setStartTime(java.time.LocalTime.of(14, 0));
+        before.setEndTime(java.time.LocalTime.of(15, 30));
+
+        ScheduleLesson after = new ScheduleLesson();
+        after.setId(61L);
+        after.setClassId(3L);
+        after.setTeacherId(6L);
+        after.setLessonDate(java.time.LocalDate.now().plusDays(3));
+        after.setStartTime(java.time.LocalTime.of(16, 0));
+        after.setEndTime(java.time.LocalTime.of(17, 30));
+
+        service.notifyLessonUpdated(before, after);
+
+        verify(notificationService, times(2)).sendOnce(anyLong(), any(Notification.class),
+                contains("LESSON_UPDATE:61:"));
+        org.mockito.ArgumentCaptor<Notification> captor =
+                org.mockito.ArgumentCaptor.forClass(Notification.class);
+        verify(notificationService, atLeastOnce()).sendOnce(anyLong(), captor.capture(), anyString());
+        Notification n = captor.getValue();
+        assertThat(n.getType()).isEqualTo("SCHEDULE_CHANGE");
+        assertThat(n.getTitle()).isEqualTo("课程调整通知");
+        assertThat(n.getContent())
+                .contains("主持B班")
+                .contains("日期").contains("时间").contains("教师")
+                .contains("王老师").contains("李老师");
+    }
+
+    @Test
+    @DisplayName("排课调整：排课要素无变化 → 不打扰家长（A4）")
+    void notifyLessonUpdated_skipsWhenNoChange() {
+        ScheduleLesson before = new ScheduleLesson();
+        before.setId(62L);
+        before.setClassId(3L);
+        before.setLessonDate(java.time.LocalDate.now().plusDays(2));
+        before.setStartTime(java.time.LocalTime.of(14, 0));
+        before.setEndTime(java.time.LocalTime.of(15, 30));
+        ScheduleLesson after = new ScheduleLesson();
+        after.setId(62L);
+        after.setClassId(3L);
+        after.setLessonDate(java.time.LocalDate.now().plusDays(2));
+        after.setStartTime(java.time.LocalTime.of(14, 0));
+        after.setEndTime(java.time.LocalTime.of(15, 30));
+
+        service.notifyLessonUpdated(before, after);
+
+        verify(notificationService, never()).sendOnce(anyLong(), any(Notification.class), anyString());
+    }
+
+    @Test
+    @DisplayName("课次取消：通知班级家长，dedupe 含课次ID（A4）")
+    void notifyLessonCancelled_notifiesClassParents() {
+        givenClassParentRecipients();
+        when(nameResolver.getClassName(3L)).thenReturn("主持B班");
+
+        ScheduleLesson lesson = new ScheduleLesson();
+        lesson.setId(63L);
+        lesson.setClassId(3L);
+        lesson.setLessonDate(java.time.LocalDate.now().plusDays(2));
+        lesson.setStartTime(java.time.LocalTime.of(14, 0));
+        lesson.setEndTime(java.time.LocalTime.of(15, 30));
+
+        service.notifyLessonCancelled(lesson);
+
+        verify(notificationService, times(2)).sendOnce(anyLong(), any(Notification.class),
+                contains("LESSON_CANCEL:63:"));
+        org.mockito.ArgumentCaptor<Notification> captor =
+                org.mockito.ArgumentCaptor.forClass(Notification.class);
+        verify(notificationService, atLeastOnce()).sendOnce(anyLong(), captor.capture(), anyString());
+        Notification n = captor.getValue();
+        assertThat(n.getType()).isEqualTo("LESSON_CANCELLED");
+        assertThat(n.getTitle()).isEqualTo("课次取消通知");
+        assertThat(n.getContent()).contains("主持B班").contains("已取消");
+    }
+
+    @Test
+    @DisplayName("缴费登记：通知学员绑定家长，含课程/金额/课时/收据号（A4）")
+    void notifyPaymentRecorded_notifiesBoundParents() {
+        com.pzhu.eduadmin.modules.finance.entity.PaymentRecord record =
+                new com.pzhu.eduadmin.modules.finance.entity.PaymentRecord();
+        record.setId(300L);
+        record.setStudentId(5L);
+        record.setCourseId(10L);
+        record.setAmount(new BigDecimal("3600.00"));
+        record.setLessonCount(new BigDecimal("24"));
+        record.setReceiptNo("R20261214001");
+
+        service.notifyPaymentRecorded(record);
+
+        verify(notificationService, times(2)).sendOnce(anyLong(), any(Notification.class),
+                contains("PAYMENT_RECORDED:300:"));
+        org.mockito.ArgumentCaptor<Notification> captor =
+                org.mockito.ArgumentCaptor.forClass(Notification.class);
+        verify(notificationService, atLeastOnce()).sendOnce(anyLong(), captor.capture(), anyString());
+        Notification n = captor.getValue();
+        assertThat(n.getType()).isEqualTo("PAYMENT_RECORDED");
+        assertThat(n.getTitle()).isEqualTo("缴费登记通知");
+        assertThat(n.getContent())
+                .contains("钢琴基础")
+                .contains("缴费已登记")
+                .contains("24")
+                .contains("R20261214001");
     }
 }

@@ -206,6 +206,24 @@ public class TeacherAdminServiceImpl implements TeacherAdminService {
             throw new BusinessException(400, "该教师已离职或已停用，无需重复操作");
         }
 
+        // INC-40：离职前必须把在途课次与班级交接干净，否则课表上会留下「离职教师还要上课」的死单，
+        // 家长端/教师端课表、到课率、薪资都会带上无效教师。
+        Long futureLessons = scheduleLessonMapper.selectCount(new LambdaQueryWrapper<ScheduleLesson>()
+                .eq(ScheduleLesson::getTeacherId, teacherId)
+                .in(ScheduleLesson::getStatus, 1, 2)
+                .ge(ScheduleLesson::getLessonDate, LocalDate.now()));
+        if (futureLessons != null && futureLessons > 0) {
+            throw new BusinessException(409, "该教师还有 " + futureLessons
+                    + " 节未完成课次，请先改派教师（调课/代课）后再办理离职");
+        }
+        List<ClassGroup> ownedClasses = classGroupMapper.selectList(new LambdaQueryWrapper<ClassGroup>()
+                .eq(ClassGroup::getTeacherId, teacherId)
+                .and(w -> w.ne(ClassGroup::getStatus, 0).or().isNull(ClassGroup::getStatus)));
+        if (!ownedClasses.isEmpty()) {
+            throw new BusinessException(409, "该教师仍是 " + ownedClasses.size()
+                    + " 个活跃班级的任课教师，请先在班级管理中改派教师后再办理离职");
+        }
+
         // 一次 UPDATE 完成三件事，避免"只改了状态 / 只写了离职日"的半成品数据。
         // version + 1 使该教师已签发的 token 立即失效（JwtInterceptor 会比对 version）。
         int updated = userMapper.update(null, new LambdaUpdateWrapper<User>()

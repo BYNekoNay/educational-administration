@@ -258,6 +258,19 @@ class ScheduleQuickAdjustTest {
     }
 
     @Test
+    @DisplayName("目标为今天且开始时间已过 → 400（A1 时间公共件）")
+    void quickAdjust_targetStartedToday() {
+        LocalDate today = LocalDate.now();
+        ScheduleLesson lesson = futureLesson(1L, 5L, 3L, 2L, today.plusDays(1), "10:00", "11:30");
+        when(scheduleLessonMapper.selectById(1L)).thenReturn(lesson);
+
+        QuickAdjustRequest req = request(today.toString(), "00:00", "01:30", null);
+        assertThatThrownBy(() -> scheduleService.quickAdjustLesson(1L, req))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("目标日期的开始时间已过");
+    }
+
+    @Test
     @DisplayName("结束时间不晚于开始时间 → 400")
     void quickAdjust_invalidTimeRange() {
         LocalDate today = LocalDate.now();

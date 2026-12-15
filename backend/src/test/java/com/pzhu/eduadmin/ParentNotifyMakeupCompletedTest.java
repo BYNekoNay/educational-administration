@@ -48,6 +48,7 @@ class ParentNotifyMakeupCompletedTest {
     @Mock private LessonAccountMapper lessonAccountMapper;
     @Mock private EntityNameResolver nameResolver;
     @Mock private com.pzhu.eduadmin.modules.system.service.SysConfigService sysConfigService;
+    @Mock private com.pzhu.eduadmin.modules.schedule.mapper.ClassroomMapper classroomMapper;
 
     @BeforeAll
     static void initLambdaCache() {
@@ -69,7 +70,7 @@ class ParentNotifyMakeupCompletedTest {
 
         ParentNotifyService service = new ParentNotifyService(notificationService, parentStudentMapper,
                 scheduleLessonMapper, classGroupMapper, classStudentMapper, lessonAccountMapper,
-                nameResolver, sysConfigService);
+                nameResolver, sysConfigService, classroomMapper);
         MakeupVO vo = new MakeupVO();
         vo.setId(9L);
         vo.setStudentId(5L);

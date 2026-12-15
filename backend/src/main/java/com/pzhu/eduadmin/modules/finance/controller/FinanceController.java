@@ -67,7 +67,10 @@ public class FinanceController {
         if (record.getPayTime() == null) {
             record.setPayTime(LocalDateTime.now());
         }
-        return Result.success(financeService.createPayment(record));
+        PaymentRecord created = financeService.createPayment(record);
+        // A4：财务登记缴费后通知学员绑定家长（服务为 @Transactional，返回即提交；失败仅记日志）
+        parentNotifyService.notifyPaymentRecorded(created);
+        return Result.success(created);
     }
 
     /** 收费作废/冲正：回冲课时并释放报名，原因必填；已作废重复调用幂等。 */
@@ -84,7 +87,16 @@ public class FinanceController {
         if (reason.length() > 200) {
             throw new BusinessException(400, "作废原因不能超过200字");
         }
-        return Result.success(financeService.voidPayment(id, CurrentUserHolder.get().getUserId(), reason));
+        // INC-61：作废最后一笔有效缴费会连带把学员退班，属于不可轻易撤销的联动，
+        // 必须由前端二次确认后显式传 confirmWithdraw=true。
+        Object confirmObj = body != null ? body.get("confirmWithdraw") : null;
+        boolean confirmWithdraw = confirmObj != null
+                && ("true".equalsIgnoreCase(confirmObj.toString()) || Boolean.TRUE.equals(confirmObj));
+        PaymentRecord voided = financeService.voidPayment(
+                id, CurrentUserHolder.get().getUserId(), reason, confirmWithdraw);
+        // A4：缴费作废后通知学员绑定家长（款项与课时已回冲，家长需知情；失败仅记日志）
+        parentNotifyService.notifyPaymentVoided(voided);
+        return Result.success(voided);
     }
 
     @GetMapping("/refunds")
@@ -200,7 +212,10 @@ public class FinanceController {
     @RequirePermission({"menu:lesson-account"})
     public Result<LessonFlow> adjustLessonAccount(@PathVariable Long id,
                                                   @Valid @RequestBody LessonAccountAdjustRequest request) {
-        return Result.success(financeService.adjustLessons(id, request));
+        LessonFlow flow = financeService.adjustLessons(id, request);
+        // A4：课时人工调整后通知学员绑定家长（含调整前后余额；失败仅记日志）
+        parentNotifyService.notifyLessonAccountAdjusted(flow);
+        return Result.success(flow);
     }
 
     @GetMapping("/lesson-flows")
@@ -231,7 +246,10 @@ public class FinanceController {
         if (record.getPayTime() == null) {
             record.setPayTime(LocalDateTime.now());
         }
-        return Result.success(financeService.createPayment(record));
+        PaymentRecord created = financeService.createPayment(record);
+        // A4：财务续费登记后通知学员绑定家长（与家长端一键续费同口径；失败仅记日志）
+        parentNotifyService.notifyPaymentRecorded(created);
+        return Result.success(created);
     }
 
     // ---- 家长一键续费（V17） ----

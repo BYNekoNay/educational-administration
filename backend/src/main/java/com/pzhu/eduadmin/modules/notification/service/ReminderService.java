@@ -108,8 +108,10 @@ public class ReminderService {
                     String content = NotificationTemplates.format(NotificationTemplates.LESSON_EXPIRY,
                             account.getRemainingLessons(),
                             account.getExpireDate() != null ? "，有效期至 " + account.getExpireDate() : "");
+                    // INC-21：标题要跟真实触发原因一致，否则"课时到期提醒"配"仅剩 2 课时"会让家长误解
+                    String title = lessonReminderTitle(account, today, expiryWarningDays);
                     for (Long parentId : parentUserIds(Set.of(account.getStudentId()))) {
-                        sendOnce(parentId, "LESSON_EXPIRY", "课时到期提醒", content, account.getId());
+                        sendOnce(parentId, "LESSON_EXPIRY", title, content, account.getId());
                     }
                 } catch (Exception e) {
                     log.error("课时到期提醒发送失败, accountId={}", account.getId(), e);
@@ -123,6 +125,22 @@ public class ReminderService {
     /** 低课时阈值（含 0）。 */
     public BigDecimal getLowBalanceThreshold() {
         return sysConfigService.getDecimal("reminder.low_lesson_threshold", new BigDecimal("3"));
+    }
+
+    /**
+     * INC-21：按真实触发原因给提醒起标题：
+     * 已过期 → 课时已过期；N 天内到期 → 课时到期提醒；否则是余额触发的 → 课时不足提醒。
+     */
+    private String lessonReminderTitle(LessonAccount account, LocalDate today, int warningDays) {
+        if (account.getExpireDate() != null) {
+            if (account.getExpireDate().isBefore(today)) {
+                return "课时已过期提醒";
+            }
+            if (!account.getExpireDate().isAfter(today.plusDays(warningDays))) {
+                return "课时到期提醒";
+            }
+        }
+        return "课时不足提醒";
     }
 
     /**

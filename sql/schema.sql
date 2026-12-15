@@ -694,7 +694,10 @@ CREATE TABLE `exam_signup` (
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   is_deleted TINYINT NOT NULL DEFAULT 0,
   INDEX idx_exam_id (exam_id),
-  INDEX idx_student_id (student_id)
+  INDEX idx_student_id (student_id),
+  -- INC-24（V40）：同一考试下同一学员只能有一条报名；证书编号全库唯一，防并发重复发证
+  UNIQUE KEY uk_exam_student (exam_id, student_id),
+  UNIQUE KEY uk_certificate_no (certificate_no)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='考级报名';
 
 DROP TABLE IF EXISTS `notice`;

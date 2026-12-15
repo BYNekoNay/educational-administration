@@ -65,6 +65,27 @@ public class FileAssetService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.pzhu.eduadmin.modules.enrollment.mapper.EnrollmentContractMapper enrollmentContractMapper;
 
+    /** 单用户文件总量配额（INC-46）：默认 200MB，可用 file.quota-per-user-bytes 覆盖。 */
+    @org.springframework.beans.factory.annotation.Value("${file.quota-per-user-bytes:209715200}")
+    private long quotaPerUserBytes;
+
+    /** 上传前配额校验：超额直接 409，避免被无限上传把磁盘写满。 */
+    public void assertQuota(Long ownerUserId, long incomingBytes) {
+        if (ownerUserId == null || quotaPerUserBytes <= 0) {
+            return;
+        }
+        java.util.List<FileAsset> assets = fileAssetMapper.selectList(new LambdaQueryWrapper<FileAsset>()
+                .eq(FileAsset::getOwnerUserId, ownerUserId)
+                .select(FileAsset::getFileSize));
+        long used = assets.stream().map(FileAsset::getFileSize)
+                .filter(Objects::nonNull).mapToLong(Long::longValue).sum();
+        if (used + incomingBytes > quotaPerUserBytes) {
+            throw new com.pzhu.eduadmin.common.BusinessException(409, String.format(
+                    "上传空间不足：已用 %.1fMB，单用户上限 %.0fMB，请删除历史附件后重试",
+                    used / 1048576.0, quotaPerUserBytes / 1048576.0));
+        }
+    }
+
     /** 上传成功后登记归属（同一 storedName 只登记一次，唯一键兜底） */
     public void register(String storedName, String originalName, String contentType, Long fileSize, Long ownerUserId) {
         if (storedName == null || storedName.isBlank() || ownerUserId == null) {

@@ -160,6 +160,30 @@ class AttendanceDeductionIntegrationTest extends IntegrationTestSupport {
     }
 
     @Test
+    @DisplayName("课次课节数 periodCount=2：到课按 2 节扣减（A3 双节课口径，不采信客户端值）")
+    void periodCountTwo_deductsTwoPeriods() {
+        DeductContext ctx = givenDeductibleContext("5");
+        loginAs("SUPER_ADMIN");
+        // 80 分钟课 = 2 节：服务端按课次课节数扣减，客户端传 1 仅作参考值被覆盖
+        ctx.lesson().setPeriodCount(2);
+        scheduleLessonMapper.updateById(ctx.lesson());
+
+        Attendance saved = submit(ctx.lesson().getId(), ctx.studentId(), 1, "1");
+
+        assertThat(saved.getDeductLessons()).isEqualByComparingTo("2");
+
+        LessonAccount account = accountOf(ctx.studentId(), ctx.course().getId());
+        assertThat(account.getRemainingLessons()).isEqualByComparingTo("3");
+        assertThat(account.getVersion()).isEqualTo(3);
+
+        List<LessonFlow> flows = flowsOf(account.getId());
+        assertThat(flows).hasSize(1);
+        assertThat(flows.get(0).getChangeAmount()).isEqualByComparingTo("-2");
+        assertThat(flows.get(0).getBeforeBalance()).isEqualByComparingTo("5");
+        assertThat(flows.get(0).getAfterBalance()).isEqualByComparingTo("3");
+    }
+
+    @Test
     @DisplayName("余额为 0：不阻断考勤，记录应扣/实扣/欠费且不写虚假流水")
     void zeroBalance_recordsArrearWithoutNegativeFlow() {
         DeductContext ctx = givenDeductibleContext("0");

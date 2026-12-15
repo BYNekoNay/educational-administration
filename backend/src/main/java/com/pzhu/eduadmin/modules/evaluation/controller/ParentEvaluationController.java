@@ -43,4 +43,12 @@ public class ParentEvaluationController {
         return Result.success(evaluationService.create(
                 CurrentUserHolder.get().getUserId(), request));
     }
+
+    /** INC-58：家长可修改自己提交、且机构尚未回复的评价（评分/内容）。 */
+    @PutMapping("/{id}")
+    public Result<LessonEvaluation> update(@PathVariable Long id,
+                                           @RequestBody EvaluationCreateRequest request) {
+        return Result.success(evaluationService.updateMine(
+                CurrentUserHolder.get().getUserId(), id, request));
+    }
 }

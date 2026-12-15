@@ -66,6 +66,10 @@ public class StatisticsServiceImpl implements StatisticsService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private LessonFlowMapper lessonFlowMapper;
 
+    /** A2 到课率公共计算器（INC-50 口径）：可选依赖，兼容既有单测构造；生产由 Spring 注入。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AttendanceRateCalculator attendanceRateCalculator;
+
     @Override
     public Organization getOrganization() {
         return organizationMapper.selectOne(new LambdaQueryWrapper<Organization>().last("LIMIT 1"));
@@ -185,12 +189,20 @@ public class StatisticsServiceImpl implements StatisticsService {
         BigDecimal monthlyRevenue = sumPaymentRevenue(monthStart, monthEnd);
         cards.put("monthlyRevenue", monthlyRevenue.setScale(2, RoundingMode.HALF_UP));
 
-        // 4. 本月到课率（与同排“本月营收/本月课消”统一为本月口径）
-        long totalAttendance = attendanceMapper.countEffectiveInRange(monthStart, monthEnd);
-        long attendedCount = attendanceMapper.countAttendedInRange(monthStart, monthEnd); // 到场+迟到算到课
-        BigDecimal attendanceRate = totalAttendance > 0
-                ? BigDecimal.valueOf(attendedCount).multiply(BigDecimal.valueOf(100)).divide(BigDecimal.valueOf(totalAttendance), 1, RoundingMode.HALF_UP)
-                : BigDecimal.ZERO;
+        // 4. 本月到课率（A2 统一口径，与教师端共用 AttendanceRateCalculator）：
+        //    分母 = 应到人次 = 已开始有效课次 × 该班在读学员；分子 = 在班学员到课/迟到人次。
+        //    漏点名的课次有分母无分子、插班补课不计分子，不再因「分母=已录考勤行数」虚高（INC-50/43）。
+        BigDecimal attendanceRate;
+        if (attendanceRateCalculator != null) {
+            attendanceRate = attendanceRateCalculator.calculate(monthStart, monthEnd, null).ratePercent();
+        } else {
+            // 兼容既有手工构造的单测（未注入计算器）：回退旧的已录考勤口径
+            long totalAttendance = attendanceMapper.countEffectiveInRange(monthStart, monthEnd);
+            long attendedCount = attendanceMapper.countAttendedInRange(monthStart, monthEnd); // 到场+迟到算到课
+            attendanceRate = totalAttendance > 0
+                    ? BigDecimal.valueOf(attendedCount).multiply(BigDecimal.valueOf(100)).divide(BigDecimal.valueOf(totalAttendance), 1, RoundingMode.HALF_UP)
+                    : BigDecimal.ZERO;
+        }
         cards.put("attendanceRate", attendanceRate);
 
         return cards;
@@ -315,7 +327,7 @@ public class StatisticsServiceImpl implements StatisticsService {
                 new LambdaQueryWrapper<PaymentRecord>()
                         .ge(PaymentRecord::getPayTime, start.atStartOfDay())
                         .lt(PaymentRecord::getPayTime, end.plusDays(1).atStartOfDay())
-                        .and(w -> w.eq(PaymentRecord::getStatus, 1).or().isNull(PaymentRecord::getStatus)));
+                        .and(com.pzhu.eduadmin.common.QueryConditions.validPayment()));
         BigDecimal totalPayment = records.stream()
                 .map(r -> r.getAmount() != null ? r.getAmount() : BigDecimal.ZERO)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -558,7 +570,7 @@ public class StatisticsServiceImpl implements StatisticsService {
         Set<Long> courseIds = courses.stream().map(Course::getId).collect(Collectors.toSet());
         List<PaymentRecord> payments = paymentRecordMapper.selectList(
                 new LambdaQueryWrapper<PaymentRecord>().in(PaymentRecord::getCourseId, courseIds)
-                        .and(w -> w.eq(PaymentRecord::getStatus, 1).or().isNull(PaymentRecord::getStatus)));
+                        .and(com.pzhu.eduadmin.common.QueryConditions.validPayment()));
         List<RefundRecord> refunds = refundRecordMapper.selectList(
                 new LambdaQueryWrapper<RefundRecord>().eq(RefundRecord::getStatus, 2));
 
@@ -617,7 +629,7 @@ public class StatisticsServiceImpl implements StatisticsService {
         Set<Long> courseIds = courses.stream().map(Course::getId).collect(Collectors.toSet());
         List<PaymentRecord> payments = paymentRecordMapper.selectList(
                 new LambdaQueryWrapper<PaymentRecord>().in(PaymentRecord::getCourseId, courseIds)
-                        .and(w -> w.eq(PaymentRecord::getStatus, 1).or().isNull(PaymentRecord::getStatus)));
+                        .and(com.pzhu.eduadmin.common.QueryConditions.validPayment()));
         Set<Long> paidEnrollmentIds = payments.stream()
                 .map(PaymentRecord::getEnrollmentId)
                 .filter(Objects::nonNull)

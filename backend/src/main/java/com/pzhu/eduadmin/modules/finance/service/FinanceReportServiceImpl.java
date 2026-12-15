@@ -124,7 +124,7 @@ public class FinanceReportServiceImpl implements FinanceReportService {
                 new LambdaQueryWrapper<PaymentRecord>()
                         .ge(PaymentRecord::getPayTime, start.atStartOfDay())
                         .lt(PaymentRecord::getPayTime, end.plusDays(1).atStartOfDay())
-                        .and(w -> w.eq(PaymentRecord::getStatus, 1).or().isNull(PaymentRecord::getStatus)));
+                        .and(com.pzhu.eduadmin.common.QueryConditions.validPayment()));
         List<RefundRecord> refunds = refundRecordMapper.selectList(approvedRefundWrapper(start, end));
         List<PromotionRedemption> activeRedemptions = promotionRedemptionMapper.selectList(
                 new LambdaQueryWrapper<PromotionRedemption>()

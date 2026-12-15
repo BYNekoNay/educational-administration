@@ -365,7 +365,9 @@ CREATE TABLE exam_signup (
   certificate_status TINYINT,
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  is_deleted TINYINT NOT NULL DEFAULT 0
+  is_deleted TINYINT NOT NULL DEFAULT 0,
+  CONSTRAINT uk_exam_student UNIQUE (exam_id, student_id),
+  CONSTRAINT uk_certificate_no UNIQUE (certificate_no)
 );
 
 DROP TABLE IF EXISTS period;

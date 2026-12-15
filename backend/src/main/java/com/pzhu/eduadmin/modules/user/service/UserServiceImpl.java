@@ -84,6 +84,9 @@ public class UserServiceImpl implements UserService {
             throw new BusinessException(400, "角色编码不存在: " + request.getRoleCode());
         }
 
+        // INC-45：管理员建号同样要过密码策略，否则可以给新账号设「123」这种弱口令，
+        // 而普通用户改密码/重置密码却受 PasswordPolicy 约束，等于开了后门。
+        PasswordPolicy.validate(request.getPassword());
         User user = new User();
         user.setUsername(request.getUsername());
         user.setPassword(new BCryptPasswordEncoder().encode(request.getPassword()));

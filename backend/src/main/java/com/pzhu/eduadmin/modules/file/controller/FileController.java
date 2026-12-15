@@ -36,9 +36,13 @@ public class FileController {
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN", "TEACHER", "PARENT"})
     public Result<Map<String, String>> upload(@RequestParam("file") MultipartFile file) {
         // PARENT：作业提交附件与家长端场景需要（10MB 上限 + 类型/魔数白名单由 FileStorageService 强制）
+        LoginUser user = CurrentUserHolder.get();
+        // INC-46：先校验配额再落盘，避免超额文件已写进磁盘才被拒
+        if (user != null) {
+            fileAssetService.assertQuota(user.getUserId(), file == null ? 0 : file.getSize());
+        }
         String url = fileStorageService.store(file);
         // E2：登记归属（owner=当前登录用户），供下载时做行级鉴权
-        LoginUser user = CurrentUserHolder.get();
         String storedName = FileAssetService.storedNameOf(url);
         if (storedName != null && user != null) {
             fileAssetService.register(storedName,
