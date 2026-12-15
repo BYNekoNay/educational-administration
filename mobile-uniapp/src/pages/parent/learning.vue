@@ -81,6 +81,10 @@
             </view>
             <image v-if="h.attachmentDisplayUrl" :src="h.attachmentDisplayUrl" mode="aspectFit" class="homework-image" />
             <text class="cell-desc">{{ h.createTime }}</text>
+            <!-- INC-64：截止时间必须对家长可见，逾期置灰不可提交（后端同样 409 硬拦截） -->
+            <text v-if="h.deadline" class="hw-deadline" :class="{ overdue: isOverdue(h) }">
+              {{ isOverdue(h) ? '已过截止时间：' : '截止时间：' }}{{ formatDeadline(h.deadline) }}
+            </text>
             <!-- 我的提交内容与附件 -->
             <view v-if="h.submissionStatus > 0" class="hw-submission">
               <text class="hw-submission-label">我的提交</text>
@@ -103,8 +107,10 @@
             <button
               v-if="h.submissionStatus === 0 || h.submissionStatus === 1"
               class="btn-secondary hw-submit-btn"
+              :disabled="isOverdue(h)"
+              :class="{ 'btn-disabled': isOverdue(h) }"
               @click="openSubmitDialog(h)"
-            >{{ h.submissionStatus === 1 ? '修改作业' : '提交作业' }}</button>
+            >{{ isOverdue(h) ? '已截止' : (h.submissionStatus === 1 ? '修改作业' : '提交作业') }}</button>
           </view>
         </view>
       </view>
@@ -352,6 +358,19 @@ function hwStatusTagClass(s) {
   return { 0: 'tag-muted', 1: 'tag-warning', 2: 'tag-success' }[s || 0] || 'tag-muted'
 }
 
+// ---- INC-64 截止时间（后端已做 409 硬拦截，这里让家长看得见并提前置灰） ----
+function formatDeadline(d) {
+  if (!d) return ''
+  // 兼容后端返回 "2026-12-20T20:00:00" 与带空格两种格式，只展示到分钟
+  return String(d).replace('T', ' ').slice(0, 16)
+}
+function isOverdue(h) {
+  if (!h || !h.deadline) return false
+  const ts = new Date(String(h.deadline).replace(' ', 'T')).getTime()
+  if (Number.isNaN(ts)) return false
+  return Date.now() > ts
+}
+
 // ---- 提交/修改作业 ----
 const submitTarget = ref(null)
 const submitContent = ref('')
@@ -560,6 +579,9 @@ onReachBottom(() => {
 /* 作业卡片 */
 .hw-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16rpx; }
 .hw-submit-btn { margin-top: 12rpx; font-size: 26rpx; }
+.hw-deadline { display: block; margin-top: 8rpx; font-size: 24rpx; color: #8a94a6; }
+.hw-deadline.overdue { color: #e04b4b; font-weight: 600; }
+.btn-disabled { opacity: 0.55; }
 
 /* 我的提交 */
 .hw-submission {

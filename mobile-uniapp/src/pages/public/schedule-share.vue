@@ -15,7 +15,7 @@
         <text>暂无课次安排</text>
       </view>
 
-      <view v-for="l in data.lessons" :key="l.id" class="lesson-card">
+      <view v-for="(l, idx) in data.lessons" :key="idx" class="lesson-card">
         <view class="lesson-top">
           <text class="lesson-date">{{ l.lessonDate }} {{ weekday(l.lessonDate) }}</text>
           <text class="lesson-status">{{ statusText(l) }}</text>
@@ -31,14 +31,6 @@
         <view class="lesson-row">
           <text class="lesson-label">班级</text>
           <text class="lesson-value">{{ l.className || '-' }}</text>
-        </view>
-        <view class="lesson-row">
-          <text class="lesson-label">教师</text>
-          <text class="lesson-value">{{ l.teacherName || '-' }}</text>
-        </view>
-        <view class="lesson-row">
-          <text class="lesson-label">教室</text>
-          <text class="lesson-value">{{ l.classroomName || '-' }}</text>
         </view>
       </view>
 

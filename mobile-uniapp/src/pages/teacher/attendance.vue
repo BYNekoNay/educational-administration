@@ -1,7 +1,16 @@
 <template>
   <view class="page-wrap">
     <text class="page-title">课堂考勤</text>
-    <text class="page-sub">选择课次进行考勤</text>
+    <text class="page-sub">选择课次进行考勤（选过去日期可补录历史考勤）</text>
+
+    <!-- INC-62：支持选历史日期补录考勤，之前写死只能看今天，漏点名无法补 -->
+    <view class="date-bar">
+      <text class="date-bar-label">课次日期</text>
+      <picker mode="date" :value="selectedDate" :end="today" @change="onDateChange">
+        <view class="date-bar-value">{{ selectedDate === today ? `今天（${selectedDate}）` : selectedDate }}</view>
+      </picker>
+      <text v-if="selectedDate !== today" class="date-bar-back" @click="resetToday">回到今天</text>
+    </view>
 
     <!-- Lesson list -->
     <view v-if="lessons.length > 0" class="cell-group">
@@ -13,7 +22,7 @@
       >
         <view class="cell-body">
           <text class="cell-title">{{ lesson.lessonDate }}  {{ lesson.startTime?.slice(0,5) }}-{{ lesson.endTime?.slice(0,5) }}</text>
-          <text class="cell-desc">{{ lesson.courseName || '' }}{{ lesson.courseName && lesson.className ? ' · ' : '' }}{{ lesson.className || '' }}</text>
+          <text class="cell-desc">{{ lesson.courseName || '' }}{{ lesson.courseName && lesson.className ? ' · ' : '' }}{{ lesson.className || '' }}{{ Number(lesson.status) === 2 ? ' · 已结课（可补录）' : '' }}</text>
         </view>
         <view class="cell-footer">
           <view class="cell-arrow"></view>
@@ -111,6 +120,10 @@ import { getErrorMessage } from '@/utils/error'
 import { todayLocalDate } from '@/utils/date'
 
 const lessons = ref([])
+// INC-62：当前查看的课次日期，默认今天；可选过去日期补录
+const today = todayLocalDate()
+const selectedDate = ref(today)
+const loadingLessons = ref(false)
 const currentLesson = ref(null)
 const students = ref([])
 const statusMap = ref({})
@@ -280,25 +293,44 @@ async function submitAttendance() {  if (submitting.value) return
   }
 }
 
-onMounted(async () => {
+async function loadLessons() {
+  loadingLessons.value = true
   try {
-    // 用本地时区取日期：toISOString() 得到的是 UTC，UTC+8 下每天 00:00–08:00
-    // 会取到「前一天」，与后端 LocalDate 比对不上导致今日课次为空。
-    const today = todayLocalDate()
-    // 只查今日课次，避免全量 pageSize 上限截断
-    const r = await api({ url: `/api/teacher/lessons?pageNum=1&pageSize=200&dateFrom=${today}&dateTo=${today}` })
+    const date = selectedDate.value
+    // 只查当天课次，避免全量 pageSize 上限截断
+    const r = await api({ url: `/api/teacher/lessons?pageNum=1&pageSize=200&dateFrom=${date}&dateTo=${date}` })
     const all = r.data?.records || []
-    // 仅显示今日待上课(status=1)课次，历史课次请到"考勤记录"
-    lessons.value = all.filter(l => l.lessonDate === today && Number(l.status) === 1)
-    if (pendingLessonId.value) {
-      const target = lessons.value.find(l => Number(l.id) === pendingLessonId.value)
-      if (target) {
-        pendingLessonId.value = null
-        await openAttendance(target)
-      }
-    }
+    // 待上课(1)与已完成(2)都可进入：已完成课次支持漏点名补录
+    lessons.value = all.filter(l => l.lessonDate === date && [1, 2].includes(Number(l.status)))
   } catch (e) {
     if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '加载课表失败'), icon: 'none' })
+  } finally {
+    loadingLessons.value = false
+  }
+}
+
+function onDateChange(e) {
+  selectedDate.value = e.detail.value
+  lessons.value = []
+  loadLessons()
+}
+
+function resetToday() {
+  selectedDate.value = today
+  lessons.value = []
+  loadLessons()
+}
+
+onMounted(async () => {
+  // 用本地时区取日期：toISOString() 得到的是 UTC，UTC+8 下每天 00:00–08:00
+  // 会取到「前一天」，与后端 LocalDate 比对不上导致今日课次为空。
+  await loadLessons()
+  if (pendingLessonId.value) {
+    const target = lessons.value.find(l => Number(l.id) === pendingLessonId.value)
+    if (target) {
+      pendingLessonId.value = null
+      await openAttendance(target)
+    }
   }
 })
 </script>
@@ -310,6 +342,31 @@ onMounted(async () => {
   min-height: auto;
   padding: 24rpx 32rpx;
   cursor: pointer;
+}
+
+/* INC-62：课次日期选择条 */
+.date-bar {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  padding: 20rpx 28rpx;
+  margin-bottom: 16rpx;
+  background: #FFFFFF;
+  border-radius: 16rpx;
+}
+.date-bar-label {
+  font-size: 26rpx;
+  color: #6B7280;
+}
+.date-bar-value {
+  font-size: 28rpx;
+  color: #1F2937;
+  font-weight: 600;
+}
+.date-bar-back {
+  margin-left: auto;
+  font-size: 24rpx;
+  color: #0EA5A5;
 }
 .lesson-cell:active {
   background: #F0F8FA;

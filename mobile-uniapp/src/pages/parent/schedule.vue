@@ -182,12 +182,19 @@ function isPast(d) {
   return date < today
 }
 
+// INC-22：不能只看日期就判"已完成"——当天还没上完的课、以及已排课但老师还没点完成的课
+// 都会显示成"已完成"，家长以为已经上过了。改为：只有课次状态=2（已完成）或日期已过才叫已完成。
+function isFinished(lesson) {
+  if (lesson.status === 2) return true
+  return isPast(lesson.lessonDate)
+}
+
 function statusText(lesson) {
   if (lesson.leaveStatus === 2) return '已请假'
   if (lesson.leaveStatus === 1) return '请假中'
   if (lesson.status === 3) return '已取消'
   if (lesson.status === 4) return '已调课'
-  if (isPast(lesson.lessonDate)) return '已完成'
+  if (isFinished(lesson)) return '已完成'
   if (isToday(lesson.lessonDate)) return '今日'
   return '待上课'
 }
@@ -196,7 +203,7 @@ function tagClass(lesson) {
   if (lesson.leaveStatus === 1) return 'tag-warning'
   if (lesson.status === 3) return 'tag-muted'
   if (lesson.status === 4) return 'tag-warning'
-  if (isPast(lesson.lessonDate)) return 'tag-success'
+  if (isFinished(lesson)) return 'tag-success'
   if (isToday(lesson.lessonDate)) return 'tag-primary'
   return 'tag-info'
 }

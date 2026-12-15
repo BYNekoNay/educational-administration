@@ -60,6 +60,8 @@
           <text class="eval-reply-label">机构回复</text>
           <text class="eval-reply-text">{{ e.reply }}</text>
         </view>
+        <!-- INC-58：机构未回复前可修改自己的评价 -->
+        <button v-if="!e.reply" class="btn-eval" @click="openEdit(e)">修改评价</button>
       </view>
     </view>
 
@@ -74,7 +76,7 @@
         <textarea v-model="content" class="eval-input" maxlength="500" placeholder="说说你的上课感受（选填）" />
         <view class="dialog-actions">
           <button class="btn-cancel" @click="evalVisible = false">取消</button>
-          <button class="btn-confirm" :loading="submitting" @click="submitEval">提交评价</button>
+          <button class="btn-confirm" :loading="submitting" @click="submitEval">{{ editId ? '保存修改' : '提交评价' }}</button>
         </view>
       </view>
     </view>
@@ -99,6 +101,7 @@ const evalTarget = ref(null)
 const rating = ref(5)
 const content = ref('')
 const submitting = ref(false)
+const editId = ref(null)
 
 function starText(r) {
   const n = Number(r) || 0
@@ -159,8 +162,18 @@ async function loadMine() {
 
 function openEval(target) {
   evalTarget.value = target
+  editId.value = null
   rating.value = 5
   content.value = ''
+  evalVisible.value = true
+}
+
+// INC-58：修改已有评价，回填原评分/内容
+function openEdit(e) {
+  evalTarget.value = { title: e.courseName || '评价' }
+  editId.value = e.id
+  rating.value = Number(e.rating) || 5
+  content.value = e.content || ''
   evalVisible.value = true
 }
 
@@ -171,21 +184,32 @@ async function submitEval() {
   }
   submitting.value = true
   try {
-    await api({
-      url: '/api/parent/evaluations',
-      method: 'POST',
-      data: {
-        evaluationType: evalTarget.value.type,
-        studentId: studentId.value,
-        lessonId: evalTarget.value.lessonId || null,
-        courseId: evalTarget.value.courseId || null,
-        teacherId: evalTarget.value.teacherId || null,
-        rating: rating.value,
-        content: content.value.trim()
-      }
-    })
-    uni.showToast({ title: '评价已提交', icon: 'success' })
+    if (editId.value) {
+      // INC-58：修改既有评价
+      await api({
+        url: `/api/parent/evaluations/${editId.value}`,
+        method: 'PUT',
+        data: { rating: rating.value, content: content.value.trim() }
+      })
+      uni.showToast({ title: '评价已更新', icon: 'success' })
+    } else {
+      await api({
+        url: '/api/parent/evaluations',
+        method: 'POST',
+        data: {
+          evaluationType: evalTarget.value.type,
+          studentId: studentId.value,
+          lessonId: evalTarget.value.lessonId || null,
+          courseId: evalTarget.value.courseId || null,
+          teacherId: evalTarget.value.teacherId || null,
+          rating: rating.value,
+          content: content.value.trim()
+        }
+      })
+      uni.showToast({ title: '评价已提交', icon: 'success' })
+    }
     evalVisible.value = false
+    editId.value = null
     await loadAll()
   } catch (e) {
     if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '提交失败'), icon: 'none' })
