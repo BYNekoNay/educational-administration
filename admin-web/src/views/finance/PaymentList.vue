@@ -482,6 +482,7 @@ function openRefund(row: PaymentRecord) {
 /** 收费作废/冲正：二次确认 + 必填原因，成功后可看到课时回冲与报名释放 */
 async function voidPayment(row: PaymentRecord) {
   if (row.status === 2) return
+  let reason = ''
   try {
     const { value } = await ElMessageBox.prompt(
       `作废后将回冲 ${row.lessonCount ?? 0} 课时并释放报名关联，且不可恢复。请填写作废原因：`,
@@ -494,11 +495,35 @@ async function voidPayment(row: PaymentRecord) {
         type: 'warning',
       },
     )
-    await paymentApi.voidPayment(row.id!, value.trim())
+    reason = String(value).trim()
+    await paymentApi.voidPayment(row.id!, reason)
     ElMessage.success('已作废并回冲课时')
     loadData()
-  } catch (e) {
+  } catch (e: any) {
     if (e === 'cancel' || e === 'close') return
+    // INC-61：这是该报名最后一笔有效缴费，作废会连带退班，必须再确认一次
+    const msg: string = e?.response?.data?.message || e?.message || ''
+    if (msg.includes('最后一笔有效缴费')) {
+      try {
+        await ElMessageBox.confirm(
+          '这是该报名最后一笔有效缴费。作废后课时将清零，并把学员移出所在班级（退班），该联动不可自动恢复。是否继续？',
+          '作废将连带退班',
+          { type: 'error', confirmButtonText: '仍要作废并退班', cancelButtonText: '取消' },
+        )
+      } catch (ce) {
+        if (ce === 'cancel' || ce === 'close') return
+        throw ce
+      }
+      try {
+        await paymentApi.voidPayment(row.id!, reason || '作废收费', true)
+      } catch (re) {
+        showError(re, '作废收费失败')
+        return
+      }
+      ElMessage.success('已作废并连带退班')
+      loadData()
+      return
+    }
     showError(e, '作废收费失败')
   }
 }

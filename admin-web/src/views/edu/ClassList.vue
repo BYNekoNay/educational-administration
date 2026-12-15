@@ -22,10 +22,10 @@
       <el-button type="primary" @click="handleSearch">搜索</el-button>
       <el-button @click="resetSearch">重置</el-button>
     </div>
-    <!-- 后端 pageClassGroups 暂不支持排序（sortField 被丢弃），移除无效排序箭头，见第八轮待办 -->
-    <el-table :data="tableData" v-loading="loading" border stripe>
+    <!-- INC-59：表头排序走后端白名单（className/maxStudentCount/startDate/status） -->
+    <el-table :data="tableData" v-loading="loading" border stripe @sort-change="handleSortChange">
       <el-table-column prop="id" label="ID" width="60" />
-      <el-table-column prop="className" label="班级名称" />
+      <el-table-column prop="className" label="班级名称" sortable="custom" />
       <el-table-column prop="courseName" label="课程" min-width="120" />
       <el-table-column prop="teacherName" label="教师" min-width="100" />
       <el-table-column label="班型" width="90">
@@ -35,7 +35,7 @@
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="maxStudentCount" label="最大人数" width="80" />
+      <el-table-column prop="maxStudentCount" label="最大人数" width="80" sortable="custom" />
       <el-table-column label="当前人数" width="100">
         <template #default="{ row }">
           <span :style="{
@@ -48,8 +48,8 @@
           </span>
         </template>
       </el-table-column>
-      <el-table-column prop="startDate" label="开课日期" width="110" />
-      <el-table-column prop="status" label="状态" width="80">
+      <el-table-column prop="startDate" label="开课日期" width="110" sortable="custom" />
+      <el-table-column prop="status" label="状态" width="80" sortable="custom">
         <template #default="{ row }">
           <el-tag :type="row.status === 1 ? 'success' : 'warning'">{{ row.status === 1 ? '启用' : '停用' }}</el-tag>
         </template>
@@ -263,11 +263,23 @@ async function loadData() {
       courseId: courseFilter.value,
       teacherId: teacherFilter.value,
       status: statusFilter.value,
+      sortField: sortField.value || undefined,
+      sortOrder: sortOrder.value || undefined,
     })
     tableData.value = res.data.records
     total.value = res.data.total
   } catch (e) { showError(e, '加载班级列表失败') }
   finally { loading.value = false }
+}
+
+// INC-59：表头排序（后端白名单，未知字段回落 id 倒序）
+const sortField = ref('')
+const sortOrder = ref('')
+function handleSortChange({ prop, order }: { prop: string; order: 'ascending' | 'descending' | null }) {
+  sortField.value = order ? prop : ''
+  sortOrder.value = order === 'ascending' ? 'asc' : order === 'descending' ? 'desc' : ''
+  pageNum.value = 1
+  loadData()
 }
 
 /** 导出参数：与当前筛选保持一致 */
@@ -284,6 +296,8 @@ function resetSearch() {
   courseFilter.value = undefined
   teacherFilter.value = undefined
   statusFilter.value = undefined
+  sortField.value = ''
+  sortOrder.value = ''
   pageNum.value = 1
   loadData()
 }

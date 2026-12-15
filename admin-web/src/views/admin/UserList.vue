@@ -169,7 +169,7 @@
           <el-input
             v-model="form.password"
             type="password"
-            placeholder="请输入密码"
+            placeholder="至少6位，需同时包含字母和数字"
             show-password
           />
         </el-form-item>
@@ -428,7 +428,11 @@ async function loadCourseOptions() {
 
 const formRules: FormRules = {
   username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
-  password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
+  password: [
+    { required: true, message: '请输入密码', trigger: 'blur' },
+    // INC-45：与后端 PasswordPolicy 对齐，避免提交后才被 400 拒
+    { pattern: /^(?=.*[A-Za-z])(?=.*\d).{6,}$/, message: '密码至少6位且需同时包含字母和数字', trigger: 'blur' }
+  ],
   realName: [{ required: true, message: '请输入姓名', trigger: 'blur' }],
   roleCode: [{ required: true, message: '请选择角色', trigger: 'change' }],
 }

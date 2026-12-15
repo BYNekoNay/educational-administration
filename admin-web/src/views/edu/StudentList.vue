@@ -48,7 +48,31 @@
         </template>
       </el-table-column>
       <el-table-column label="剩余课时" width="90" align="right">
-        <template #default="{ row }">{{ row.remainingLessons ?? '—' }}</template>
+        <template #default="{ row }">
+          <!-- INC-52：合计为主，hover 展开分课程明细（不同课程单价不同，只看合计无法核账） -->
+          <el-popover
+            v-if="row.remainingByCourse && row.remainingByCourse.length"
+            placement="left"
+            trigger="hover"
+            :width="240"
+          >
+            <template #reference>
+              <span class="remaining-total">{{ formatLessons(row.remainingLessons) }}</span>
+            </template>
+            <div class="remaining-detail">
+              <div class="remaining-detail-title">剩余课时明细</div>
+              <div v-for="c in row.remainingByCourse" :key="c.courseId" class="remaining-detail-row">
+                <span class="rd-name">{{ c.courseName || '未知课程' }}</span>
+                <span class="rd-amount">{{ formatLessons(c.amount) }} 课时</span>
+              </div>
+              <div class="remaining-detail-row rd-total">
+                <span class="rd-name">合计</span>
+                <span class="rd-amount">{{ formatLessons(row.remainingLessons) }} 课时</span>
+              </div>
+            </div>
+          </el-popover>
+          <span v-else>{{ row.remainingLessons ?? '—' }}</span>
+        </template>
       </el-table-column>
       <el-table-column label="欠课时" width="100" align="right">
         <template #default="{ row }">
@@ -563,5 +587,40 @@ onMounted(() => { loadData(); loadFilterOptions() })
   gap: 4px;
   align-items: center;
   white-space: nowrap;
+}
+
+/* INC-52：剩余课时 hover 明细 */
+.remaining-total {
+  cursor: help;
+  border-bottom: 1px dashed var(--el-border-color);
+}
+.remaining-detail-title {
+  font-weight: 600;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+.remaining-detail-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  line-height: 22px;
+}
+.remaining-detail-row .rd-name {
+  color: var(--el-text-color-regular);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 150px;
+}
+.remaining-detail-row .rd-amount {
+  color: var(--el-text-color-primary);
+  white-space: nowrap;
+}
+.rd-total {
+  border-top: 1px solid var(--el-border-color-lighter);
+  margin-top: 4px;
+  padding-top: 4px;
+  font-weight: 600;
 }
 </style>
