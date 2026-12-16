@@ -395,46 +395,6 @@ public class EnrollmentContractService {
         };
     }
 
-    /**
-     * INC-156：报名被撤回/驳回时收尾尚未签署的合同，返回处理条数。
-     *
-     * <p>此前报名流程结束（撤回、驳回、超时失效）后，该报名下 status=1 的待签署合同会永远
-     * 挂在家长端「待签署」里，签下去又会撞上本条守卫，形成一条既关不掉又能反复看见的死条目。</p>
-     *
-     * <p>待签署(1) → 已终止(4) 在手工入口是被状态机禁止的跳跃（见 {@link #updateStatus}），
-     * 这里属于服务端随业务流程的收尾豁免，因此逐条写审计说明原因。</p>
-     */
-    @Transactional(rollbackFor = Exception.class)
-    public int terminatePendingByEnrollment(Long enrollmentId, String reason) {
-        if (enrollmentId == null) {
-            return 0;
-        }
-        List<EnrollmentContract> pending = contractMapper.selectList(new LambdaQueryWrapper<EnrollmentContract>()
-                .eq(EnrollmentContract::getEnrollmentId, enrollmentId)
-                .eq(EnrollmentContract::getStatus, 1));
-        for (EnrollmentContract contract : pending) {
-            String suffix = "报名流程终止，待签署合同自动终止"
-                    + (StringUtils.hasText(reason) ? "：" + reason.trim() : "");
-            contractMapper.update(null,
-                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<EnrollmentContract>()
-                            .eq(EnrollmentContract::getId, contract.getId())
-                            .eq(EnrollmentContract::getStatus, 1)
-                            .set(EnrollmentContract::getStatus, 4)
-                            .set(EnrollmentContract::getRemark, StringUtils.hasText(contract.getRemark())
-                                    ? contract.getRemark() + "；" + suffix : suffix));
-            try {
-                operationLogService.log("报名合同",
-                        "报名流程终止自动终止待签署合同（合同ID=" + contract.getId()
-                                + "，报名ID=" + enrollmentId + "，原因="
-                                + (StringUtils.hasText(reason) ? reason.trim() : "未填写") + "）",
-                        "ENROLLMENT_CONTRACT", contract.getId());
-            } catch (Exception ignored) {
-                // 审计失败不阻断收尾
-            }
-        }
-        return pending.size();
-    }
-
     private EnrollmentContract requireContract(Long enrollmentId, Long contractId) {
         EnrollmentContract contract = contractMapper.selectById(contractId);
         if (contract == null || !enrollmentId.equals(contract.getEnrollmentId())) {

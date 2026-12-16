@@ -1,4 +1,4 @@
-﻿server:
+server:
   port: 8080
 
 spring:
@@ -35,6 +35,11 @@ spring:
       # 缓存与登录计数都是可降级路径，宁可立刻失败回落，也不要拖住主线程。
       connect-timeout: ${SPRING_REDIS_CONNECT_TIMEOUT:1s}
       timeout: ${SPRING_REDIS_TIMEOUT:1s}
+  task:
+    scheduling:
+      # 定时任务线程池：默认单线程，公告投递/报名过期/孤儿清理/提醒互相排队，一个慢任务拖住全部
+      pool:
+        size: 4
   flyway:
     # 数据库迁移是生产环境的显式契约。本地/演示库继续由 sql/schema.sql
     # 管理（schema.sql 已含 V6/V7 的索引与约束），除非 profile 显式启用。

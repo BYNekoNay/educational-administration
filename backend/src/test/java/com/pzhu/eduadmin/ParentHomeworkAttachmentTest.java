@@ -63,6 +63,7 @@ class ParentHomeworkAttachmentTest {
     @Mock private ClassStudentMapper classStudentMapper;
     @Mock private HomeworkSubmissionMapper homeworkSubmissionMapper;
     @Mock private FileStorageService fileStorageService;
+    @Mock private com.pzhu.eduadmin.modules.file.service.FileAssetService fileAssetService;
 
     private LearningController controller;
 
@@ -77,8 +78,11 @@ class ParentHomeworkAttachmentTest {
     void setUp() {
         controller = new LearningController(learningService, homeworkSubmissionService,
                 parentNotifyService, parentStudentMapper, scheduleLessonMapper, classStudentMapper,
-                homeworkSubmissionMapper, fileStorageService, new ObjectMapper());
+                homeworkSubmissionMapper, fileStorageService, fileAssetService, new ObjectMapper());
         CurrentUserHolder.set(new LoginUser(PARENT_ID, "parent1", "PARENT"));
+        // 默认放行附件读权限；越权用例单独覆盖为 false
+        org.mockito.Mockito.lenient().when(fileAssetService.canRead(
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any())).thenReturn(true);
     }
 
     @AfterEach
@@ -159,5 +163,20 @@ class ParentHomeworkAttachmentTest {
         assertThat(response.getStatusCode().value()).isEqualTo(200);
         assertThat(response.getBody()).isNotNull();
         verify(fileStorageService).resolveForRead(STORED_NAME);
+    }
+
+    @Test
+    @DisplayName("跨家庭附件下载：文件归属他人不可读 — 403 且不触达磁盘读取")
+    void crossFamilyAttachmentRejectedWith403() {
+        when(parentStudentMapper.selectCount(any())).thenReturn(1L);
+        when(homeworkSubmissionMapper.selectById(100L))
+                .thenReturn(submission(STUDENT_ID, "[\"/api/files/" + STORED_NAME + "\"]"));
+        when(fileAssetService.canRead(org.mockito.ArgumentMatchers.eq(STORED_NAME), any())).thenReturn(false);
+
+        assertThatThrownBy(() -> controller.childHomeworkAttachment(STUDENT_ID, 100L, 0))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(codeOf(e)).isEqualTo(403));
+
+        verify(fileStorageService, org.mockito.Mockito.never()).resolveForRead(STORED_NAME);
     }
 }

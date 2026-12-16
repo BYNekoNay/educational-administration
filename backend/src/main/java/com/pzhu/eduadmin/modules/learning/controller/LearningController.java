@@ -56,6 +56,7 @@ public class LearningController {
     private final ClassStudentMapper classStudentMapper;
     private final HomeworkSubmissionMapper homeworkSubmissionMapper;
     private final FileStorageService fileStorageService;
+    private final FileAssetService fileAssetService;
     private final ObjectMapper objectMapper;
 
     // ---- 教务端 ----
@@ -322,6 +323,11 @@ public class LearningController {
         String storedName = FileAssetService.storedNameOf(urls.get(index));
         if (storedName == null) {
             throw new BusinessException(400, "附件路径非法");
+        }
+        // 附件归属鉴权（IDOR）：即使属于当前学员的提交，也必须确认当前登录人对该文件有读权限
+        // （例如提交记录里被塞入了其他家庭上传的文件地址时，这里直接 403，不泄露文件内容）
+        if (!fileAssetService.canRead(storedName, CurrentUserHolder.get())) {
+            throw new BusinessException(403, "无权访问该附件");
         }
         // resolveForRead 内部会做 32 位 hex 文件名白名单 + 路径逃逸校验
         Path path = fileStorageService.resolveForRead(storedName);

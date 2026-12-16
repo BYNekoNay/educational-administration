@@ -287,6 +287,25 @@ class JwtInterceptorTest {
     }
 
     @Test
+    @DisplayName("鉴权通过后 CurrentUserHolder 的 username 非空（审计操作人不再为 null）")
+    void currentUserHolderCarriesUsername() throws Exception {
+        mockValidToken("1", "admin", "SUPER_ADMIN", 0);
+        User u = new User();
+        u.setId(1L);
+        u.setUsername("admin");
+        u.setVersion(0);
+        u.setStatus(1);
+        u.setRoleCode("SUPER_ADMIN");
+        when(userMapper.selectOne(any())).thenReturn(u);
+
+        boolean result = jwtInterceptor.preHandle(request, response, handlerMethod);
+
+        assertThat(result).isTrue();
+        assertThat(CurrentUserHolder.get()).isNotNull();
+        assertThat(CurrentUserHolder.get().getUsername()).isNotBlank().isEqualTo("admin");
+    }
+
+    @Test
     @DisplayName("afterCompletion 清除 CurrentUserHolder")
     void afterCompletion() throws Exception {
         jwtInterceptor.afterCompletion(request, response, handlerMethod, null);

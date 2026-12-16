@@ -108,7 +108,10 @@ public class HomeworkSubmissionServiceImpl implements HomeworkSubmissionService 
             throw new BusinessException(409, "该作业已批改，不允许再次修改");
         }
 
-        String attachmentJson = serializeAttachments(request.getAttachmentUrls());
+        // 落库前校验附件归属：必须是当前操作人可读、且未被其他业务占用的文件
+        List<String> attachmentUrls = sanitizeAttachmentUrls(request.getAttachmentUrls());
+        validateAttachmentOwnership(attachmentUrls, existing == null ? null : existing.getId());
+        String attachmentJson = serializeAttachments(attachmentUrls);
         LocalDateTime now = LocalDateTime.now();
         if (existing == null) {
             HomeworkSubmission submission = new HomeworkSubmission();
@@ -125,16 +128,65 @@ public class HomeworkSubmissionServiceImpl implements HomeworkSubmissionService 
                 // 并发重复提交竞态：按覆盖更新处理（与二次提交语义一致）
                 HomeworkSubmission overwritten = overwritePending(homeworkId, request.getStudentId(), parentUserId,
                         hasContent ? request.getContent().trim() : null, attachmentJson, now);
-                bindAttachments(overwritten.getId(), request.getAttachmentUrls());
+                bindAttachments(overwritten.getId(), attachmentUrls);
                 return overwritten;
             }
-            bindAttachments(submission.getId(), request.getAttachmentUrls());
+            bindAttachments(submission.getId(), attachmentUrls);
             return submission;
         }
         HomeworkSubmission overwritten = overwritePending(homeworkId, request.getStudentId(), parentUserId,
                 hasContent ? request.getContent().trim() : null, attachmentJson, now);
-        bindAttachments(overwritten.getId(), request.getAttachmentUrls());
+        bindAttachments(overwritten.getId(), attachmentUrls);
         return overwritten;
+    }
+
+    /**
+     * 清洗附件列表：去空白、trim、仅保留 /api/files/ 前缀、最多 9 个。
+     */
+    private List<String> sanitizeAttachmentUrls(List<String> attachmentUrls) {
+        if (attachmentUrls == null) {
+            return List.of();
+        }
+        return attachmentUrls.stream()
+                .filter(StringUtils::hasText)
+                .map(String::trim)
+                .filter(url -> url.startsWith("/api/files/"))
+                .limit(9)
+                .toList();
+    }
+
+    /**
+     * 作业附件归属校验（IDOR 修复）：
+     * <ol>
+     *   <li>当前操作人必须对文件有读权限（{@link FileAssetService#canRead}），否则 403；</li>
+     *   <li>文件不得已归属其他业务（其他提交/证书/课堂瞬间/合同等），否则 403；
+     *       仅允许引用本次提交自己已绑定的历史附件（待批改状态下重复提交）。</li>
+     * </ol>
+     */
+    private void validateAttachmentOwnership(List<String> urls, Long currentSubmissionId) {
+        if (urls == null || urls.isEmpty()) {
+            return;
+        }
+        com.pzhu.eduadmin.security.LoginUser currentUser =
+                com.pzhu.eduadmin.security.CurrentUserHolder.get();
+        for (String url : urls) {
+            String storedName = com.pzhu.eduadmin.modules.file.service.FileAssetService.storedNameOf(url);
+            if (storedName == null) {
+                throw new BusinessException(403, "附件路径非法");
+            }
+            if (!fileAssetService.canRead(storedName, currentUser)) {
+                throw new BusinessException(403, "无权使用该附件，请重新上传");
+            }
+            com.pzhu.eduadmin.modules.file.entity.FileAsset asset = fileAssetService.findByStoredName(storedName);
+            if (asset != null && asset.getBizType() != null) {
+                boolean sameSubmission = com.pzhu.eduadmin.modules.file.service.FileAssetService.BIZ_HOMEWORK
+                        .equals(asset.getBizType())
+                        && currentSubmissionId != null && currentSubmissionId.equals(asset.getBizId());
+                if (!sameSubmission) {
+                    throw new BusinessException(403, "该附件已归属其他业务，不能重复使用");
+                }
+            }
+        }
     }
 
     /** E2：把提交附件回填绑定到本次提交，供文件下载时做归属鉴权 */

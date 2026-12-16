@@ -67,14 +67,16 @@ public class SysConfigServiceImpl implements SysConfigService {
 
     @Override
     public List<SysConfig> listAll() {
-        List<SysConfig> list = sysConfigMapper.selectList(new LambdaQueryWrapper<SysConfig>()
-                .orderByAsc(SysConfig::getGroupCode).orderByAsc(SysConfig::getConfigKey));
+        // 读库与替换缓存放在同一把锁内：否则 selectList 读到的旧快照可能在
+        // updateValue 写入新值之后才替换 cache，把刚改的新值覆盖回旧值（INC-159 残留窗口）
         synchronized (reloadLock) {
+            List<SysConfig> list = sysConfigMapper.selectList(new LambdaQueryWrapper<SysConfig>()
+                    .orderByAsc(SysConfig::getGroupCode).orderByAsc(SysConfig::getConfigKey));
             replaceCacheLocked(list);
             // INC-120：listAll 是强制刷新入口（参数页保存后也会回读），刷新时间戳避免紧接着又重载一次
             loadedAt = System.currentTimeMillis();
+            return list;
         }
-        return list;
     }
 
     @Override
@@ -147,9 +149,10 @@ public class SysConfigServiceImpl implements SysConfigService {
         existing.setConfigValue(value.trim());
         existing.setOperatorId(operatorId);
         existing.setUpdateTime(LocalDateTime.now());
-        sysConfigMapper.updateById(existing);
-        // INC-159：改库与换缓存引用放在同一把锁里，重载线程不可能用「改库前读到的旧快照」覆盖本次新值
+        // INC-159：updateById 也必须进锁——若在锁外改库，并发的 reload 线程可能先读库（旧值）
+        // 再在这里拿到锁，把这个刚写的新值用旧快照盖回去。改库 + 换缓存引用作为同一临界区。
         synchronized (reloadLock) {
+            sysConfigMapper.updateById(existing);
             Map<String, String> next = new java.util.HashMap<>(cache);
             next.put(key, value.trim());
             cache = java.util.Collections.unmodifiableMap(next);

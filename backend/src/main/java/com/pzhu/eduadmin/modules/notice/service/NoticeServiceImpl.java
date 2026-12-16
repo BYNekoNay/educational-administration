@@ -41,6 +41,24 @@ public class NoticeServiceImpl implements NoticeService {
     /** 单次公告投递的最大接收人，防止误发 ALL 时把通知表瞬间打爆。 */
     private static final int NOTICE_DISPATCH_LIMIT = 5000;
 
+    /**
+     * 本进程已投递公告的轻量去重集合：键为 {@code noticeId + ":" + updateTime}。
+     * 定时兜底任务每分钟回扫一次，若每次都重新解析接收人并逐人查通知去重表，
+     * 7 天窗口内的历史公告会持续产生无效查询；内存记一笔后同一版本只投递一次，
+     * 公告正文被改（updateTime 变化）会得到新键并正常重投。上限兜底防长期运行无限增长。
+     */
+    private final java.util.Set<String> dispatchedInProcess = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    private static final int DISPATCHED_IN_PROCESS_MAX = 5000;
+
+    /** 进程内投递去重键：公告 ID + 更新时间（无更新时间的历史公告退化为仅按 ID）。 */
+    private String dispatchKey(Notice notice) {
+        if (notice == null || notice.getId() == null) {
+            return null;
+        }
+        return notice.getId() + ":" + (notice.getUpdateTime() != null ? notice.getUpdateTime() : "");
+    }
+
     private static final Map<String, SFunction<Notice, ?>> NOTICE_SORT_MAP = Map.of(
             "id", Notice::getId,
             "title", Notice::getTitle,
@@ -137,6 +155,11 @@ public class NoticeServiceImpl implements NoticeService {
                 && notice.getPublishTime().isAfter(java.time.LocalDateTime.now())) {
             return;
         }
+        // 同一版本（noticeId + updateTime）本进程已投递过：直接跳过，不再解析接收人、不再逐人查去重表
+        String key = dispatchKey(notice);
+        if (key != null && dispatchedInProcess.contains(key)) {
+            return;
+        }
         try {
             java.util.List<Long> targets = resolveReceivers(notice);
             if (targets.isEmpty()) {
@@ -164,6 +187,13 @@ public class NoticeServiceImpl implements NoticeService {
             }
             log.info("公告已投递通知中心, noticeId={}, receiverType={}, count={}",
                     notice.getId(), notice.getReceiverType(), targets.size());
+            // 投递完成记入进程内已投递集合（容量兜底，超限清空最多导致一次重扫，sendOnce 仍保幂等）
+            if (key != null) {
+                if (dispatchedInProcess.size() >= DISPATCHED_IN_PROCESS_MAX) {
+                    dispatchedInProcess.clear();
+                }
+                dispatchedInProcess.add(key);
+            }
         } catch (Exception e) {
             log.warn("公告投递整体失败（不影响公告本身保存）, noticeId={}", notice.getId(), e);
         }

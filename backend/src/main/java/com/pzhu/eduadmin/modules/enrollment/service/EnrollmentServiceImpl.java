@@ -660,6 +660,8 @@ public class EnrollmentServiceImpl implements EnrollmentService {
                 }
                 updated++;
                 e.setStatus(5);
+                // INC-156 收尾补齐：超时未缴费失效与驳回/撤回同口径，待签署合同一并终止
+                terminatePendingContractsQuietly(e.getId(), "报名超时失效");
                 // 通知失败只记日志，不影响批量失效
                 parentNotifyService.notifyEnrollmentExpired(e);
                 try {
@@ -719,6 +721,8 @@ public class EnrollmentServiceImpl implements EnrollmentService {
                 }
                 updated++;
                 e.setStatus(5);
+                // INC-156 收尾补齐：超时未审核关闭与驳回/撤回同口径，待签署合同一并终止
+                terminatePendingContractsQuietly(e.getId(), "报名超时失效");
                 try {
                     // INC-149：待审核超时不是「超时未缴费」，必须走专用文案
                     parentNotifyService.notifyEnrollmentReviewClosed(e, days);

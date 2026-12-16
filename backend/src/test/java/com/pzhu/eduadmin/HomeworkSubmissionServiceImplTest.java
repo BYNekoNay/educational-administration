@@ -78,6 +78,11 @@ class HomeworkSubmissionServiceImplTest {
         service = new HomeworkSubmissionServiceImpl(submissionMapper, homeworkMapper,
                 scheduleLessonMapper, classStudentMapper, parentStudentMapper,
                 studentMapper, new ObjectMapper(), fileAssetService);
+        com.pzhu.eduadmin.security.CurrentUserHolder.set(
+                new com.pzhu.eduadmin.security.LoginUser(7L, "parent1", "PARENT"));
+        // 默认附件可读且无既有归属；越权用例单独覆盖
+        lenient().when(fileAssetService.canRead(any(String.class), any())).thenReturn(true);
+        lenient().when(fileAssetService.findByStoredName(any(String.class))).thenReturn(null);
 
         Homework homework = new Homework();
         homework.setId(1L);
@@ -191,6 +196,70 @@ class HomeworkSubmissionServiceImplTest {
         verify(submissionMapper).insert(captor.capture());
         assertThat(captor.getValue().getAttachmentUrls())
                 .isEqualTo("[\"/api/files/a1b2c3d4e5f60718293a4b5c6d7e8f01.jpg\"]");
+    }
+
+    @Test
+    @DisplayName("附件不可读（他人上传）— 提交 403，不落库")
+    void submit_unreadableAttachmentRejected() {
+        when(parentStudentMapper.selectCount(any())).thenReturn(1L);
+        when(classStudentMapper.selectCount(any())).thenReturn(1L);
+        when(submissionMapper.selectOne(any())).thenReturn(null);
+        when(fileAssetService.canRead(eq("a1b2c3d4e5f60718293a4b5c6d7e8f01.jpg"), any())).thenReturn(false);
+
+        assertThatThrownBy(() -> service.submit(1L, 7L, submitRequest(5L, null,
+                List.of("/api/files/a1b2c3d4e5f60718293a4b5c6d7e8f01.jpg"))))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getCode()).isEqualTo(403));
+        verify(submissionMapper, never()).insert(any(HomeworkSubmission.class));
+    }
+
+    @Test
+    @DisplayName("附件已归属其他业务（他人提交/证书等）— 403")
+    void submit_attachmentOwnedByOtherBizRejected() {
+        when(parentStudentMapper.selectCount(any())).thenReturn(1L);
+        when(classStudentMapper.selectCount(any())).thenReturn(1L);
+        when(submissionMapper.selectOne(any())).thenReturn(null);
+        com.pzhu.eduadmin.modules.file.entity.FileAsset bound =
+                new com.pzhu.eduadmin.modules.file.entity.FileAsset();
+        bound.setStoredName("a1b2c3d4e5f60718293a4b5c6d7e8f01.jpg");
+        bound.setBizType(com.pzhu.eduadmin.modules.file.service.FileAssetService.BIZ_HOMEWORK);
+        bound.setBizId(999L);
+        when(fileAssetService.findByStoredName("a1b2c3d4e5f60718293a4b5c6d7e8f01.jpg")).thenReturn(bound);
+
+        assertThatThrownBy(() -> service.submit(1L, 7L, submitRequest(5L, null,
+                List.of("/api/files/a1b2c3d4e5f60718293a4b5c6d7e8f01.jpg"))))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getCode()).isEqualTo(403));
+        verify(submissionMapper, never()).insert(any(HomeworkSubmission.class));
+    }
+
+    @Test
+    @DisplayName("待批改重复提交沿用本次提交自己的历史附件 — 允许")
+    void submit_resubmitOwnAttachmentAllowed() {
+        when(parentStudentMapper.selectCount(any())).thenReturn(1L);
+        when(classStudentMapper.selectCount(any())).thenReturn(1L);
+        HomeworkSubmission pending = new HomeworkSubmission();
+        pending.setId(9L);
+        pending.setStatus(1);
+        when(submissionMapper.selectOne(any())).thenReturn(pending);
+        when(submissionMapper.update(any(), any())).thenReturn(1);
+        com.pzhu.eduadmin.modules.file.entity.FileAsset own =
+                new com.pzhu.eduadmin.modules.file.entity.FileAsset();
+        own.setStoredName("a1b2c3d4e5f60718293a4b5c6d7e8f01.jpg");
+        own.setBizType(com.pzhu.eduadmin.modules.file.service.FileAssetService.BIZ_HOMEWORK);
+        own.setBizId(9L);
+        when(fileAssetService.findByStoredName("a1b2c3d4e5f60718293a4b5c6d7e8f01.jpg")).thenReturn(own);
+
+        HomeworkSubmission result = service.submit(1L, 7L, submitRequest(5L, "重交",
+                List.of("/api/files/a1b2c3d4e5f60718293a4b5c6d7e8f01.jpg")));
+
+        assertThat(result).isNotNull();
+        verify(submissionMapper).update(eq(null), any());
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void tearDown() {
+        com.pzhu.eduadmin.security.CurrentUserHolder.clear();
     }
 
     @Test

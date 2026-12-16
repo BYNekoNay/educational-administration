@@ -75,7 +75,7 @@ public class JwtInterceptor implements HandlerInterceptor {
                 return false;
             }
             User ticketUser = userMapper.selectOne(new LambdaQueryWrapper<User>()
-                    .select(User::getId, User::getStatus, User::getRoleCode, User::getMustChangePassword)
+                    .select(User::getId, User::getUsername, User::getStatus, User::getRoleCode, User::getMustChangePassword)
                     .eq(User::getId, ticketUserId));
             if (ticketUser == null) {
                 writeUnauthorized(response, "用户不存在，请重新登录");
@@ -117,7 +117,7 @@ public class JwtInterceptor implements HandlerInterceptor {
         // Token 吊销检查：比对 User.version
         User currentUser = userMapper.selectOne(
                 new LambdaQueryWrapper<User>()
-                        .select(User::getId, User::getVersion, User::getStatus, User::getRoleCode, User::getMustChangePassword)
+                        .select(User::getId, User::getUsername, User::getVersion, User::getStatus, User::getRoleCode, User::getMustChangePassword)
                         .eq(User::getId, userId));
         if (currentUser == null) {
             writeUnauthorized(response, "用户不存在，请重新登录");

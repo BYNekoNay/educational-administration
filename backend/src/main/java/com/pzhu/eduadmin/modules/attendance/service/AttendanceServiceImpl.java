@@ -364,6 +364,7 @@ public class AttendanceServiceImpl implements AttendanceService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public void reverseDeductByLessonId(Long lessonId, Long operatorId) {
         List<Attendance> records = attendanceMapper.selectList(
                 new LambdaQueryWrapper<Attendance>().eq(Attendance::getLessonId, lessonId));
@@ -395,6 +396,7 @@ public class AttendanceServiceImpl implements AttendanceService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public Attendance submit(Attendance attendance) {
         // 校验考勤状态非空且为合法值，防止 NPE 和幽灵记录
         if (attendance.getStatus() == null || !java.util.Set.of(1, 2, 3, 4).contains(attendance.getStatus())) {
@@ -598,6 +600,7 @@ public class AttendanceServiceImpl implements AttendanceService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public List<Attendance> batchSubmit(Long lessonId, List<Attendance> list) {
         List<Attendance> results = new java.util.ArrayList<>(list.size());
         for (Attendance a : list) {

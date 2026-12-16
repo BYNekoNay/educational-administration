@@ -168,7 +168,7 @@ class NoticeServiceMockTest {
      * 结果是到点后公告列表里看得见、通知中心一条都没有。这里验证兜底扫描会投递，且去重键稳定可幂等。
      */
     @Test
-    @DisplayName("INC-153：到点公告由兜底任务投递，重复扫描去重键不变")
+    @DisplayName("INC-153：到点公告由兜底任务投递，同一版本重复扫描不重复投递（进程内去重键稳定）")
     void dispatchDueScheduledNotices_deliversWithStableDedupeKey() {
         com.pzhu.eduadmin.modules.notification.service.NotificationService notificationService =
                 mock(com.pzhu.eduadmin.modules.notification.service.NotificationService.class);
@@ -190,7 +190,8 @@ class NoticeServiceMockTest {
         noticeService.dispatchDueScheduledNotices();
 
         org.mockito.ArgumentCaptor<String> keys = org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(notificationService, times(2)).sendOnce(eq(7L), any(), keys.capture());
+        // 同一版本（noticeId + updateTime）进程内已记录，第二次扫描直接跳过，不再逐人查去重表
+        verify(notificationService, times(1)).sendOnce(eq(7L), any(), keys.capture());
         assertThat(keys.getAllValues()).containsOnly("NOTICE:88:" + due.getUpdateTime().toString().replace(':', '-') + ":7");
     }
 
