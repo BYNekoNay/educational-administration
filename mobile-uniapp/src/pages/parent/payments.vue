@@ -44,9 +44,9 @@
       <text class="empty-text">暂无缴费记录</text>
     </view>
 
-    <view v-for="p in payments" :key="p.id" class="payment-card">
+    <view v-for="p in payments" :key="p.id" class="payment-card" :class="{ 'payment-void': Number(p.status) === 2 }">
       <view class="card-top">
-        <text class="course-name">{{ p.courseName || '课程 #' + p.courseId }}</text>
+        <text class="course-name">{{ p.courseName || '课程 #' + p.courseId }}<text v-if="Number(p.status) === 2" class="tag tag-muted" style="margin-left:8px">已作废</text></text>
         <text class="pay-amount">¥{{ formatAmount(p.amount) }}</text>
       </view>
       <view class="card-detail">
@@ -139,12 +139,12 @@ function sumOf(rows, field) {
 }
 
 const totalAmount = computed(() => {
-  const amount = summary.value ? summary.value.amount : sumOf(payments.value, 'amount')
+  const amount = summary.value ? summary.value.amount : sumOf(payments.value.filter((p) => Number(p.status) !== 2), 'amount')
   return amount.toFixed(2)
 })
 
 const totalLessons = computed(() => {
-  return summary.value ? summary.value.lessons : sumOf(payments.value, 'lessonCount')
+  return summary.value ? summary.value.lessons : sumOf(payments.value.filter((p) => Number(p.status) !== 2), 'lessonCount')
 })
 
 function payTypeLabel(type) {
@@ -186,7 +186,8 @@ async function loadSummary(sid) {
       return normalizePage(res.data)
     }, { pageSize: 200 })
     if (sid !== studentId.value) return
-    summary.value = { amount: sumOf(all, 'amount'), lessons: sumOf(all, 'lessonCount') }
+    const valid = all.filter((p) => Number(p.status) !== 2)
+    summary.value = { amount: sumOf(valid, 'amount'), lessons: sumOf(valid, 'lessonCount') }
   } catch (e) {
     // 汇总失败时回退为「已加载记录合计」，不阻塞列表
     if (sid === studentId.value) summary.value = null

@@ -481,9 +481,12 @@ public class ScheduleServiceImpl implements ScheduleService {
         ScheduleLesson existing = scheduleLessonMapper.selectById(lesson.getId());
         if (existing == null) throw new BusinessException(404, "课次不存在或已删除");
 
-        // 已取消(3)/已调课(4)为终态，不通过普通编辑回退，避免绕过调课/取消专用流程。
+        // 已取消(3)/已调课(4)/已完成(2)不可通过普通编辑回退或绕过考勤/薪资锁定改排课要素
         if (existing.getStatus() != null && (existing.getStatus() == 3 || existing.getStatus() == 4)) {
             throw new BusinessException(409, "已取消/已调课课次不可编辑，请使用调课/补排流程");
+        }
+        if (existing.getStatus() != null && existing.getStatus() == 2) {
+            throw new BusinessException(409, "已完成课次不可编辑，如需调整请先走撤销结课流程");
         }
 
         // 有效考勤：状态 1-4 均视为已产生有效考勤记录。
@@ -676,6 +679,21 @@ public class ScheduleServiceImpl implements ScheduleService {
         }
 
         // Check intra-batch conflicts (pairwise, before DB insertion)
+        // 预先加载批次内各班级的活跃学员，用于检测同一学员在同一时段被排入多个班级
+        Set<Long> batchClassIds = lessons.stream().map(ScheduleLesson::getClassId)
+                .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        java.util.Map<Long, Set<Long>> batchClassStudents = new java.util.HashMap<>();
+        if (classStudentMapper != null && !batchClassIds.isEmpty()) {
+            classStudentMapper.selectList(new LambdaQueryWrapper<ClassStudent>()
+                            .in(ClassStudent::getClassId, batchClassIds)
+                            .eq(ClassStudent::getStatus, 1))
+                    .forEach(cs -> {
+                        if (cs.getClassId() != null && cs.getStudentId() != null) {
+                            batchClassStudents.computeIfAbsent(cs.getClassId(), k -> new java.util.HashSet<>())
+                                    .add(cs.getStudentId());
+                        }
+                    });
+        }
         for (int i = 0; i < lessons.size(); i++) {
             for (int j = i + 1; j < lessons.size(); j++) {
                 ScheduleLesson a = lessons.get(i);
@@ -689,6 +707,13 @@ public class ScheduleServiceImpl implements ScheduleService {
                     }
                     if (a.getClassId() != null && a.getClassId().equals(b.getClassId())) {
                         throw new BusinessException(409, "批次内排课冲突：班级在同一时段有多节课");
+                    }
+                    if (a.getClassId() != null && b.getClassId() != null && !a.getClassId().equals(b.getClassId())) {
+                        Set<Long> sa = batchClassStudents.get(a.getClassId());
+                        Set<Long> sb = batchClassStudents.get(b.getClassId());
+                        if (sa != null && sb != null && sa.stream().anyMatch(sb::contains)) {
+                            throw new BusinessException(409, "批次内排课冲突：同一学员在同一时段被排入多个班级");
+                        }
                     }
                 }
             }

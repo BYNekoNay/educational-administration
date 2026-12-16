@@ -190,6 +190,28 @@ function toggleTimeline(id) {
  */
 function timelineOf(r) {
   const status = Number(r.status)
+  if (status === 4) {
+    return [
+      {
+        title: '提交退费申请',
+        time: formatTime(r.createTime),
+        desc: `退费金额 ¥${formatAmount(r.amount)}`,
+        state: 'done',
+      },
+      {
+        title: '申请已撤回',
+        time: '时间待同步',
+        desc: '您已撤回该退费申请，如需退费请重新提交',
+        state: 'rejected',
+      },
+      {
+        title: '流程已结束',
+        time: '时间待同步',
+        desc: '撤回后不再进入审核与退款流程',
+        state: 'pending',
+      },
+    ]
+  }
   const auditTime = r.auditTime || r.reviewTime || ''
   const refundTime = r.refundTime || r.finishTime || ''
   const auditState = status === 1 ? 'current' : status === 3 ? 'rejected' : 'done'

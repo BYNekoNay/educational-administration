@@ -152,6 +152,8 @@ public class SysConfigServiceImpl implements SysConfigService {
         // INC-159：updateById 也必须进锁——若在锁外改库，并发的 reload 线程可能先读库（旧值）
         // 再在这里拿到锁，把这个刚写的新值用旧快照盖回去。改库 + 换缓存引用作为同一临界区。
         synchronized (reloadLock) {
+            // 先确保缓存已加载，避免冷启动时直接基于空缓存拷贝导致其他参数丢失
+            ensureLoaded();
             sysConfigMapper.updateById(existing);
             Map<String, String> next = new java.util.HashMap<>(cache);
             next.put(key, value.trim());

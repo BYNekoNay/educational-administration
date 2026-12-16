@@ -150,7 +150,11 @@ const loadingAging = ref(false)
 const loadingConversion = ref(false)
 
 const exportMonth = computed(() =>
-  mode.value === 'monthly' ? dateValue.value : String(dateValue.value || todayStr()).slice(0, 7))
+  String(
+    mode.value === 'monthly'
+      ? (dateValue.value || currentMonth())
+      : (dateValue.value || todayStr())
+  ).slice(0, 7))
 
 function fmt(v?: number | null) {
   return Number(v || 0).toFixed(2)

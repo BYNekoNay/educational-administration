@@ -227,6 +227,9 @@ public class TeachingHubServiceImpl implements TeachingHubService {
         if (allowedClassIds == null) {
             return null;
         }
+        if (allowedClassIds.isEmpty()) {
+            return Set.of();
+        }
         return scheduleLessonMapper.selectList(new LambdaQueryWrapper<ScheduleLesson>()
                         .in(ScheduleLesson::getClassId, allowedClassIds))
                 .stream().map(ScheduleLesson::getId).collect(Collectors.toCollection(HashSet::new));

@@ -1569,3 +1569,8 @@ INSERT INTO role_permission (role_code, permission_code) VALUES
 INSERT INTO sys_menu (id, parent_id, menu_name, icon, path, permission_code, sort_order) VALUES
   (37, 3, '排课模板', 'Calendar', '/edu/schedule-templates', 'menu:schedule-template', 16),
   (38, 3, '家长评价', 'Star',     '/edu/evaluations',        'menu:evaluation',        17);
+
+-- 只读 ADMIN 全量权限补同步：上述后半段插入的新菜单权限（lead-trial/teacher-leave/pricing/
+-- finance-report/teaching-hub/schedule-template/evaluation）未包含在第 57 行的初次整表授权中。
+INSERT IGNORE INTO `role_permission` (role_code, permission_code)
+SELECT 'ADMIN', permission_code FROM `permission`;

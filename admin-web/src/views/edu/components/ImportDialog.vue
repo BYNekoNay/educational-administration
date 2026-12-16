@@ -19,7 +19,7 @@
           <el-icon style="margin-right: 4px"><Download /></el-icon>下载 Excel 模板
         </el-button>
         <input ref="fileInput" type="file" accept=".xlsx" style="display: none" @change="onFilePicked" />
-        <el-button type="primary" :loading="uploading" :disabled="!file" @click="pickFile">
+        <el-button type="primary" :loading="uploading" @click="pickFile">
           {{ file ? `已选择：${file.name}` : '选择 .xlsx 文件并导入' }}
         </el-button>
       </div>

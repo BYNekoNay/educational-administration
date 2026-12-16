@@ -118,6 +118,7 @@ public class NotificationServiceImpl implements NotificationService {
 
     @Override
     public boolean sendOnce(Long userId, Notification notification, String dedupeKey) {
+        notification.setId(null);
         notification.setUserId(userId);
         notification.setIsRead(0);
         notification.setDedupeKey(dedupeKey);

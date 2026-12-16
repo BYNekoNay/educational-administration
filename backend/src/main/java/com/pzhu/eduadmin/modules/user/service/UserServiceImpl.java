@@ -111,6 +111,9 @@ public class UserServiceImpl implements UserService {
         user.setPhone(request.getPhone());
         user.setRoleCode(request.getRoleCode());
         user.setStatus(1);
+        if (Integer.valueOf(1).equals(request.getMustChangePassword())) {
+            user.setMustChangePassword(1);
+        }
         // 教师入职日（展示字段）；其他角色传入忽略
         if ("TEACHER".equals(request.getRoleCode()) && request.getHireDate() != null) {
             user.setHireDate(request.getHireDate());

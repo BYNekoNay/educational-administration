@@ -146,7 +146,8 @@
             <el-table-column prop="certificateNo" label="证书编号" min-width="140" />
             <el-table-column label="状态" width="100">
               <template #default="{ row }">
-                <el-tag size="small" :type="row.status === 3 ? 'success' : row.status === 2 ? 'warning' : 'info'">
+                <el-tag v-if="row.certificateStatus === 2" size="small" type="danger">已撤销</el-tag>
+                <el-tag v-else size="small" :type="row.status === 3 ? 'success' : row.status === 2 ? 'warning' : 'info'">
                   {{ row.status === 3 ? '已发证' : row.status === 2 ? '已考试' : '已报名' }}
                 </el-tag>
               </template>

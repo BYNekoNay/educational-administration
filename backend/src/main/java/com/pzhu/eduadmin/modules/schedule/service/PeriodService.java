@@ -101,9 +101,16 @@ public class PeriodService {
 
         int migrated = 0, skipped = 0;
         for (ScheduleLesson lesson : lessons) {
+            if (lesson.getStartTime() == null || lesson.getEndTime() == null) {
+                skipped++;
+                continue;
+            }
             Long bestPeriodId = null;
             long bestOverlap = 0;
             for (Period p : periods) {
+                if (p.getStartTime() == null || p.getEndTime() == null) {
+                    continue;
+                }
                 long overlap = overlapMinutes(lesson.getStartTime(), lesson.getEndTime(),
                         p.getStartTime(), p.getEndTime());
                 if (overlap > bestOverlap) {

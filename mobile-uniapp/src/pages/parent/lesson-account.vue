@@ -175,8 +175,8 @@
           <text class="cell-desc">余额 {{ f.afterBalance }}</text>
         </view>
         <view class="cell-footer">
-          <text class="tag" :class="Number(f.changeType) === 1 ? 'tag-success' : 'tag-danger'">
-            {{ Number(f.changeType) === 1 ? '+' + f.changeAmount : f.changeAmount }}
+          <text class="tag" :class="Number(f.changeAmount) >= 0 ? 'tag-success' : 'tag-danger'">
+            {{ Number(f.changeAmount) >= 0 ? '+' + f.changeAmount : f.changeAmount }}
           </text>
         </view>
       </view>

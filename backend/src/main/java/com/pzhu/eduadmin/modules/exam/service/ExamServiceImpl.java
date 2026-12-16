@@ -172,7 +172,13 @@ public class ExamServiceImpl implements ExamService {
 
     @Override
     public Page<ExamSignup> pageExamSignups(int pageNum, int pageSize, String sortField, String sortOrder) {
+        return pageExamSignups(pageNum, pageSize, null, sortField, sortOrder);
+    }
+
+    @Override
+    public Page<ExamSignup> pageExamSignups(int pageNum, int pageSize, Long examId, String sortField, String sortOrder) {
         LambdaQueryWrapper<ExamSignup> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(examId != null, ExamSignup::getExamId, examId);
         QueryHelper.applySort(wrapper, sortField, sortOrder, SIGNUP_SORT_MAP, () -> wrapper.orderByDesc(ExamSignup::getId));
         Page<ExamSignup> page = examSignupMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
         enrichSignupNames(page.getRecords());
@@ -481,7 +487,10 @@ public class ExamServiceImpl implements ExamService {
             throw new BusinessException(409, "考试成绩不及格（低于60分），不能颁发证书");
         }
         // V43：已撤销的证书编号不得静默复活
-        if (hasNo && Integer.valueOf(2).equals(existing.getCertificateStatus())) {
+        if (Integer.valueOf(2).equals(existing.getCertificateStatus())) {
+            if (!hasNo) {
+                throw new BusinessException(409, "该证书已撤销作废，重新发证必须填写新的证书编号");
+            }
             String normalizedForCheck = certificateNo.trim();
             if (normalizedForCheck.equals(existing.getCertificateNo())) {
                 throw new BusinessException(409, "该证书编号已撤销作废，重新发证请更换新编号");

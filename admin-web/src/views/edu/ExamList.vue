@@ -70,7 +70,12 @@
           <el-table-column prop="examName" label="考级项目" width="160" />
           <el-table-column prop="studentName" label="学员" width="120" />
           <el-table-column prop="score" label="成绩" width="80" sortable="custom" />
-          <el-table-column prop="certificateNo" label="证书编号" width="150" />
+          <el-table-column prop="certificateNo" label="证书编号" width="150">
+            <template #default="{ row }">
+              <span>{{ row.certificateNo || '-' }}</span>
+              <el-tag v-if="row.certificateStatus === 2" type="danger" size="small" style="margin-left:4px">已撤销</el-tag>
+            </template>
+          </el-table-column>
           <el-table-column label="证书文件" width="100">
             <template #default="{ row }">
               <el-link v-if="row.certificateFileUrl" type="primary" @click="viewCertificate(row.certificateFileUrl)">查看</el-link>
@@ -402,7 +407,7 @@ const batchCertIds = ref<number[]>([])
 const batchCertFiles = ref<string[]>([])
 
 function handleBatchCertificate() {
-  const rows = selectedSignups.value.filter(r => r.status === 2 && r.id != null)
+  const rows = selectedSignups.value.filter(r => r.status === 2 && r.id != null && r.certificateStatus !== 2)
   const ids = rows.map(r => r.id as number)
   if (!ids.length) { ElMessage.warning('请勾选状态为「已考试」的报名记录'); return }
   if (ids.length < selectedSignups.value.length) {
@@ -525,8 +530,10 @@ const certForm = reactive<{ certificateNo: string }>({ certificateNo: '' })
 
 function showCertDialog(row: ExamSignup) {
   certTarget.value = row
-  certForm.certificateNo = row.certificateNo || ''
-  certFiles.value = row.certificateFileUrl ? [row.certificateFileUrl] : []
+  const revoked = row.certificateStatus === 2
+  // 已撤销证书编号不可复用：重新发证必须填写新编号并上传新文件
+  certForm.certificateNo = revoked ? '' : (row.certificateNo || '')
+  certFiles.value = revoked ? [] : (row.certificateFileUrl ? [row.certificateFileUrl] : [])
   certVisible.value = true
 }
 

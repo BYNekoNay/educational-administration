@@ -104,9 +104,11 @@ public class AdjustRequestServiceImpl implements AdjustRequestService {
                 .collect(Collectors.toMap(ScheduleLesson::getId, l -> l, (a, b) -> a));
 
         // 查班级
-        Set<Long> classIds = lessons.stream().map(ScheduleLesson::getClassId).collect(Collectors.toSet());
-        Map<Long, ClassGroup> classMap = classGroupMapper.selectBatchIds(classIds).stream()
-                .collect(Collectors.toMap(ClassGroup::getId, c -> c, (a, b) -> a));
+        Set<Long> classIds = lessons.stream().map(ScheduleLesson::getClassId).filter(id -> id != null).collect(Collectors.toSet());
+        Map<Long, ClassGroup> classMap = classIds.isEmpty()
+                ? new HashMap<>()
+                : classGroupMapper.selectBatchIds(classIds).stream()
+                        .collect(Collectors.toMap(ClassGroup::getId, c -> c, (a, b) -> a));
 
         // 查课程
         Set<Long> courseIds = classMap.values().stream().map(ClassGroup::getCourseId).filter(id -> id != null).collect(Collectors.toSet());

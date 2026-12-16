@@ -23,7 +23,7 @@ USE edu_admin;
 SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
 
-SOURCE schema.sql;
-SOURCE data.sql;
+SOURCE sql/schema.sql;
+SOURCE sql/data.sql;
 
 SET FOREIGN_KEY_CHECKS = 1;

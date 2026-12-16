@@ -124,13 +124,16 @@ const filteredList = computed(() => {
 const yearTotal = computed(() => {
   const year = String(new Date().getFullYear())
   const sum = allList.value
+    .filter(it => Number(it.status) !== 4)
     .filter(it => String(it.salaryMonth || '').startsWith(year))
     .reduce((acc, it) => acc + Number(it.totalAmount || 0), 0)
   return sum.toFixed(2)
 })
 
 const filteredTotal = computed(() => {
-  const sum = filteredList.value.reduce((acc, it) => acc + Number(it.totalAmount || 0), 0)
+  const sum = filteredList.value
+    .filter(it => Number(it.status) !== 4)
+    .reduce((acc, it) => acc + Number(it.totalAmount || 0), 0)
   return sum.toFixed(2)
 })
 

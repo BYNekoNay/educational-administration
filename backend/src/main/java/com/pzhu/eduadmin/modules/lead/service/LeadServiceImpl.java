@@ -359,7 +359,9 @@ public class LeadServiceImpl implements LeadService {
             username = username + "_" + lead.getId();
         }
         req.setUsername(username);
-        req.setPassword("123456");
+        // 必须满足 PasswordPolicy（同时含字母和数字），且首次登录强制改密
+        req.setPassword("Edu" + (lead.getId() != null ? lead.getId() : "0") + "123");
+        req.setMustChangePassword(1);
         req.setRealName(StringUtils.hasText(lead.getParentName())
                 ? lead.getParentName()
                 : (student.getName() != null ? student.getName() + "家长" : "家长"));

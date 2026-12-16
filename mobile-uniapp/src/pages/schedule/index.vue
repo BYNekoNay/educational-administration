@@ -157,6 +157,7 @@ function statusText(lesson) {
   if (lesson.leaveStatus === 1) return '请假中'
   if (lesson.status === 3) return '已取消'
   if (lesson.status === 4) return '已调课'
+  if (lesson.status === 2) return '已完成'
   if (isPast(lesson.lessonDate)) return '已完成'
   if (isToday(lesson.lessonDate)) return '今日'
   return '待上课'
@@ -169,6 +170,7 @@ function tagClass(lesson) {
   if (lesson.leaveStatus === 1) return 'tag-warning'
   if (lesson.status === 3) return 'tag-muted'
   if (lesson.status === 4) return 'tag-warning'
+  if (lesson.status === 2) return 'tag-success'
   if (isPast(lesson.lessonDate)) return 'tag-success'
   if (isToday(lesson.lessonDate)) return 'tag-primary'
   return 'tag-info'
@@ -220,8 +222,17 @@ onMounted(() => {
     isParent.value = info?.roleCode !== 'TEACHER'
   } catch (e) {}
 })
-// tabBar 页切走再切回不会重建，用 onShow 保证每次显示都刷新
-onShow(() => { loadSchedule() })
+// tabBar 页切走再切回不会重建，用 onShow 保证每次显示都刷新，并同步切换后的学员
+onShow(() => {
+  if (isParent.value) {
+    const latestStudentId = getCurrentStudentId()
+    if (latestStudentId !== studentId.value) {
+      studentId.value = latestStudentId
+      lessons.value = []
+    }
+  }
+  loadSchedule()
+})
 </script>
 
 <style scoped>

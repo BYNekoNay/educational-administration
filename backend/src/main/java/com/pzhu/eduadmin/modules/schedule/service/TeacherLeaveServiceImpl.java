@@ -336,6 +336,9 @@ public class TeacherLeaveServiceImpl implements TeacherLeaveService {
                 throw new BusinessException(409, "该教师在此请假时段内没有待上课次，无法按「通过并安排代课」处理。"
                         + "请先完成排课再审批；若这是一条不应继续存在的历史请假单，请改用「驳回」关闭它");
             }
+            if (pending > 0) {
+                throw new BusinessException(400, "该教师在此请假时段内仍有待上课次，请至少选择一节需要改派的课次");
+            }
             if (!approving) {
                 throw new BusinessException(400, "请至少选择一节需要改派的课次");
             }

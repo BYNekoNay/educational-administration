@@ -35,4 +35,7 @@ public class CreateUserRequest {
 
     /** 入职日期（仅 roleCode=TEACHER 时生效，展示字段） */
     private java.time.LocalDate hireDate;
+
+    /** 1-需首次登录强制改密（如系统自动创建家长账号） */
+    private Integer mustChangePassword;
 }

@@ -26,6 +26,7 @@ public class PermissionServiceImpl implements PermissionService {
     private final RolePermissionMapper rolePermissionMapper;
     private final MenuMapper menuMapper;
     private final OperationLogService operationLogService;
+    private final RoleService roleService;
 
     @Override
     public List<Permission> listAll() {
@@ -72,9 +73,17 @@ public class PermissionServiceImpl implements PermissionService {
                 throw new BusinessException(400, "权限码已存在：" + permission.getPermissionCode());
             }
             // 级联更新 role_permission 中的旧权限码，防止关联孤立
+            List<String> affectedRoles = rolePermissionMapper.selectList(
+                            new LambdaQueryWrapper<RolePermission>()
+                                    .eq(RolePermission::getPermissionCode, existing.getPermissionCode()))
+                    .stream().map(RolePermission::getRoleCode).filter(java.util.Objects::nonNull)
+                    .collect(java.util.stream.Collectors.toList());
             rolePermissionMapper.update(null, new LambdaUpdateWrapper<RolePermission>()
                     .eq(RolePermission::getPermissionCode, existing.getPermissionCode())
                     .set(RolePermission::getPermissionCode, permission.getPermissionCode()));
+            if (!affectedRoles.isEmpty()) {
+                roleService.invalidatePermissions(affectedRoles);
+            }
             // 同步级联 sys_menu.permission_code，否则菜单残留旧码，
             // 非超管角色按权限集过滤菜单时该菜单（及其目录子树）会从所有侧边栏消失
             menuMapper.update(null, new LambdaUpdateWrapper<Menu>()
@@ -105,10 +114,19 @@ public class PermissionServiceImpl implements PermissionService {
             throw new BusinessException(409, "该权限码仍被 " + menuRefs + " 个菜单引用，请先解除菜单关联再删除");
         }
         // 级联删除角色-权限关联
+        List<String> affectedRoles = rolePermissionMapper.selectList(
+                        new LambdaQueryWrapper<RolePermission>()
+                                .eq(RolePermission::getPermissionCode, permission.getPermissionCode()))
+                .stream().map(RolePermission::getRoleCode).filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toList());
         rolePermissionMapper.delete(new LambdaQueryWrapper<RolePermission>()
                 .eq(RolePermission::getPermissionCode, permission.getPermissionCode()));
         // 删除权限定义
         permissionMapper.deleteById(id);
+        // 立即失效角色权限缓存并吊销该角色旧 Token，否则被删权限重启前仍可越权访问
+        if (!affectedRoles.isEmpty()) {
+            roleService.invalidatePermissions(affectedRoles);
+        }
 
         operationLogService.log("权限管理", "删除菜单权限：" + permission.getPermissionCode());
     }

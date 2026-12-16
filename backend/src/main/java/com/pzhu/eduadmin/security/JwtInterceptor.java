@@ -40,7 +40,7 @@ public class JwtInterceptor implements HandlerInterceptor {
     /** 后台控制台接口前缀：只读角色在这些前缀上的 GET 请求放行（不再受 @RequireRole 限制） */
     private static final java.util.List<String> ADMIN_CONSOLE_PREFIXES = java.util.List.of(
             "/api/edu", "/api/finance", "/api/admin", "/api/export", "/api/auth",
-            "/api/notifications", "/api/notices");
+            "/api/teacher", "/api/notifications", "/api/notices");
 
     @Autowired
     private JwtUtil jwtUtil;

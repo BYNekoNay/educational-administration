@@ -439,8 +439,15 @@ public class ExportService {
 
     /** 退费列表导出：支持状态/关键字筛选，列含退费课时与退费金额（两位小数） */
     public void exportRefunds(HttpServletResponse response, Integer status, String keyword) throws IOException {
-        var refundPage = financeService.pageRefundRecords(1, EXPORT_MAX_ROWS,
-                null, null, keyword, status);
+        exportRefunds(response, status, keyword, null, null);
+    }
+
+    public void exportRefunds(HttpServletResponse response, Integer status, String keyword,
+                              String startDate, String endDate) throws IOException {
+        boolean noDate = (startDate == null || startDate.isBlank()) && (endDate == null || endDate.isBlank());
+        var refundPage = noDate
+                ? financeService.pageRefundRecords(1, EXPORT_MAX_ROWS, null, null, keyword, status)
+                : financeService.pageRefundRecords(1, EXPORT_MAX_ROWS, null, null, keyword, status, startDate, endDate);
         assertExportRows((int) refundPage.getTotal(), "退款台账");
         List<RefundRecord> records = refundPage.getRecords();
         Map<Long, String> courseNames = resolveRefundCourseNames(records);
@@ -461,10 +468,14 @@ public class ExportService {
 
     /** 考级列表导出：支持关键字（学员/考级项目）与状态筛选 */
     public void exportExams(HttpServletResponse response, String keyword, Integer status) throws IOException {
+        exportExams(response, keyword, status, null);
+    }
+
+    public void exportExams(HttpServletResponse response, String keyword, Integer status, Long examId) throws IOException {
         List<ExamRow> rows = new ArrayList<>();
         boolean hasKeyword = keyword != null && !keyword.isBlank();
         if (!hasKeyword) {
-            rows = queryExamRows(status, null);
+            rows = queryExamRows(status, examId, null);
         } else {
             String kw = keyword.trim();
             List<Long> studentIds = toIdList(studentMapper.selectIdsByNameLikeIncludeDeleted(kw));
@@ -473,7 +484,7 @@ public class ExportService {
                     .stream().map(ExamLevel::getId).filter(Objects::nonNull).collect(Collectors.toList());
             // 学员与考级项目均无匹配时导出空表（仍输出表头）
             if (!studentIds.isEmpty() || !examIds.isEmpty()) {
-                rows = queryExamRows(status, w -> {
+                rows = queryExamRows(status, examId, w -> {
                     boolean hasPrevious = false;
                     if (!studentIds.isEmpty()) {
                         w.in(ExamSignup::getStudentId, studentIds);
@@ -490,10 +501,11 @@ public class ExportService {
     }
 
     /** 查询考级报名并回填学员/项目/级别名称，按 id 倒序 */
-    private List<ExamRow> queryExamRows(Integer status,
+    private List<ExamRow> queryExamRows(Integer status, Long examId,
                                         java.util.function.Consumer<LambdaQueryWrapper<ExamSignup>> keywordCondition) {
         LambdaQueryWrapper<ExamSignup> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(status != null, ExamSignup::getStatus, status);
+        wrapper.eq(examId != null, ExamSignup::getExamId, examId);
         if (keywordCondition != null) {
             wrapper.and(keywordCondition);
         }
@@ -654,7 +666,8 @@ public class ExportService {
         Map<Long, BigDecimal> paid = new HashMap<>();
         if (!enrollmentIds.isEmpty()) {
             List<PaymentRecord> payments = paymentRecordMapper.selectList(
-                    new LambdaQueryWrapper<PaymentRecord>().in(PaymentRecord::getEnrollmentId, enrollmentIds));
+                    new LambdaQueryWrapper<PaymentRecord>().in(PaymentRecord::getEnrollmentId, enrollmentIds)
+                            .and(com.pzhu.eduadmin.common.QueryConditions.validPayment()));
             for (PaymentRecord p : payments) {
                 if (p.getEnrollmentId() != null && p.getAmount() != null) {
                     paid.merge(p.getEnrollmentId(), p.getAmount(), BigDecimal::add);

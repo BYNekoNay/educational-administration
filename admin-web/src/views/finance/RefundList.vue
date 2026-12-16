@@ -164,8 +164,9 @@ const form = reactive<Partial<RefundRecord>>({ studentId: null, enrollmentId: nu
 
 /** 缴费记录候选：选定报名后仅展示该报名下的缴费，避免跨报名误选 */
 const paymentOptions = computed(() => {
-  if (!form.enrollmentId) return paymentList.value
-  return paymentList.value.filter((p: PaymentRecord) => p.enrollmentId === form.enrollmentId)
+  const validPayments = paymentList.value.filter((p: PaymentRecord) => p.status !== 2)
+  if (!form.enrollmentId) return validPayments
+  return validPayments.filter((p: PaymentRecord) => p.enrollmentId === form.enrollmentId)
 })
 
 /** 当前选中缴费记录的可退金额上限（实付金额；后端审核时仍按剩余课时复核） */
@@ -235,7 +236,7 @@ const auditVisible = ref(false), auditRow = ref<RefundRecord | null>(null), audi
 const auditSummary = computed(() => {
   const row = auditRow.value
   if (!row || !row.enrollmentId) return null
-  const payments = paymentList.value.filter((p: PaymentRecord) => p.enrollmentId === row.enrollmentId)
+  const payments = paymentList.value.filter((p: PaymentRecord) => p.enrollmentId === row.enrollmentId && p.status !== 2)
   if (!payments.length) return null
   const totalAmount = payments.reduce((s, p) => s + Number(p.amount || 0), 0)
   const totalLessons = payments.reduce((s, p) => s + Number(p.lessonCount || 0), 0)

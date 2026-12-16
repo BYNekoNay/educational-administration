@@ -239,7 +239,7 @@
                 <div style="display: flex; gap: 4px; white-space: nowrap; align-items: center; justify-content: center">
                   <el-button v-if="row.status === 1 && canSalary" size="small" type="success" link @click="handleConfirm(row.id)">确认</el-button>
                   <el-button v-if="(row.status === 1 || row.status === 2) && canSalary" size="small" type="warning" link @click="handleVoid(row.id)">作废</el-button>
-                  <el-button v-if="row.status === 2 && canSalary" size="small" type="primary" link @click="showAdjust(row.id)">调整</el-button>
+                  <el-button v-if="(row.status === 2 || row.status === 3) && canSalary" size="small" type="primary" link @click="showAdjust(row.id)">调整</el-button>
                   <el-button v-if="row.status === 2 && canSalary" size="small" type="success" link @click="handlePay(row.id)">发放</el-button>
                   <span v-if="row.status === 3" class="muted-tip">已发放 · 终态</span>
                   <span v-if="row.status === 4" class="muted-tip">已撤销</span>

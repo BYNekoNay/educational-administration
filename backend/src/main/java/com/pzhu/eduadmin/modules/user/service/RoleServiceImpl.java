@@ -115,6 +115,8 @@ public class RoleServiceImpl implements RoleService {
 
         // 物理删除角色（绕过 @TableLogic 避免 role_code 唯一键冲突）
         roleMapper.realDeleteByRoleCode(role.getRoleCode());
+        // 删除角色后立即清除其权限缓存，避免同名角色重建或旧缓存残留
+        permissionCache.remove(role.getRoleCode());
 
         // 操作日志
         operationLogService.log("权限管理", "删除角色 " + role.getRoleCode() + "(" + role.getRoleName() + ")");

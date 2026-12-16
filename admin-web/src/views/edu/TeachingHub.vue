@@ -93,7 +93,10 @@
           <el-table-column label="图片" min-width="180">
             <template #default="{ row }">
               <div class="moment-images">
-                <el-image v-for="(img, idx) in parseImages(row.imageUrls)" :key="idx" :src="img" :preview-src-list="parseImages(row.imageUrls)" fit="cover" class="moment-img" />
+                <template v-for="(img, idx) in parseImages(row.imageUrls)" :key="idx">
+                  <el-image v-if="momentImageMap[img]" :src="momentImageMap[img]" :preview-src-list="previewImages(row)" fit="cover" class="moment-img" />
+                  <span v-else class="moment-img-placeholder">加载中</span>
+                </template>
               </div>
             </template>
           </el-table-column>
@@ -218,7 +221,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
+import axios from 'axios'
+import { normalizeProtectedFileUrl } from '@/utils/protectedFile'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { teachingHubApi, classApi, teacherApi, scheduleApi } from '@/api/edu'
 import { showError } from '@/utils/error'
@@ -508,6 +513,7 @@ async function loadMoments() {
     moments.value = r.data?.records || []
     momentTotal.value = r.data?.total || 0
     clearMomentSelection()
+    loadMomentImages()
   } catch (e) { showError(e, '课堂瞬间加载失败') } finally { momentLoading.value = false }
 }
 function searchMoments() { momentPageNum.value = 1; loadMoments() }
@@ -515,6 +521,49 @@ function parseImages(raw?: string | null): string[] {
   if (!raw) return []
   try { const arr = JSON.parse(raw); return Array.isArray(arr) ? arr : [] } catch { return [] }
 }
+// 受保护的 /api/files 需要 JWT，不能直接塞进 el-image；统一带 Token 拉取为 Blob URL 后再渲染与预览
+const momentImageMap = reactive<Record<string, string>>({})
+let momentObjectUrls: string[] = []
+function previewImages(row: TeachingMomentRow): string[] {
+  return parseImages(row.imageUrls).map((url) => momentImageMap[url]).filter((url): url is string => !!url)
+}
+async function fetchProtectedImageBlobUrl(url: string): Promise<string> {
+  const token = localStorage.getItem('token') || ''
+  const response = await axios.get(normalizeProtectedFileUrl(url), {
+    responseType: 'blob',
+    timeout: 30000,
+    headers: token ? { Authorization: `Bearer ${token}` } : {}
+  })
+  const blob: Blob = response.data
+  if (blob && blob.type && blob.type.includes('application/json')) return ''
+  return URL.createObjectURL(blob)
+}
+async function loadMomentImages() {
+  const urls = Array.from(new Set(moments.value.flatMap((row) => parseImages(row.imageUrls))))
+  const missing = urls.filter((url) => !momentImageMap[url])
+  if (missing.length) {
+    await Promise.all(missing.map(async (url) => {
+      try {
+        const blobUrl = await fetchProtectedImageBlobUrl(url)
+        if (blobUrl) {
+          momentImageMap[url] = blobUrl
+          momentObjectUrls.push(blobUrl)
+        }
+      } catch { /* 单张加载失败不阻塞列表 */ }
+    }))
+  }
+  const keep = new Set(urls)
+  for (const key of Object.keys(momentImageMap)) {
+    if (!keep.has(key)) {
+      URL.revokeObjectURL(momentImageMap[key])
+      delete momentImageMap[key]
+    }
+  }
+}
+onBeforeUnmount(() => {
+  momentObjectUrls.forEach((url) => URL.revokeObjectURL(url))
+  momentObjectUrls = []
+})
 async function hideMoment(row: TeachingMomentRow) {
   try { await ElMessageBox.confirm('确定下架该课堂瞬间？家长端将不再可见。', '提示', { type: 'warning' }) } catch { return }
   try {

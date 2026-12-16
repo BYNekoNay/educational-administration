@@ -168,8 +168,7 @@ const records = computed(() => rawRecords.value
 function statusText(s) { return { 1: '到课', 2: '迟到', 3: '请假', 4: '缺勤', 5: '已作废' }[s] || '未考勤' }
 function statusStyle(s) { return { 1: 's-present', 2: 's-late', 3: 's-leave', 4: 's-absent' }[s] || '' }
 function attendanceSummary(item) {
-  const c = item.completed || item.lessonDate
-  return c ? '已完成' : '已过期'
+  return { 2: '已完成', 3: '已取消', 4: '已调课' }[Number(item.status)] || '未完成'
 }
 
 async function viewDetail(item) {

@@ -104,7 +104,7 @@
           <el-table-column label="优惠内容" width="130">
             <template #default="{ row }">
               <span v-if="row.type === 1">减 ¥{{ Number(row.discountAmount || 0).toFixed(2) }}</span>
-              <span v-else-if="row.type === 2">{{ Number(row.discountRate || 0) }} 折</span>
+              <span v-else-if="row.type === 2">{{ Number((Number(row.discountRate || 0) * 10).toFixed(1)) }} 折</span>
               <span v-else>赠 {{ row.bonusLessons || 0 }} 课时</span>
             </template>
           </el-table-column>
@@ -298,7 +298,7 @@ function exportSelectedPromotions() {
       label: '优惠内容',
       value: (r) => r.type === 1
         ? `减 ${Number(r.discountAmount || 0).toFixed(2)}`
-        : r.type === 2 ? `${Number(r.discountRate || 0)} 折` : `赠 ${r.bonusLessons || 0} 课时`,
+        : r.type === 2 ? `${Number((Number(r.discountRate || 0) * 10).toFixed(1))} 折` : `赠 ${r.bonusLessons || 0} 课时`,
     },
     { label: '最低消费', value: (r) => Number(r.minAmount || 0).toFixed(2) },
     { label: '有效期', value: (r) => `${fmt(r.validFrom)} ~ ${fmt(r.validTo)}` },

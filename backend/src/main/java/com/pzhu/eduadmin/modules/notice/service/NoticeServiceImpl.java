@@ -167,19 +167,19 @@ public class NoticeServiceImpl implements NoticeService {
             }
             java.time.LocalDateTime version = notice.getUpdateTime() != null
                     ? notice.getUpdateTime() : java.time.LocalDateTime.now();
-            com.pzhu.eduadmin.modules.notification.entity.Notification template =
-                    new com.pzhu.eduadmin.modules.notification.entity.Notification();
-            template.setType("NOTICE");
-            template.setTitle("公告：" + notice.getTitle());
             String body = notice.getContent() == null ? "" : notice.getContent().trim();
-            template.setContent(republish
-                    ? "公告已更新：" + brief(body, 120)
-                    : brief(body, 300));
-            template.setRelatedId(notice.getId());
+            String content = republish ? "公告已更新：" + brief(body, 120) : brief(body, 300);
             String stamp = version.toString().replace(':', '-');
             for (Long userId : targets) {
                 try {
-                    notificationService.sendOnce(userId, template,
+                    // 每个接收人必须使用独立实体，避免第 1 人 insert 回填 id 后被后续接收人复用触发主键冲突
+                    com.pzhu.eduadmin.modules.notification.entity.Notification notification =
+                            new com.pzhu.eduadmin.modules.notification.entity.Notification();
+                    notification.setType("NOTICE");
+                    notification.setTitle("公告：" + notice.getTitle());
+                    notification.setContent(content);
+                    notification.setRelatedId(notice.getId());
+                    notificationService.sendOnce(userId, notification,
                             "NOTICE:" + notice.getId() + ":" + stamp + ":" + userId);
                 } catch (Exception e) {
                     log.warn("公告投递失败, noticeId={}, userId={}", notice.getId(), userId, e);

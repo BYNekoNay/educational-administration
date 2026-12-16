@@ -91,9 +91,10 @@ public class ExamController {
     }
 
     @GetMapping("/signups")
-    public Result<PageResult<ExamSignup>> listExamSignups(PageQuery query) {
+    public Result<PageResult<ExamSignup>> listExamSignups(PageQuery query,
+                                                          @RequestParam(required = false) Long examId) {
         return Result.success(PageResult.of(examService.pageExamSignups((int) query.getPageNum(), (int) query.getPageSize(),
-                query.getSortField(), query.getSortOrder())));
+                examId, query.getSortField(), query.getSortOrder())));
     }
 
     @PostMapping("/signups")

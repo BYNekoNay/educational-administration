@@ -185,6 +185,7 @@ public class SalaryServiceImpl implements SalaryService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public SalaryRule updateSalaryRule(SalaryRule rule) {
         SalaryRule existing = salaryRuleMapper.selectById(rule.getId());
         if (existing == null) {
@@ -226,6 +227,7 @@ public class SalaryServiceImpl implements SalaryService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void deleteSalaryRule(Long id) {
         SalaryRule existing = salaryRuleMapper.selectById(id);
         if (existing == null) {

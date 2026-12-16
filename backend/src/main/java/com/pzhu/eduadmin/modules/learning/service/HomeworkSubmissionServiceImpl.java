@@ -92,10 +92,10 @@ public class HomeworkSubmissionServiceImpl implements HomeworkSubmissionService 
                     + homework.getDeadline().toLocalTime().withNano(0)
                     + "），无法提交，请联系教师延期");
         }
-        // 3. 内容与附件至少一项
+        // 3. 内容与附件至少一项（附件先清洗再判空，避免仅含空白/非法项被误判为有附件）
         boolean hasContent = StringUtils.hasText(request.getContent());
-        boolean hasAttachments = request.getAttachmentUrls() != null
-                && request.getAttachmentUrls().stream().anyMatch(StringUtils::hasText);
+        List<String> attachmentUrls = sanitizeAttachmentUrls(request.getAttachmentUrls());
+        boolean hasAttachments = !attachmentUrls.isEmpty();
         if (!hasContent && !hasAttachments) {
             throw new BusinessException(400, "提交内容与附件至少填写一项");
         }
@@ -109,7 +109,6 @@ public class HomeworkSubmissionServiceImpl implements HomeworkSubmissionService 
         }
 
         // 落库前校验附件归属：必须是当前操作人可读、且未被其他业务占用的文件
-        List<String> attachmentUrls = sanitizeAttachmentUrls(request.getAttachmentUrls());
         validateAttachmentOwnership(attachmentUrls, existing == null ? null : existing.getId());
         String attachmentJson = serializeAttachments(attachmentUrls);
         LocalDateTime now = LocalDateTime.now();

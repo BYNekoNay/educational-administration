@@ -20,6 +20,8 @@ public interface ExamService {
 
     Page<ExamSignup> pageExamSignups(int pageNum, int pageSize, String sortField, String sortOrder);
 
+    Page<ExamSignup> pageExamSignups(int pageNum, int pageSize, Long examId, String sortField, String sortOrder);
+
     ExamSignup getSignupById(Long id);
 
     ExamSignup createExamSignup(ExamSignup signup);

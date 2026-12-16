@@ -112,8 +112,10 @@ public class ExportController {
     @RequireRole({"SUPER_ADMIN", "FINANCE"})
     public void exportRefunds(HttpServletResponse response,
                               @RequestParam(required = false) Integer status,
-                              @RequestParam(required = false) String keyword) throws IOException {
-        exportService.exportRefunds(response, status, keyword);
+                              @RequestParam(required = false) String keyword,
+                              @RequestParam(required = false) String startDate,
+                              @RequestParam(required = false) String endDate) throws IOException {
+        exportService.exportRefunds(response, status, keyword, startDate, endDate);
     }
 
     /** 班级列表导出；与 CourseController 班级列表一致：SUPER_ADMIN/EDU_ADMIN（无菜单权限码） */
@@ -132,7 +134,8 @@ public class ExportController {
     @RequireRole({"SUPER_ADMIN", "EDU_ADMIN"})
     public void exportExams(HttpServletResponse response,
                             @RequestParam(required = false) String keyword,
-                            @RequestParam(required = false) Integer status) throws IOException {
-        exportService.exportExams(response, keyword, status);
+                            @RequestParam(required = false) Integer status,
+                            @RequestParam(required = false) Long examId) throws IOException {
+        exportService.exportExams(response, keyword, status, examId);
     }
 }
