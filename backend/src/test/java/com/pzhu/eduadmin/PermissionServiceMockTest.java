@@ -12,6 +12,7 @@ import com.pzhu.eduadmin.modules.user.entity.RolePermission;
 import com.pzhu.eduadmin.modules.user.mapper.MenuMapper;
 import com.pzhu.eduadmin.modules.user.mapper.PermissionMapper;
 import com.pzhu.eduadmin.modules.user.mapper.RolePermissionMapper;
+import com.pzhu.eduadmin.modules.user.service.RoleService;
 import com.pzhu.eduadmin.modules.user.service.PermissionServiceImpl;
 import com.pzhu.eduadmin.security.CurrentUserHolder;
 import com.pzhu.eduadmin.security.LoginUser;
@@ -39,6 +40,7 @@ class PermissionServiceMockTest {
     @Mock private RolePermissionMapper rolePermissionMapper;
     @Mock private MenuMapper menuMapper;
     @Mock private OperationLogService operationLogService;
+    @Mock private RoleService roleService;
     @Mock private EntityNameResolver nameResolver;
 
     @InjectMocks

@@ -222,6 +222,7 @@ const keyword = ref(''), sortField = ref(''), sortOrder = ref('')
 const dateRange = ref<[string, string] | []>([])
 const payTypeFilter = ref<number | undefined>(undefined)
 const router = useRouter()
+const route = useRoute()
 const loading = ref(false), saving = ref(false)
 const tableData = ref<PaymentRecord[]>([])
 const pageNum = ref(1), pageSize = ref(10), total = ref(0)
@@ -632,7 +633,7 @@ async function handleCreatePayment() {
 onMounted(async () => {
   loadData()
   // 报名列表「去收款」跳转：?enrollmentId=xx 自动打开收费弹窗并预填报名记录
-  const enrollmentId = Number(useRoute()?.query?.enrollmentId)
+  const enrollmentId = Number(route.query?.enrollmentId)
   if (Number.isFinite(enrollmentId) && enrollmentId > 0) {
     await loadOptions()
     const target = enrollmentList.value.find((e: Enrollment) => e.id === enrollmentId)

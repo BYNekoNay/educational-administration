@@ -124,13 +124,18 @@ async function loadOperators() {
 }
 
 async function loadLogs() {
+  const rawTargetId = targetId.value == null ? '' : String(targetId.value).trim()
+  if (rawTargetId && !/^\d+$/.test(rawTargetId)) {
+    ElMessage.warning('对象 ID 必须为纯数字')
+    return
+  }
   loading.value = true
   try {
     const res = await operationLogApi.list({ pageNum: currentPage.value, pageSize: pageSize.value,
       keyword: keyword.value || undefined, sortField: sortField.value || undefined, sortOrder: sortOrder.value || undefined,
       operatorId: operatorId.value || undefined,
       targetType: targetType.value.trim() || undefined,
-      targetId: targetId.value ? Number(targetId.value) : undefined })
+      targetId: rawTargetId ? Number(rawTargetId) : undefined })
     const data = res.data
     logs.value = data?.records || []
     total.value = data?.total || 0

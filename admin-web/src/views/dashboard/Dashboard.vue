@@ -191,7 +191,7 @@
             <el-table-column prop="className" label="班级" />
             <el-table-column prop="studentCount" label="学员数" />
             <el-table-column label="课次进度"><template #default="{ row }">{{ row.completedLessons }}/{{ row.totalLessons }}</template></el-table-column>
-            <el-table-column label="到课率"><template #default="{ row }">{{ percent(row.attendanceRate) }}%</template></el-table-column>
+            <el-table-column label="到课率"><template #default="{ row }">{{ percent(row.attendanceRate) }}</template></el-table-column>
             <el-table-column prop="lastLessonDate" label="最近上课" />
           </el-table>
         </el-tab-pane>
@@ -210,7 +210,7 @@
             <el-table-column prop="courseName" label="课程" />
             <el-table-column prop="expected" label="应收报名数" />
             <el-table-column prop="paid" label="已缴费报名数" />
-            <el-table-column label="收费率"><template #default="{ row }">{{ percent(row.rate) }}%</template></el-table-column>
+            <el-table-column label="收费率"><template #default="{ row }">{{ percent(row.rate) }}</template></el-table-column>
           </el-table>
         </el-tab-pane>
       </el-tabs>

@@ -44,7 +44,7 @@
               class="input-field"
               v-model="password"
               type="password"
-              placeholder="6-32 位登录密码"
+              placeholder="6-32 位，需同时含字母和数字"
               placeholder-class="ph"
             />
           </view>
@@ -145,7 +145,8 @@ async function handleRegister() {
     : username.value.trim().length < 3 ? '账号至少 3 位' : ''
   errors.password = !password.value
     ? '请输入密码'
-    : password.value.length < 6 || password.value.length > 32 ? '密码需为 6-32 位' : ''
+    : !/^(?=.*[A-Za-z])(?=.*\d).{6,32}$/.test(password.value)
+      ? '密码需为 6-32 位且同时包含字母和数字' : ''
   errors.confirmPassword = !confirmPassword.value
     ? '请再次输入密码'
     : confirmPassword.value !== password.value ? '两次输入的密码不一致' : ''
@@ -164,10 +165,10 @@ async function handleRegister() {
       url: '/api/auth/register',
       method: 'POST',
       data: {
-        username: username.value,
+        username: username.value.trim(),
         password: password.value,
-        realName: realName.value,
-        phone: phone.value || undefined
+        realName: realName.value.trim(),
+        phone: phone.value.trim() || undefined
       }
     })
 
