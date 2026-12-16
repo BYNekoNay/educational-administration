@@ -91,9 +91,10 @@ public class MenuController {
     }
 
     @DeleteMapping("/{id}")
-    public Result<Void> delete(@PathVariable Long id) {
-        menuService.delete(id);
-        return Result.success();
+    public Result<Map<String, Object>> delete(@PathVariable Long id) {
+        // INC-133：把回收结果与「删菜单 ≠ 收回接口权限」的提示回给前端，
+        // 避免运营把删除入口当成收权手段、留下无声的越权面
+        return Result.success(menuService.delete(id));
     }
 
     private Map<String, Object> toMap(Menu m) {

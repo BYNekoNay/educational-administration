@@ -65,7 +65,9 @@
               新增子菜单
             </el-button>
             <el-button v-if="canManageMenu" link type="primary" size="small" @click="showDialog(row, true)">编辑</el-button>
-            <el-popconfirm v-if="canManageMenu" title="确定删除该菜单？所有子菜单也将被删除" @confirm="handleDelete(row.id)">
+            <el-popconfirm v-if="canManageMenu" width="320"
+                           title="确定删除该菜单？所有子菜单也将被删除。注意：接口鉴权读的是角色权限，删菜单只隐藏入口，如需收权请到「角色权限」页取消勾选"
+                           @confirm="handleDelete(row.id)">
               <template #reference>
                 <el-button link type="danger" size="small">删除</el-button>
               </template>
@@ -235,8 +237,14 @@ async function handleSave() {
 
 async function handleDelete(id: number) {
   try {
-    await menuApi.delete(id)
-    ElMessage.success('菜单已删除（含子节点）')
+    const res = await menuApi.delete(id)
+    // INC-133：明确告知本次真正回收了哪些权限码，以及「删菜单不等于收回接口权限」
+    const revoked = res.data?.revokedPermissionCodes ?? []
+    if (revoked.length) {
+      ElMessage.success(`菜单已删除（含子节点），回收孤儿权限码：${revoked.join('、')}`)
+    } else {
+      ElMessage.warning(res.data?.warning || '菜单已删除（含子节点）；接口权限未变动，如需收权请到「角色权限」页取消勾选')
+    }
     await loadTree()
   } catch (e) {
     showError(e, '删除失败')

@@ -1520,7 +1520,9 @@ INSERT INTO `sys_menu` (id, parent_id, menu_name, icon, path, permission_code, s
 -- ------------------------------------------------------------
 -- 41. 系统业务参数（V27）
 -- ------------------------------------------------------------
-INSERT INTO `sys_config`
+-- 幂等：与 sql/schema.sql 的 sys_config 种子重叠，先跑 schema 再跑本文件时
+-- 普通 INSERT 会因主键重复中断整份种子导入，故改为 INSERT IGNORE（两边都以 schema.sql 的键为准）。
+INSERT IGNORE INTO `sys_config`
   (config_key, config_value, value_type, group_code, description, editable)
 VALUES
   ('enrollment.hold_hours', '24', 'INT', 'BUSINESS', '报名审核通过后的留位时长（小时）', 1),
@@ -1539,3 +1541,30 @@ VALUES
   (1, 'HIGH',   72, 1, 'RENEWED',    '电话沟通后家长确认续费 24 课时', 2, '2026-12-05 10:00:00', '2026-11-20 10:00:00'),
   (2, 'MEDIUM', 45, 1, 'OBSERVING',  '连续缺勤已沟通，约定下周回访',   2, '2026-12-02 15:00:00', '2026-11-22 15:00:00'),
   (3, 'LOW',    28, 0, 'TRANSFERRED','家长申请转班，待教务确认新班',     2, '2026-12-01 09:30:00', '2026-11-25 09:30:00');
+
+-- ------------------------------------------------------------
+-- 42. 排课模板与家长评价（V34/V35，INC-124 / INC-131）
+-- ------------------------------------------------------------
+-- 这两组权限、菜单与角色授权此前只存在于 Flyway 迁移 V34/V35 中。本项目的部署口径是
+-- 不启用 Flyway、每次重置库直接用 schema.sql + data.sql，于是重置后的库里：
+--   · 左侧不显示「排课模板」「家长评价」两个菜单；
+--   · 手敲 URL 进页面后所有接口 403（AdminEvaluationController 仅有 menu:evaluation 一个码，
+--     没有备用码可侥幸命中）；
+--   · 「角色权限」配置页在 permission 表里查不到这两个码，管理员连手动勾选都做不到。
+-- 现按迁移原本的顺序（permission → role_permission → sys_menu）并入种子。
+-- 行值取自线上库现状：菜单 id 37/38、parent_id=3（教务管理）、sort_order 16/17。
+INSERT INTO permission (permission_code, path, type) VALUES
+  ('menu:schedule-template', '/edu/schedule-templates', 1),
+  ('menu:evaluation',        '/edu/evaluations',        1);
+
+-- ADMIN（普通管理员/只读）已由第 58 行的「SELECT permission_code FROM permission」整表授权，
+-- 这里只需显式补 SUPER_ADMIN 与 EDU_ADMIN，与线上授权面保持一致。
+INSERT INTO role_permission (role_code, permission_code) VALUES
+  ('SUPER_ADMIN', 'menu:schedule-template'),
+  ('EDU_ADMIN',   'menu:schedule-template'),
+  ('SUPER_ADMIN', 'menu:evaluation'),
+  ('EDU_ADMIN',   'menu:evaluation');
+
+INSERT INTO sys_menu (id, parent_id, menu_name, icon, path, permission_code, sort_order) VALUES
+  (37, 3, '排课模板', 'Calendar', '/edu/schedule-templates', 'menu:schedule-template', 16),
+  (38, 3, '家长评价', 'Star',     '/edu/evaluations',        'menu:evaluation',        17);

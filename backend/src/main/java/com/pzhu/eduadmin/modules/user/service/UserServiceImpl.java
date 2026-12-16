@@ -44,6 +44,23 @@ public class UserServiceImpl implements UserService {
     private final NotificationService notificationService;
     private final com.pzhu.eduadmin.security.LoginAttemptService loginAttemptService;
 
+    /**
+     * INC-108：停用教师时复用「离职交接守卫」。
+     *
+     * <p>用 {@code @Lazy} + 可选注入：{@code TeacherAdminServiceImpl} 与本类同属 user 模块，
+     * 直接构造注入容易与后续相互引用形成环；纯单测手工 {@code new UserServiceImpl(...)} 时该字段为空，
+     * 守卫自动跳过，不破坏既有测试。</p>
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private TeacherAdminService teacherAdminService;
+
+    /** INC-108：允许 SUPER_ADMIN 强制停用的开关配置键（默认关闭，必须先交接）。 */
+    private static final String FORCE_DISABLE_KEY = "user.force_disable_teacher";
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.system.service.SysConfigService sysConfigService;
+
     private static final Map<String, SFunction<User, ?>> USER_SORT_MAP = Map.of(
             "id", User::getId,
             "username", User::getUsername,
@@ -214,11 +231,39 @@ public class UserServiceImpl implements UserService {
                 throw new BusinessException(400, "不能禁用最后一个超级管理员");
             }
         }
+        // INC-108：停用（禁用）教师账号必须过与「办理离职」同一道交接守卫。
+        // 原实现只保护最后一个超管，教师可以在仍有未完成课次、还在带班级时被随手停用：
+        // 名下待上课次无人可点名，班级 teacher_id 仍指向登录被拒的账号，
+        // 调课默认审批人 / 代课候选 / 薪资核算对象一起落到空账号上。
+        if (status != 1 && "TEACHER".equals(user.getRoleCode())
+                && Integer.valueOf(1).equals(user.getStatus())) {
+            boolean forceAllowed = sysConfigService != null
+                    && "true".equalsIgnoreCase(sysConfigService.getString(FORCE_DISABLE_KEY, "false"));
+            if (!forceAllowed) {
+                if (teacherAdminService != null) {
+                    teacherAdminService.assertHandoverClean(id, "停用该账号");
+                }
+            } else {
+                var current = com.pzhu.eduadmin.security.CurrentUserHolder.get();
+                if (current == null || !"SUPER_ADMIN".equals(current.getRoleCode())) {
+                    throw new BusinessException(403,
+                            "已开启强制停用开关，但该开关仅允许超级管理员使用；请先完成课次与班级交接");
+                }
+                operationLogService.logStrict("用户管理",
+                        "强制停用在职教师（用户=" + nameResolver.getUserDisplayName(id)
+                                + "，操作人=" + current.getUsername()
+                                + "）：名下可能仍有未完成课次与在带班级，需尽快改派",
+                        "USER", id);
+            }
+        }
         // 原子 SQL 递增 version，防止并发操作丢失递增导致 Token 失效机制被绕过
-        userMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()
+        int changed = userMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()
                 .eq(User::getId, id)
                 .set(User::getStatus, status)
                 .setSql("version = version + 1"));
+        if (changed == 0) {
+            throw new BusinessException(404, "用户不存在");
+        }
 
         operationLogService.log("用户管理", (status == 1 ? "启用用户" : "禁用用户") + "（用户=" + nameResolver.getUserDisplayName(id) + "）");
     }

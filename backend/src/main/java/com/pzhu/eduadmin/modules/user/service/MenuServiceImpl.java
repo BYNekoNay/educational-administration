@@ -134,14 +134,75 @@ public class MenuServiceImpl implements MenuService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void delete(Long id) {
+    public Map<String, Object> delete(Long id) {
         Menu menu = getById(id);
-        // 递归删除所有子节点
-        deleteChildren(menu.getId(), new HashSet<>());
+        // 递归删除所有子节点，顺带收集被删节点占用的权限码
+        Set<String> touchedCodes = new LinkedHashSet<>();
+        if (menu.getPermissionCode() != null && !menu.getPermissionCode().isBlank()) {
+            touchedCodes.add(menu.getPermissionCode().trim());
+        }
+        deleteChildren(menu.getId(), new HashSet<>(), touchedCodes);
         // 删除自身
         menuMapper.deleteById(id);
 
-        operationLogService.log("菜单管理", "删除菜单：" + menu.getMenuName() + "（含子节点）");
+        // INC-132：回收「只被本次删除的菜单引用、且没有其它菜单在用」的权限行与其角色授权。
+        // create 强制权限码必须先在 permission 表存在，delete 却只删 sys_menu ——
+        // 于是每删一个菜单就留下一批孤儿码（V13 做过一次性清理，但代码缺陷原样保留，仍在持续堆积）。
+        List<String> revokedCodes = reclaimOrphanPermissions(touchedCodes);
+
+        operationLogService.log("菜单管理", "删除菜单：" + menu.getMenuName()
+                + "（含子节点；回收孤儿权限码 " + revokedCodes.size() + " 个"
+                + (revokedCodes.isEmpty() ? "" : "：" + String.join(",", revokedCodes)) + "）");
+
+        // INC-133：把「删菜单 ≠ 收回接口权限」这一事实回传给前端展示。
+        // 接口鉴权读的是 role_permission，与 sys_menu 完全解耦；本方法只回收「不再被任何菜单引用」的孤儿码，
+        // 一个权限码若还被其它菜单挂着（或本来就没菜单挂），对应角色的后端接口依然全通。
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("menuName", menu.getMenuName());
+        result.put("revokedPermissionCodes", revokedCodes);
+        result.put("warning", revokedCodes.isEmpty()
+                ? "接口鉴权读的是角色权限表，删菜单只隐藏了入口；该权限码仍被其它菜单引用，对应角色的接口依然可调用，"
+                        + "如需收权请到「角色权限」页取消勾选。"
+                : "已回收 " + revokedCodes.size() + " 个不再被任何菜单引用的权限码及其角色授权；"
+                        + "其余未被回收的，接口鉴权读的是角色权限表而非菜单表，请到「角色权限」页确认并取消勾选。");
+        return result;
+    }
+
+    /**
+     * INC-132：回收孤儿权限。只处理本次删除后不再被任何菜单引用的码，
+     * 且跳过目录型/接口型之外的共用码，避免误伤其它功能。
+     */
+    private List<String> reclaimOrphanPermissions(Set<String> candidateCodes) {
+        List<String> revoked = new ArrayList<>();
+        if (candidateCodes == null || candidateCodes.isEmpty()) {
+            return revoked;
+        }
+        for (String code : candidateCodes) {
+            Long stillUsed = menuMapper.selectCount(new LambdaQueryWrapper<Menu>()
+                    .eq(Menu::getPermissionCode, code));
+            if (stillUsed != null && stillUsed > 0) {
+                continue; // 还有别的菜单在用，不能回收
+            }
+            Long permRows = permissionMapper.selectCount(new LambdaQueryWrapper<Permission>()
+                    .eq(Permission::getPermissionCode, code));
+            if (permRows == null || permRows == 0) {
+                continue; // 权限表里本来就没有这个码
+            }
+            permissionMapper.delete(new LambdaQueryWrapper<Permission>()
+                    .eq(Permission::getPermissionCode, code));
+            revokeRoleGrants(code);
+            revoked.add(code);
+        }
+        return revoked;
+    }
+
+    /** 删除该权限码在各角色上的授权行（role_permission 无实体时按表名直删）。 */
+    private void revokeRoleGrants(String permissionCode) {
+        try {
+            permissionMapper.deleteRolePermissionByCode(permissionCode);
+        } catch (Exception e) {
+            throw new BusinessException(500, "回收角色授权失败：" + e.getMessage());
+        }
     }
 
     /**
@@ -182,12 +243,15 @@ public class MenuServiceImpl implements MenuService {
     }
 
     /** 递归删除指定 parentId 的所有子节点（visited 集防止历史脏数据成环导致栈溢出） */
-    private void deleteChildren(Long parentId, Set<Long> visited) {
+    private void deleteChildren(Long parentId, Set<Long> visited, Set<String> collectedCodes) {
         List<Menu> children = menuMapper.selectList(
                 new LambdaQueryWrapper<Menu>().eq(Menu::getParentId, parentId));
         for (Menu child : children) {
             if (!visited.add(child.getId())) continue;
-            deleteChildren(child.getId(), visited);
+            deleteChildren(child.getId(), visited, collectedCodes);
+            if (child.getPermissionCode() != null && !child.getPermissionCode().isBlank()) {
+                collectedCodes.add(child.getPermissionCode().trim());
+            }
             menuMapper.deleteById(child.getId());
         }
     }

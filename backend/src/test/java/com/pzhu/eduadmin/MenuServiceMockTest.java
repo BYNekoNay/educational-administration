@@ -224,6 +224,29 @@ class MenuServiceMockTest {
         verify(operationLogService).log(anyString(), anyString());
     }
 
+    /**
+     * INC-133：删除菜单时，已无任何角色绑定的孤儿权限码应回收授权并随返回值提示。
+     */
+    @Test
+    @DisplayName("删除菜单 — 回收孤儿权限并返回提示")
+    void delete_reclaimsOrphanPermission() {
+        Menu m = new Menu();
+        m.setId(5L);
+        m.setMenuName("家长评价");
+        m.setPermissionCode("menu:evaluation");
+        when(menuMapper.selectById(5L)).thenReturn(m);
+        when(menuMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(Collections.emptyList());
+        when(menuMapper.deleteById(anyLong())).thenReturn(1);
+        // 权限表存在该码（第 1 次查询），删除菜单后已无任何角色绑定（第 2 次查询）
+        when(permissionMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(1L, 0L);
+
+        java.util.Map<String, Object> result = menuService.delete(5L);
+
+        verify(permissionMapper).deleteRolePermissionByCode("menu:evaluation");
+        assertThat(result.get("revokedPermissionCodes")).isEqualTo(List.of("menu:evaluation"));
+        assertThat(String.valueOf(result.get("warning"))).contains("接口鉴权");
+    }
+
     @Test
     @DisplayName("创建菜单无权限码 — 跳过校验")
     void create_NoPermissionCode() {

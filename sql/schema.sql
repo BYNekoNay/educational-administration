@@ -256,7 +256,7 @@ CREATE TABLE `enrollment` (
   parent_user_id BIGINT NOT NULL COMMENT '报名申请人',
   course_id BIGINT NOT NULL,
   class_id BIGINT COMMENT '审核通过后确定的意向班级',
-  status TINYINT NOT NULL DEFAULT 1 COMMENT '1-待审核，2-待缴费，3-已完成，4-已拒绝，5-已失效(超时释放)，6-已退费',
+  status TINYINT NOT NULL DEFAULT 1 COMMENT '1-待审核，2-待缴费，3-已完成，4-已拒绝，5-已失效(超时释放/超期未审核自动关闭)，6-已退费，7-已撤回(家长主动撤回，INC-71)',
   auditor_id BIGINT COMMENT '审核人',
   audit_remark VARCHAR(255),
   hold_expire_time DATETIME COMMENT '待缴费留位截止时间',
@@ -370,7 +370,7 @@ CREATE TABLE `schedule_adjust_request` (
   expect_time DATETIME COMMENT '期望调整到的时间',
   target_teacher_id BIGINT NULL COMMENT '指定代课教师；null=原教师调课',
   leave_id BIGINT NULL COMMENT '关联教师请假单ID',
-  status TINYINT NOT NULL DEFAULT 1 COMMENT '1-待审核，2-已通过，3-已驳回',
+  status TINYINT NOT NULL DEFAULT 1 COMMENT '1-待审核，2-已通过，3-已驳回，4-已失效（课次结束自动关闭，INC-84）',
   auditor_id BIGINT,
   audit_remark VARCHAR(255),
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -410,7 +410,7 @@ CREATE TABLE `leave_request` (
   lesson_date DATE NOT NULL,
   schedule_id BIGINT COMMENT '关联课次ID（选填）',
   reason VARCHAR(255),
-  status TINYINT NOT NULL DEFAULT 1 COMMENT '1-待审核，2-已通过，3-已拒绝，4-家长已撤回',
+  status TINYINT NOT NULL DEFAULT 1 COMMENT '1-待审核，2-已通过，3-已拒绝，4-已撤回（家长撤回/退班自动撤回），5-已失效（课次结束自动关闭，INC-84）',
   audit_user_id BIGINT,
   audit_remark VARCHAR(255),
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -592,6 +592,7 @@ CREATE TABLE `refund_record` (
   status TINYINT NOT NULL DEFAULT 1 COMMENT '1-待审核，2-已通过，3-已拒绝，4-家长已撤回',
   audit_remark VARCHAR(255) NULL COMMENT '审核备注（驳回原因 / 通过附言）',
   audit_time DATETIME NULL COMMENT '退费审核时间（收付实现制对账基准，V24）',
+  withdraw_snapshot TEXT NULL COMMENT 'INC-72：退班联动生成的退费单保存退班前状态快照(JSON)，退费全部驳回后据此把学员恢复为退班前状态',
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   is_deleted TINYINT NOT NULL DEFAULT 0,
@@ -629,7 +630,11 @@ CREATE TABLE `salary_rule` (
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   is_deleted TINYINT NOT NULL DEFAULT 0,
-  UNIQUE KEY uk_teacher_course (teacher_id, course_id)
+  -- INC-99：原为 UNIQUE KEY(teacher_id, course_id)，因不含 is_deleted，规则被逻辑删除后
+  -- 物理键仍占用 → 同一教师同一课程永久无法重建规则，而核算只认在用规则，
+  -- 该教师薪资便恒报「未配置薪资规则」。唯一性改由应用层保证
+  -- （创建前查在用规则 + 命中已删除行则复活复用），此处降级为普通查询索引。
+  KEY idx_teacher_course (teacher_id, course_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='薪资规则';
 
 DROP TABLE IF EXISTS `teacher_salary`;
@@ -673,7 +678,9 @@ CREATE TABLE `exam_level` (
   name VARCHAR(100) NOT NULL,
   level_name VARCHAR(50) NOT NULL,
   exam_date DATE,
-  fee DECIMAL(10,2) NOT NULL DEFAULT 0,
+  -- INC-142：纯登记参考，不生成应收、不进 payment_record/财务报表，也不参与欠费计算。
+  --          将来考级若真收费必须另走财务模块，不能直接取此字段。
+  fee DECIMAL(10,2) NOT NULL DEFAULT 0 COMMENT '考级报名费（仅登记参考，不计入系统账目）',
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   is_deleted TINYINT NOT NULL DEFAULT 0
@@ -758,15 +765,22 @@ CREATE TABLE `sys_config` (
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='系统业务参数';
 
-INSERT INTO `sys_config`
+-- 幂等：data.sql 第 41 节同样播种 sys_config，若本文件与 data.sql 先后执行，
+-- 普通 INSERT 会在重复键处中断整个种子导入（实测 DATA_FAIL）。统一改为 INSERT IGNORE。
+INSERT IGNORE INTO `sys_config`
   (config_key, config_value, value_type, group_code, description, editable)
 VALUES
   ('enrollment.hold_hours', '24', 'INT', 'BUSINESS', '报名审核通过后的留位时长（小时）', 1),
+  ('enrollment.pending_expire_days', '7', 'INT', 'BUSINESS', '待审核报名超过多少天自动关闭并释放名额（0=不自动关闭）', 1),
+  ('exam.backfill_allowed', 'false', 'BOOLEAN', 'BUSINESS', '是否允许对考试日期已过期的考级项目补录报名/成绩/发证（默认关闭）', 1),
   ('lesson_account.default_valid_years', '1', 'INT', 'BUSINESS', '新课时账户默认有效期（年）', 1),
   ('reminder.low_lesson_threshold', '3', 'DECIMAL', 'BUSINESS', '低课时预警阈值（节）', 1),
   ('reminder.expiry_warning_days', '7', 'INT', 'BUSINESS', '课时到期提醒提前天数（天）', 1),
   ('reminder.lesson_ahead_max_minutes', '120', 'INT', 'BUSINESS', '上课提醒最远提前分钟数', 1),
-  ('reminder.lesson_ahead_min_minutes', '30', 'INT', 'BUSINESS', '上课提醒最近提前分钟数', 1);
+  ('reminder.lesson_ahead_min_minutes', '30', 'INT', 'BUSINESS', '上课提醒最近提前分钟数', 1),
+  ('refund.self_audit_allowed', '0', 'BOOLEAN', 'FINANCE', '是否允许退费申请人与审核人为同一人（生产保持0，仅单人机构/演示环境放开）', 1),
+  ('user.force_disable_teacher', 'false', 'BOOLEAN', 'SECURITY', '是否允许超级管理员跳过交接守卫强制停用在职教师（默认关闭，须先改派课次与班级）', 1),
+  ('contract.version', 'v1.0', 'STRING', 'BUSINESS', '报名合同模板版本号，家长端签署时展示并写入合同记录', 1);
 
 -- ------------------------------------------------------------
 -- 8. 机构配置（超级管理员维护，单行/少量配置项表）

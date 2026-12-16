@@ -32,6 +32,12 @@ public interface TeacherAdminService {
     void resign(Long teacherId, LocalDate leaveDate);
 
     /**
+     * INC-108：教师「离开岗位」的统一交接守卫 —— 存在未完成课次或仍在带活跃班级即 409。
+     * 供离职入口与「用户管理 → 停用账号」共用，避免停用成为离职守卫的旁路。
+     */
+    void assertHandoverClean(Long teacherId, String actionText);
+
+    /**
      * 撤销教师离职：清离职日、恢复在职与账号可用状态、version+1 使旧 token 失效。
      * 原因必填；重复撤销按幂等返回。
      */

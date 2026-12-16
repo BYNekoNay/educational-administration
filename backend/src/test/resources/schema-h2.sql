@@ -251,6 +251,7 @@ CREATE TABLE refund_record (
   status TINYINT NOT NULL DEFAULT 1,
   audit_remark VARCHAR(255),
   audit_time DATETIME,
+  withdraw_snapshot VARCHAR(2000),
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   is_deleted TINYINT NOT NULL DEFAULT 0,
@@ -306,9 +307,11 @@ CREATE TABLE salary_rule (
   substitute_rate DECIMAL(4,2) NOT NULL DEFAULT 1.00,
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  is_deleted TINYINT NOT NULL DEFAULT 0,
-  CONSTRAINT uk_teacher_course UNIQUE (teacher_id, course_id)
+  is_deleted TINYINT NOT NULL DEFAULT 0
+  -- INC-99：与生产 schema.sql 保持一致，(teacher_id, course_id) 不再建物理唯一约束，
+  -- 否则已逻辑删除的规则会永久阻塞同一教师同一课程重建规则。唯一性由应用层保证。
 );
+CREATE INDEX idx_teacher_course ON salary_rule (teacher_id, course_id);
 
 DROP TABLE IF EXISTS teacher_salary;
 CREATE TABLE teacher_salary (
@@ -417,6 +420,8 @@ CREATE TABLE sys_config (
 );
 MERGE INTO sys_config (config_key, config_value, value_type, group_code, description, editable) KEY(config_key) VALUES
   ('enrollment.hold_hours', '24', 'INT', 'BUSINESS', '报名审核通过后的留位时长（小时）', 1),
+  ('enrollment.pending_expire_days', '7', 'INT', 'BUSINESS', '待审核报名超过多少天自动关闭并释放名额（0=不自动关闭）', 1),
+  ('exam.backfill_allowed', 'false', 'BOOLEAN', 'BUSINESS', '是否允许对考试日期已过期的考级项目补录报名/成绩/发证（默认关闭）', 1),
   ('lesson_account.default_valid_years', '1', 'INT', 'BUSINESS', '新课时账户默认有效期（年）', 1),
   ('reminder.low_lesson_threshold', '3', 'DECIMAL', 'BUSINESS', '低课时预警阈值（节）', 1),
   ('reminder.expiry_warning_days', '7', 'INT', 'BUSINESS', '课时到期提醒提前天数（天）', 1),
@@ -424,6 +429,12 @@ MERGE INTO sys_config (config_key, config_value, value_type, group_code, descrip
   ('reminder.lesson_ahead_min_minutes', '30', 'INT', 'BUSINESS', '上课提醒最近提前分钟数', 1),
   ('notification.outbound_channel', 'SMS', 'STRING', 'BUSINESS', '通知外发通道：NONE/SMS/WECHAT（未配置真实凭据时以 [模拟] 标注）', 1),
   ('enrollment.contract_required', 'false', 'BOOLEAN', 'BUSINESS', '开启后未签署报名合同禁止排课与上课', 1);
+
+-- 批次 E/G/H 新增的业务开关，与 sql/schema.sql 的种子保持一致
+MERGE INTO sys_config (config_key, config_value, value_type, group_code, description, editable) KEY(config_key) VALUES
+  ('refund.self_audit_allowed', '0', 'BOOLEAN', 'FINANCE', '是否允许退费申请人与审核人为同一人（生产保持0，仅单人机构/演示环境放开）', 1),
+  ('user.force_disable_teacher', 'false', 'BOOLEAN', 'SECURITY', '是否允许超级管理员跳过交接守卫强制停用在职教师（默认关闭）', 1),
+  ('contract.version', 'v1.0', 'STRING', 'BUSINESS', '报名合同模板版本号，家长端签署时展示并写入合同记录', 1);
 
 DROP TABLE IF EXISTS notification;
 CREATE TABLE notification (
@@ -580,14 +591,84 @@ CREATE TABLE IF NOT EXISTS permission (
   id BIGINT AUTO_INCREMENT PRIMARY KEY,
   permission_code VARCHAR(60) NOT NULL UNIQUE,
   path VARCHAR(100),
-  type TINYINT NOT NULL DEFAULT 1
+  type TINYINT NOT NULL DEFAULT 1,
+  -- INC-134：与 sql/schema.sql 对齐。实体带 @TableLogic(is_deleted) 与自动填充的
+  -- create_time/update_time，缺列会让涉及权限的写路径在 H2 直接报错，只能整段走 mock。
+  create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS role_permission (
   id BIGINT AUTO_INCREMENT PRIMARY KEY,
   role_code VARCHAR(30) NOT NULL,
   permission_code VARCHAR(60) NOT NULL,
+  create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0,
   UNIQUE (role_code, permission_code)
+);
+
+-- INC-134：以下 5 张表在 schema.sql 中存在但 H2 建库脚本长期缺席，
+-- 且 notice / sys_menu / student_risk_followup 都是仍在活跃使用的表，
+-- 导致「菜单与权限种子缺失」这类缺陷在测试体系里根本没有拦截点。
+
+CREATE TABLE IF NOT EXISTS role (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  role_code VARCHAR(30) NOT NULL UNIQUE,
+  role_name VARCHAR(50) NOT NULL,
+  create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS sys_menu (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  parent_id BIGINT NOT NULL DEFAULT 0,
+  menu_name VARCHAR(50) NOT NULL,
+  icon VARCHAR(50),
+  path VARCHAR(200),
+  permission_code VARCHAR(60),
+  sort_order INT NOT NULL DEFAULT 0,
+  visible TINYINT NOT NULL DEFAULT 1,
+  create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS notice (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  title VARCHAR(200) NOT NULL,
+  content VARCHAR(2000),
+  receiver_type VARCHAR(30) NOT NULL,
+  receiver_id BIGINT,
+  notice_type TINYINT NOT NULL DEFAULT 1,
+  publish_time TIMESTAMP,
+  create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  is_deleted TINYINT NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS statistics_snapshot (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  stat_date DATE NOT NULL,
+  stat_type VARCHAR(50) NOT NULL,
+  stat_value DECIMAL(14,2),
+  extra_json VARCHAR(2000),
+  create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE (stat_date, stat_type)
+);
+
+CREATE TABLE IF NOT EXISTS student_risk_followup (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  student_id BIGINT NOT NULL,
+  status TINYINT NOT NULL DEFAULT 0,
+  remark VARCHAR(255),
+  operator_id BIGINT,
+  followup_time TIMESTAMP,
+  create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT uk_h2_risk_followup_student UNIQUE (student_id)
 );
 
 CREATE TABLE IF NOT EXISTS file_asset (
