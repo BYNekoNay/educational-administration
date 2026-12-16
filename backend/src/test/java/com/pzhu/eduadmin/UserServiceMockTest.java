@@ -260,6 +260,36 @@ class UserServiceMockTest {
         verify(operationLogService).log(anyString(), anyString());
     }
 
+    /**
+     * INC-152：离职教师带 leave_date，排课/导入/教师主页按 leave_date 判定已离职。
+     * 本页只把 status 改回 1 会得到「能登录、显示在职、却排不进课」的半成品教师。
+     */
+    @Test
+    @DisplayName("INC-152：启用已办理离职的教师应被拒绝")
+    void updateUserStatus_enableResignedTeacher_rejected() {
+        User resigned = buildExistingUser(9L, "TEACHER", 0);
+        resigned.setLeaveDate(java.time.LocalDate.now().minusDays(10));
+        when(userMapper.selectById(9L)).thenReturn(resigned);
+
+        assertThatThrownBy(() -> userService.updateUserStatus(9L, 1))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("撤销离职");
+
+        verify(userMapper, never()).update(any(), any());
+    }
+
+    @Test
+    @DisplayName("INC-152：未办理离职的教师仍可正常启用")
+    void updateUserStatus_enableActiveTeacher_allowed() {
+        User teacher = buildExistingUser(10L, "TEACHER", 0);
+        when(userMapper.selectById(10L)).thenReturn(teacher);
+        when(userMapper.update(any(), any())).thenReturn(1);
+
+        userService.updateUserStatus(10L, 1);
+
+        verify(userMapper).update(any(), any());
+    }
+
     // ========== 7. resetPassword() — 正常重置密码应递增 version ==========
 
     @Test

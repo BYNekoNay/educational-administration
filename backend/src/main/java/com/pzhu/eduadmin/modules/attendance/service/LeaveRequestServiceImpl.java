@@ -247,6 +247,16 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
                 && LocalDateTime.of(lesson.getLessonDate(), lesson.getStartTime()).isBefore(LocalDateTime.now())) {
             throw new BusinessException(409, "该课次已开始，不能在线审批请假；请联系教务线下处理");
         }
+        // INC-150：课次已随班级停用取消（3）或被调课替换（4）时，不能给它写请假考勤。
+        // 原先只校验「未开始」，已取消的课次照样能审批通过并留下一条 status=3 的考勤行，
+        // 而取消的课次本不该出现在任何统计里，后续撤销请假还会去回冲一条不存在的扣减。
+        Integer lessonStatus = lesson.getStatus();
+        if (lessonStatus != null && lessonStatus != 1) {
+            throw new BusinessException(409, lessonStatus == 2
+                    ? "该课次已完成，不能在线审批请假；请联系教务补录考勤"
+                    : (lessonStatus == 3 ? "该课次已取消，无需请假，请驳回这条申请"
+                            : "该课次已调课，请在调整后的课次上重新提交请假"));
+        }
         // 学员必须仍在该课次班级在班，否则不能凭空补一条请假考勤
         Long inClass = classStudentMapper.selectCount(new LambdaQueryWrapper<ClassStudent>()
                 .eq(ClassStudent::getStudentId, lr.getStudentId())

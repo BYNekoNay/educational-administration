@@ -240,7 +240,7 @@ public class ParentNotifyService {
         }
     }
 
-    /** 报名留位超时自动失效：明确告知名额已释放，避免家长再次支付时才发现。 */
+    /** 报名**留位（已审核待缴费）**超时自动失效：明确告知名额已释放，避免家长再次支付时才发现。 */
     public void notifyEnrollmentExpired(Enrollment enrollment) {
         if (enrollment == null || enrollment.getId() == null) {
             return;
@@ -255,6 +255,31 @@ public class ParentNotifyService {
                     enrollment.getId(), "ENROLL_EXPIRE:" + enrollment.getId() + ":");
         } catch (Exception e) {
             log.warn("报名过期通知发送失败, enrollmentId={}", enrollment.getId(), e);
+        }
+    }
+
+    /**
+     * INC-149：**待审核**报名超时被关闭的家长通知。
+     *
+     * <p>此前该场景复用 {@link #notifyEnrollmentExpired}，家长收到的文案是「因超时未缴费」，
+     * 而他根本没被审核通过、也没有待支付的款项，只会让人误以为自己漏缴了费，
+     * 甚至据此去投诉或重复走一遍报名。类型与去重键都独立，避免被未缴费通知吞并。</p>
+     */
+    public void notifyEnrollmentReviewClosed(Enrollment enrollment, int pendingDays) {
+        if (enrollment == null || enrollment.getId() == null) {
+            return;
+        }
+        try {
+            String courseName = nameResolver.getCourseName(enrollment.getCourseId());
+            List<Long> recipients = enrollment.getParentUserId() != null
+                    ? List.of(enrollment.getParentUserId())
+                    : boundParentIds(enrollment.getStudentId());
+            notifyParents(recipients, "ENROLLMENT_REVIEW_CLOSED", "报名申请已关闭",
+                    "您报名的课程「" + courseName + "」教务未在 " + Math.max(1, pendingDays)
+                            + " 天内完成审核，本次报名申请已自动关闭，名额已释放。如仍需报名，请重新提交申请。",
+                    enrollment.getId(), "ENROLL_REVIEW_CLOSED:" + enrollment.getId() + ":");
+        } catch (Exception e) {
+            log.warn("报名审核超时通知发送失败, enrollmentId={}", enrollment.getId(), e);
         }
     }
 

@@ -629,6 +629,7 @@ public class EnrollmentServiceImpl implements EnrollmentService {
      * 定时任务：每分钟扫描待缴费状态且留位已过期的报名记录，自动标记为已失效(5)
      */
     @Scheduled(fixedRate = 60000)
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public void expirePendingEnrollments() {
         try {
             List<Enrollment> expired = enrollmentMapper.selectList(
@@ -685,6 +686,7 @@ public class EnrollmentServiceImpl implements EnrollmentService {
      * 置为 5-已失效后名额与重复报名限制同时释放。</p>
      */
     @Scheduled(fixedRate = 600000)
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public void expireStalePendingEnrollments() {
         try {
             int days = sysConfigService == null ? DEFAULT_PENDING_EXPIRE_DAYS
@@ -714,7 +716,8 @@ public class EnrollmentServiceImpl implements EnrollmentService {
                 updated++;
                 e.setStatus(5);
                 try {
-                    parentNotifyService.notifyEnrollmentExpired(e);
+                    // INC-149：待审核超时不是「超时未缴费」，必须走专用文案
+                    parentNotifyService.notifyEnrollmentReviewClosed(e, days);
                 } catch (Exception ex) {
                     log.warn("超时关闭报名的家长通知失败, enrollmentId={}", e.getId(), ex);
                 }
@@ -745,6 +748,7 @@ public class EnrollmentServiceImpl implements EnrollmentService {
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public Enrollment withdrawEnrollment(Long id, Long parentUserId) {
         Enrollment enrollment = enrollmentMapper.selectById(id);
         if (enrollment == null) {

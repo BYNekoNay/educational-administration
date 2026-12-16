@@ -612,4 +612,44 @@ class ParentNotifyServiceTest {
                 .contains("24")
                 .contains("R20261214001");
     }
+
+    /**
+     * INC-149：待审核报名超时关闭，此前复用「超时未缴费」通知，
+     * 家长收到的是自己漏缴费的误导文案（他根本没通过审核，没有待付的款）。
+     */
+    @Test
+    @DisplayName("INC-149：待审核超时有独立文案与去重键")
+    void notifyEnrollmentReviewClosed_usesOwnCopyAndKey() {
+        Enrollment e = new Enrollment();
+        e.setId(500L);
+        e.setStudentId(5L);
+        e.setCourseId(10L);
+        e.setParentUserId(7L);
+
+        service.notifyEnrollmentReviewClosed(e, 7);
+
+        org.mockito.ArgumentCaptor<Notification> captor =
+                org.mockito.ArgumentCaptor.forClass(Notification.class);
+        verify(notificationService).sendOnce(eq(7L), captor.capture(),
+                startsWith("ENROLL_REVIEW_CLOSED:500:"));
+        Notification n = captor.getValue();
+        assertThat(n.getType()).isEqualTo("ENROLLMENT_REVIEW_CLOSED");
+        assertThat(n.getTitle()).isEqualTo("报名申请已关闭");
+        assertThat(n.getContent()).contains("7 天内完成审核").doesNotContain("未缴费");
+    }
+
+    @Test
+    @DisplayName("INC-149：留位超时仍用「未缴费」文案，两类通知互不吞并")
+    void notifyEnrollmentExpired_keepsPaymentCopy() {
+        Enrollment e = new Enrollment();
+        e.setId(501L);
+        e.setStudentId(5L);
+        e.setCourseId(10L);
+        e.setParentUserId(7L);
+
+        service.notifyEnrollmentExpired(e);
+
+        verify(notificationService).sendOnce(eq(7L), any(Notification.class),
+                startsWith("ENROLL_EXPIRE:501:"));
+    }
 }

@@ -262,10 +262,43 @@ class LeaveRequestServiceMockTest {
         verify(attendanceMapper).insert(any(Attendance.class));
     }
 
+    /**
+     * INC-150：班级停用后课次被批量置 3-已取消，此前审批请假只校验「课次未开始」，
+     * 已取消的课次照样写一条请假考勤，把考勤/到课率带偏，撤销请假还会去回冲不存在的扣减。
+     */
+    @Test
+    @DisplayName("INC-150：已取消课次审批请假应被拒绝且不写考勤")
+    void audit_Approve_rejectsCancelledLesson() {
+        LeaveRequest lr = new LeaveRequest();
+        lr.setId(2L);
+        lr.setStudentId(10L);
+        lr.setLessonDate(LocalDate.now().plusDays(7));
+        lr.setStatus(1);
+        when(leaveRequestMapper.selectById(2L)).thenReturn(lr);
+        when(leaveRequestMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
+
+        ClassStudent cs = new ClassStudent();
+        cs.setClassId(5L);
+        when(classStudentMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(cs));
+
+        ScheduleLesson cancelled = new ScheduleLesson();
+        cancelled.setId(51L);
+        cancelled.setClassId(5L);
+        cancelled.setStatus(3); // 已取消
+        cancelled.setLessonDate(LocalDate.now().plusDays(7));
+        cancelled.setStartTime(java.time.LocalTime.of(10, 0));
+        when(scheduleLessonMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(cancelled));
+
+        assertThatThrownBy(() -> leaveRequestService.audit(2L, 2, 99L, "同意"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("已取消");
+
+        verify(attendanceMapper, never()).insert(any(Attendance.class));
+    }
+
     @Test
     @DisplayName("审核驳回 — status 变为 3，不创建考勤")
-    void audit_Reject() {
-        LeaveRequest lr = new LeaveRequest();
+    void audit_Reject() {        LeaveRequest lr = new LeaveRequest();
         lr.setId(1L);
         lr.setStudentId(10L);
         lr.setStatus(1);

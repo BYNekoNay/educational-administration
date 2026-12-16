@@ -81,6 +81,47 @@ class RefundFlowIntegrationTest extends IntegrationTestSupport {
         assertThat(rows.get(0).getStatus()).isEqualTo(3);
     }
 
+    /**
+     * INC-160：管理端可以自定义退费课时数（只校验 ≥0），部分退费真实可达；
+     * 但审核通过链路原本无条件把合同置「已终止」并整笔撤销该缴费的优惠核销，
+     * 于是「退 4 节留 6 节」也会导致家长手里已签的合同作废、报名还是已缴费、券名额凭空放回。
+     */
+    @Test
+    @DisplayName("INC-160：部分退费保留合同，退干净才终止")
+    void partialRefund_keepsContractUntilFullyRefunded() {
+        Long studentId = givenStudent("集成学员-部分退费");
+        Course course = givenCourse("中国舞", 10, "1500.00");
+        ClassGroup classGroup = givenClassGroup(course.getId(), 10);
+        PaymentRecord payment = givenPaidEnrollment(studentId, course, classGroup, 10, "1500.00");
+        Long enrollmentId = payment.getEnrollmentId();
+        jdbcTemplate.update("INSERT INTO enrollment_contract (enrollment_id, student_id, file_url, status)"
+                + " VALUES (?, ?, '/files/contract-partial.pdf', 2)", enrollmentId, studentId);
+
+        // 第一次：只退 4 节（4 × 150 = 600）
+        RefundRecord part = financeService.createRefund(newRefund(enrollmentId, payment.getId(), studentId, "4"));
+        financeService.auditRefund(part.getId(), 2, AUDITOR_ID, new BigDecimal("600.00"));
+
+        assertThat(contractStatusOf(enrollmentId))
+                .as("部分退费不得终止已签署合同")
+                .isEqualTo(2);
+        assertThat(enrollmentMapper.selectById(enrollmentId).getStatus())
+                .as("部分退费后报名仍是已缴费")
+                .isEqualTo(3);
+        assertThat(accountOf(studentId, course.getId()).getRemainingLessons()).isEqualByComparingTo("6");
+
+        // 第二次：把剩余 6 节退干净（6 × 150 = 900），合同与报名状态才随流程收尾
+        RefundRecord rest = financeService.createRefund(newRefund(enrollmentId, payment.getId(), studentId, "6"));
+        financeService.auditRefund(rest.getId(), 2, AUDITOR_ID, new BigDecimal("900.00"));
+
+        assertThat(contractStatusOf(enrollmentId)).isEqualTo(4);
+        assertThat(enrollmentMapper.selectById(enrollmentId).getStatus()).isEqualTo(6);
+    }
+
+    private Integer contractStatusOf(Long enrollmentId) {
+        return jdbcTemplate.queryForObject(
+                "SELECT status FROM enrollment_contract WHERE enrollment_id = ?", Integer.class, enrollmentId);
+    }
+
     @Test
     @DisplayName("同一报名重复提交待审核退费：服务层拦截 + 数据库唯一约束兜底；审核后约束释放")
     void duplicatePendingRefund_rejectedAtServiceAndByDatabaseConstraint() {

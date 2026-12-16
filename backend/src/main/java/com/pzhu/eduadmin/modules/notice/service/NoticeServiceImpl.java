@@ -173,6 +173,45 @@ public class NoticeServiceImpl implements NoticeService {
         return text.length() > max ? text.substring(0, max) + "…" : text;
     }
 
+    /** INC-153：定时公告回扫窗口（天）。 */
+    static final int SCHEDULED_LOOKBACK_DAYS = 7;
+
+    /**
+     * INC-153：定时发布公告到点后的投递兜底。
+     *
+     * <p>{@code create/update} 里的 {@link #dispatchNotice} 对「发布时间在未来」的公告直接 return，
+     * 而全项目没有任何到点投递的入口（此前只有 7 个定时任务，均与公告无关）。
+     * 于是设了定时公告的管理员看到的结果是：到点后公告列表里正常出现，
+     * 但通知中心一条都没有、SSE 也不推——公告形同没发。</p>
+     *
+     * <p>这里每分钟回扫最近 {@value #SCHEDULED_LOOKBACK_DAYS} 天内已到点且发布过未来时间的公告，
+     * 重复调用由 {@code sendOnce} 的去重键（含公告更新时间）天然幂等，
+     * 因此不新增投递状态列、不改 DDL；公告正文被改过会作为新一条再投递一次，与 update 行为一致。</p>
+     */
+    @org.springframework.scheduling.annotation.Scheduled(fixedRate = 60000, initialDelay = 20000)
+    public void dispatchDueScheduledNotices() {
+        if (notificationService == null || userMapper == null) {
+            return;
+        }
+        java.time.LocalDateTime now = java.time.LocalDateTime.now();
+        try {
+            java.util.List<Notice> due = noticeMapper.selectList(new LambdaQueryWrapper<Notice>()
+                    .isNotNull(Notice::getPublishTime)
+                    .le(Notice::getPublishTime, now)
+                    .ge(Notice::getPublishTime, now.minusDays(SCHEDULED_LOOKBACK_DAYS))
+                    .orderByAsc(Notice::getPublishTime)
+                    .last("LIMIT 200"));
+            if (due.isEmpty()) {
+                return;
+            }
+            for (Notice notice : due) {
+                dispatchNotice(notice, false);
+            }
+        } catch (Exception e) {
+            log.warn("定时公告到点投递任务异常（不影响公告展示）", e);
+        }
+    }
+
     /** 解析接收人：显式 receiverId 只发该用户，否则按角色取启用账号。 */
     private java.util.List<Long> resolveReceivers(Notice notice) {
         if (notice.getReceiverId() != null) {

@@ -231,6 +231,16 @@ public class UserServiceImpl implements UserService {
                 throw new BusinessException(400, "不能禁用最后一个超级管理员");
             }
         }
+        // INC-152：办理过离职的教师带有 leave_date，排课/导入/教师主页/文件归属四处都是按
+        // 「leave_date <= 今天」判定已离职。仅在本页把 status 改回 1 而不处理 leave_date，
+        // 会得到一个「账号能登录、状态显示在职、却永远排不进课」的半成品教师。
+        // 复职必须走「教师管理 → 撤销离职」：那条路径会清 leave_date、写复职审计并通知本人。
+        if (Integer.valueOf(1).equals(status) && "TEACHER".equals(user.getRoleCode())
+                && user.getLeaveDate() != null) {
+            throw new BusinessException(409, "该教师已于 " + user.getLeaveDate()
+                    + " 办理离职，不能在这里直接启用（启用后仍会被离职日期挡住，无法排课）。"
+                    + "请到「教师管理 → 撤销离职」恢复在职，系统会同时清除离职日期并留痕。");
+        }
         // INC-108：停用（禁用）教师账号必须过与「办理离职」同一道交接守卫。
         // 原实现只保护最后一个超管，教师可以在仍有未完成课次、还在带班级时被随手停用：
         // 名下待上课次无人可点名，班级 teacher_id 仍指向登录被拒的账号，

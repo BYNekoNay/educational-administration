@@ -72,6 +72,10 @@ public class LessonCompletionService {
     @Autowired(required = false)
     private com.pzhu.eduadmin.modules.notification.service.NotificationService notificationService;
 
+    /** INC-150：结课/取消课次时顺带收尾挂在该课次上的待补课记录，可选依赖便于单测。 */
+    @Autowired(required = false)
+    private com.pzhu.eduadmin.modules.student.mapper.MakeupLessonMapper makeupLessonMapper;
+
     /** 每 5 分钟扫描一次已结束仍待上课的课次，自动结课。 */
     @Scheduled(cron = "0 */5 * * * ?", zone = "Asia/Shanghai")
     @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
@@ -129,10 +133,26 @@ public class LessonCompletionService {
      *
      * <p>只处理 status=1 的申请，已审结的历史单据不动。</p>
      */
+    /** INC-84：定时结课入口，沿用「课次已结束」文案。 */
     private void invalidatePendingRequests(ScheduleLesson lesson) {
+        invalidatePendingRequests(lesson, "课次已结束");
+    }
+
+    /**
+     * INC-150：对外公开，供「停用班级批量取消课次」「快速调课改时间」等
+     * 同样会让在途申请失去意义的入口复用同一套收尾逻辑。
+     *
+     * <p>此前收尾只挂在定时结课上：班级被停用（课次批量置 3-已取消）或教务直接拖拽改时间后，
+     * 挂在这些课次上的待审调课单永远停在「待审批」——审批时因课次状态非 1 被 409，
+     * 变成既不失败也不成功的死单，教师/家长以为申请还在走。</p>
+     *
+     * @param cause 失效原因文案前缀（如「课次已结束」「课次已取消」）
+     */
+    public void invalidatePendingRequests(ScheduleLesson lesson, String cause) {
         if (lesson == null || lesson.getId() == null) {
             return;
         }
+        String reasonText = (cause == null || cause.isBlank()) ? "课次已失效" : cause.trim();
         if (scheduleAdjustRequestMapper != null) {
             List<com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest> pendingAdjusts =
                     scheduleAdjustRequestMapper.selectList(
@@ -151,13 +171,13 @@ public class LessonCompletionService {
                                 .eq(com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest::getStatus, 1)
                                 .set(com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest::getStatus, 4)
                                 .set(com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest::getAuditRemark,
-                                        "课次已结束，调课申请自动失效"));
+                                        reasonText + "，调课申请自动失效"));
                 if (notificationService != null) {
                     for (com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest req : pendingAdjusts) {
                         notifyRequestInvalid(req.getApplicantId(), "调课申请已失效",
                                 "你为「" + lesson.getLessonDate() + " " + lesson.getStartTime() + "」课次提交的调课申请"
                                         + "（原因：" + (req.getReason() == null ? "未填写" : req.getReason())
-                                        + "）已因该课次结束而自动失效，如需调整请联系教务重新排课。",
+                                        + "）已因" + reasonText + "而自动失效，如需调整请联系教务重新排课。",
                                 "ADJUST_INVALID:" + req.getId() + ":");
                     }
                 }
@@ -181,16 +201,35 @@ public class LessonCompletionService {
                                 .eq(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getStatus, 1)
                                 .set(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getStatus, 5)
                                 .set(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getAuditRemark,
-                                        "课次已结束，请假申请自动失效"));
+                                        reasonText + "，请假申请自动失效"));
                 if (notificationService != null) {
                     for (com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest lr : pendingLeaves) {
                         notifyRequestInvalid(lr.getParentUserId() != null ? lr.getParentUserId() : lr.getStudentId(),
                                 "请假申请已失效",
-                                "你在 " + lr.getLessonDate() + " 提交的请假申请已因该课次结束而自动失效，"
+                                "你在 " + lr.getLessonDate() + " 提交的请假申请已因" + reasonText + "而自动失效，"
                                         + "如仍需请假请联系教务补录考勤。",
                                 "LEAVE_INVALID:" + lr.getId() + ":");
                     }
                 }
+            }
+        }
+        // INC-150：挂在该课次上的待补课记录同样失去意义——补课指向一个已取消/已结束的课次，
+        // 教务点「补课完成」时会扣课时、写考勤，学员却没在这节课出现过。
+        if (makeupLessonMapper != null) {
+            try {
+                int cancelled = makeupLessonMapper.update(null,
+                        new LambdaUpdateWrapper<com.pzhu.eduadmin.modules.student.entity.MakeupLesson>()
+                                .eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getTargetScheduleId,
+                                        lesson.getId())
+                                .eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getStatus, 0)
+                                .set(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getStatus, 2)
+                                .set(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getRemark,
+                                        reasonText + "，补课安排自动取消"));
+                if (cancelled > 0) {
+                    log.info("课次 {} {}：{} 条待补课记录已随课次取消", lesson.getId(), reasonText, cancelled);
+                }
+            } catch (Exception e) {
+                log.warn("收尾待补课记录失败: lessonId={}", lesson.getId(), e);
             }
         }
     }

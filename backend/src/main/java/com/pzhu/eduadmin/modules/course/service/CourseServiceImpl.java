@@ -66,6 +66,9 @@ public class CourseServiceImpl implements CourseService {
     /** INC-87：删课前需要检查该课程是否还有课时余额/欠费账户。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.pzhu.eduadmin.modules.finance.mapper.LessonAccountMapper lessonAccountMapper;
+    /** INC-150：停用班级取消课次时复用结课侧的在途申请收尾，可选依赖便于单测。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.schedule.service.LessonCompletionService lessonCompletionService;
     /** INC-111：删除课程时释放课程附件归属。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.pzhu.eduadmin.modules.file.service.FileAssetService fileAssetService;
@@ -560,6 +563,18 @@ public class CourseServiceImpl implements CourseService {
                     .set(ScheduleLesson::getStatus, 3));
             log.info("停用班级同时取消未上课程：classId={}, 计划 {} 节，实际取消 {} 节",
                     classGroup.getId(), lessonIds.size(), cancelled);
+            // INC-150：课次被取消后，挂在这些课次上的待审调课单/待审请假单/待补课记录
+            // 全部失去意义。此前只有定时结课会收尾，班级停用不收尾 → 调课单停在「待审批」，
+            // 教务点通过因课次状态非 1 被 409（死单），请假单被批准后还会往已取消的课次写考勤。
+            if (lessonCompletionService != null) {
+                for (ScheduleLesson lesson : futureLessons) {
+                    try {
+                        lessonCompletionService.invalidatePendingRequests(lesson, "课次已随班级停用取消");
+                    } catch (Exception e) {
+                        log.warn("停用班级收尾在途申请失败: lessonId={}", lesson.getId(), e);
+                    }
+                }
+            }
             if (parentNotifyService != null) {
                 try {
                     parentNotifyService.notifyClassDisabled(classGroup.getId(), lessonIds.size());

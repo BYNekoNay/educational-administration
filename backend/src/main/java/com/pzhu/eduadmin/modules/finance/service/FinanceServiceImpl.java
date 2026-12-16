@@ -1028,11 +1028,20 @@ public class FinanceServiceImpl implements FinanceService {
             // 审核通过 — 执行退费操作（课时扣减、流水写入）
             // V23：退费前记录课时是否完全未消耗，用于判断是否回退优惠券配额
             boolean lessonsUntouched = lessonsUntouched(record);
-            executeRefundApproval(record, finalAmount);
-            // 退费通过（尤其全额）：关联报名合同置「已终止」并写入退费单ID
-            terminateContracts(record);
-            // V23：撤销该笔缴费的优惠核销（是否退回名额由券上的 quota_return_on_refund 决定，INC-137）
-            revokePromotionRedemption(record.getPaymentRecordId(), "退费撤销", lessonsUntouched);
+            boolean fullyRefunded = executeRefundApproval(record, finalAmount);
+            // INC-160：终止合同与撤销优惠核销都必须以「本报名退干净」为前提。
+            // 原实现无条件执行，而管理端 createRefund 允许自定义退费课时数（只校验 ≥0），
+            // 于是「退 2 节留 18 节」这种部分退费也会：合同 1→4 直接终止（家长手里已签的合同作废）、
+            // 报名仍显示已缴费、该笔缴费挂的优惠核销被整笔撤销（名额凭空放回，可被重复使用）。
+            if (fullyRefunded) {
+                // 退费通过（全额）：关联报名合同置「已终止」并写入退费单ID
+                terminateContracts(record);
+                // V23：撤销该笔缴费的优惠核销（是否退回名额由券上的 quota_return_on_refund 决定，INC-137）
+                revokePromotionRedemption(record.getPaymentRecordId(), "退费撤销", lessonsUntouched);
+            } else {
+                log.info("部分退费（退费单={}，金额={}）：报名未退干净，保留合同与优惠核销",
+                        record.getId(), finalAmount);
+            }
 
             // 无条件持久化最终退费金额（包括自动计算的情况）
             record.setAmount(finalAmount);
@@ -1372,7 +1381,7 @@ public class FinanceServiceImpl implements FinanceService {
      * 审核通过后执行退费操作：课时扣减、流水写入、报名状态更新。
      * 调用前 record 状态已通过 CAS 更新为 2（已审核通过）。
      */
-    private void executeRefundApproval(RefundRecord record, BigDecimal finalAmount) {
+    private boolean executeRefundApproval(RefundRecord record, BigDecimal finalAmount) {
         Long courseId = enrollmentMapper.selectCourseIdById(record.getEnrollmentId());
         if (courseId == null) throw new BusinessException(404, "报名记录不存在");
 
@@ -1530,6 +1539,8 @@ public class FinanceServiceImpl implements FinanceService {
                         record.getStudentId(), courseId, "全额退费退班，系统自动撤回");
             }
         }
+        // INC-160：把「本报名是否退干净」回传给调用方，合同终止与优惠核销撤销只在退干净时执行
+        return enrollmentFullyRefunded;
     }
 
     /**
@@ -1545,14 +1556,19 @@ public class FinanceServiceImpl implements FinanceService {
                         .eq(EnrollmentContract::getEnrollmentId, record.getEnrollmentId())
                         .ne(EnrollmentContract::getStatus, 4));
         for (EnrollmentContract contract : contracts) {
+            int previous = contract.getStatus() == null ? 1 : contract.getStatus();
             contract.setStatus(4);
             contract.setRefundRecordId(record.getId());
-            contract.setRemark(contract.getRemark() == null
-                    ? "学员退费，合同终止（退费单 " + record.getId() + "）"
-                    : contract.getRemark() + "；学员退费，合同终止（退费单 " + record.getId() + "）");
+            // INC-160：待签署(1)的合同在手工入口是禁止直接跳到已终止(4)的（见
+            // EnrollmentContractService.updateStatus 的状态机），退费收尾属于服务端豁免，
+            // 这里把原状态如实写进备注，避免审计上出现「无签署记录却被终止」的断裂。
+            String suffix = "学员退费，合同终止（退费单 " + record.getId()
+                    + (previous == 1 ? "，终止前为待签署" : "") + "）";
+            contract.setRemark(contract.getRemark() == null ? suffix : contract.getRemark() + "；" + suffix);
             enrollmentContractMapper.updateById(contract);
             operationLogService.log("报名合同",
-                    "学员退费自动终止合同（合同ID=" + contract.getId() + "，退费单=" + record.getId() + "）",
+                    "学员退费自动终止合同（合同ID=" + contract.getId() + "，退费单=" + record.getId()
+                            + "，终止前状态=" + previous + "）",
                     "ENROLLMENT_CONTRACT", contract.getId());
         }
     }

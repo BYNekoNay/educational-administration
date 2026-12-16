@@ -162,4 +162,58 @@ class NoticeServiceMockTest {
         assertThat(result).isFalse();
         verify(operationLogService, never()).log(anyString(), anyString());
     }
+
+    /**
+     * INC-153：定时发布公告此前只有 create/update 两个投递入口，两者对「发布时间在未来」都直接 return，
+     * 结果是到点后公告列表里看得见、通知中心一条都没有。这里验证兜底扫描会投递，且去重键稳定可幂等。
+     */
+    @Test
+    @DisplayName("INC-153：到点公告由兜底任务投递，重复扫描去重键不变")
+    void dispatchDueScheduledNotices_deliversWithStableDedupeKey() {
+        com.pzhu.eduadmin.modules.notification.service.NotificationService notificationService =
+                mock(com.pzhu.eduadmin.modules.notification.service.NotificationService.class);
+        when(notificationService.sendOnce(any(), any(), anyString())).thenReturn(true);
+        org.springframework.test.util.ReflectionTestUtils.setField(noticeService, "notificationService", notificationService);
+        org.springframework.test.util.ReflectionTestUtils.setField(noticeService, "userMapper",
+                mock(com.pzhu.eduadmin.modules.user.mapper.UserMapper.class));
+
+        Notice due = new Notice();
+        due.setId(88L);
+        due.setTitle("期末停课");
+        due.setContent("12 月 30 日全天停课");
+        due.setReceiverId(7L); // 指定接收人，避开按角色批量取数
+        due.setPublishTime(java.time.LocalDateTime.now().minusMinutes(1));
+        due.setUpdateTime(java.time.LocalDateTime.now().minusMinutes(1));
+        when(noticeMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(due));
+
+        noticeService.dispatchDueScheduledNotices();
+        noticeService.dispatchDueScheduledNotices();
+
+        org.mockito.ArgumentCaptor<String> keys = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(notificationService, times(2)).sendOnce(eq(7L), any(), keys.capture());
+        assertThat(keys.getAllValues()).containsOnly("NOTICE:88:" + due.getUpdateTime().toString().replace(':', '-') + ":7");
+    }
+
+    @Test
+    @DisplayName("INC-153：未到点的公告创建时不投递")
+    void create_futurePublishTime_doesNotDispatchYet() {
+        com.pzhu.eduadmin.modules.notification.service.NotificationService notificationService =
+                mock(com.pzhu.eduadmin.modules.notification.service.NotificationService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(noticeService, "notificationService", notificationService);
+        org.springframework.test.util.ReflectionTestUtils.setField(noticeService, "userMapper",
+                mock(com.pzhu.eduadmin.modules.user.mapper.UserMapper.class));
+        when(noticeMapper.insert(any(Notice.class))).thenAnswer(inv -> {
+            inv.getArgument(0, Notice.class).setId(90L);
+            return 1;
+        });
+
+        Notice notice = new Notice();
+        notice.setTitle("元旦停课");
+        notice.setContent("元旦停课一天");
+        notice.setPublishTime(java.time.LocalDateTime.now().plusDays(2));
+
+        noticeService.create(notice);
+
+        verify(notificationService, never()).sendOnce(any(), any(), anyString());
+    }
 }
