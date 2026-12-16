@@ -641,6 +641,9 @@ class FinanceServiceMockTest {
             when(refundMapper.selectById(1L)).thenReturn(record);
             // validation now runs BEFORE CAS update, so refundMapper.update is never reached
             when(paymentMapper.sumByEnrollmentId(1L)).thenReturn(new BigDecimal("2400"));
+            // INC-70/86：额度改由缴费批次还原，本用例无 lesson_count 快照，
+            // 走历史数据兜底口径，需要给出本报名累计课时，否则剩余为 0 会在「超过上限」之前就被拦下
+            when(paymentMapper.sumLessonCountByEnrollmentId(1L)).thenReturn(new BigDecimal("40"));
             when(refundMapper.sumApprovedByEnrollmentId(1L)).thenReturn(BigDecimal.ZERO);
             when(enrollmentMapper.selectCourseIdById(1L)).thenReturn(1L);
             when(accountMapper.selectOne(any())).thenReturn(account);

@@ -266,15 +266,25 @@ public class FinanceReportServiceImpl implements FinanceReportService {
                 Map<Long, Course> courseMap = arrearCourseIds.isEmpty() ? Map.of()
                         : courseMapper.selectBatchIds(arrearCourseIds).stream()
                                 .collect(Collectors.toMap(Course::getId, c -> c, (a, b) -> a));
+                // INC-83-bis：账龄报表的欠费金额同样不应绕过已落库的折后单价快照。
+                // 批量取一次「学员+课程 → 最近一笔有效缴费的实付单价」，按 (学员,课程) 分组，
+                // 避免逐条欠费记录回查造成 N+1。
+                Map<String, BigDecimal> snapshotPrices = loadPaymentUnitPriceSnapshots(
+                        arrears.stream().map(Attendance::getStudentId).filter(Objects::nonNull)
+                                .collect(Collectors.toSet()));
                 for (Attendance a : arrears) {
                     ScheduleLesson lesson = lessonMap.get(a.getLessonId());
                     ClassGroup cg = lesson != null ? classMap.get(lesson.getClassId()) : null;
                     Course course = cg != null ? courseMap.get(cg.getCourseId()) : null;
-                    BigDecimal unitPrice = BigDecimal.ZERO;
-                    if (course != null && course.getPrice() != null
+                    BigDecimal unitPrice = snapshotPrices.getOrDefault(
+                            a.getStudentId() + ":" + (cg != null ? cg.getCourseId() : null), null);
+                    if (unitPrice == null && course != null && course.getPrice() != null
                             && course.getTotalLessons() != null && course.getTotalLessons() > 0) {
                         unitPrice = course.getPrice().divide(
                                 BigDecimal.valueOf(course.getTotalLessons()), 4, RoundingMode.HALF_UP);
+                    }
+                    if (unitPrice == null) {
+                        unitPrice = BigDecimal.ZERO;
                     }
                     BigDecimal amount = a.getArrearLessons().multiply(unitPrice);
                     LocalDateTime occurred = a.getCreateTime() != null ? a.getCreateTime() : now;
@@ -672,5 +682,32 @@ public class FinanceReportServiceImpl implements FinanceReportService {
     private String payMethodLabel(Integer payType) {
         int type = payType != null ? payType : 0;
         return type == 1 ? "现金" : type == 2 ? "模拟支付" : type == 3 ? "其他" : "未知";
+    }
+
+    /**
+     * INC-83-bis：一次性取出「学员+课程 → 最近一笔有效缴费的实付单价」快照。
+     * 按缴费时间升序遍历、后写覆盖前写，Map 中留下的即为最新一笔；
+     * 缺快照的老数据不进入结果，由调用方回落课程挂牌价。
+     */
+    private Map<String, BigDecimal> loadPaymentUnitPriceSnapshots(Set<Long> studentIds) {
+        Map<String, BigDecimal> map = new HashMap<>();
+        if (studentIds == null || studentIds.isEmpty() || paymentRecordMapper == null) {
+            return map;
+        }
+        List<PaymentRecord> payments = paymentRecordMapper.selectList(
+                new LambdaQueryWrapper<PaymentRecord>()
+                        .in(PaymentRecord::getStudentId, studentIds)
+                        .isNotNull(PaymentRecord::getUnitPrice)
+                        .and(com.pzhu.eduadmin.common.QueryConditions.validPayment())
+                        .orderByAsc(PaymentRecord::getPayTime)
+                        .orderByAsc(PaymentRecord::getId));
+        for (PaymentRecord p : payments) {
+            if (p.getStudentId() == null || p.getCourseId() == null
+                    || p.getUnitPrice() == null || p.getUnitPrice().compareTo(BigDecimal.ZERO) <= 0) {
+                continue;
+            }
+            map.put(p.getStudentId() + ":" + p.getCourseId(), p.getUnitPrice());
+        }
+        return map;
     }
 }

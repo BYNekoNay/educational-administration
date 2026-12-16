@@ -56,6 +56,13 @@ public interface FinanceService {
 
     RefundRecord createRefund(RefundRecord record);
 
+    /**
+     * INC-70 / INC-76 / INC-86：按「缴费批次 + FIFO 归属」试算某个报名自身的退费额度。
+     * 家长端可退列表、家长端提交、管理端审核三处必须共用本出口，避免口径再次分叉。
+     * 返回字段含购买/赠送课时、已消耗、剩余、购买课时单价与可退现金额（赠送课时不折现）。
+     */
+    java.util.Map<String, Object> refundQuotaOf(Long enrollmentId);
+
     RefundRecord auditRefund(Long id, Integer status, Long auditorId, BigDecimal refundAmount);
 
     /**

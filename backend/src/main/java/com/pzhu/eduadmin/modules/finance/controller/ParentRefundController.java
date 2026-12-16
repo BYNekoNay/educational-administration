@@ -110,14 +110,25 @@ public class ParentRefundController {
 
         List<Map<String, Object>> result = new ArrayList<>();
         for (Enrollment e : available) {
+            // INC-70：课时账户按 (学员, 课程) 共享，账户余额不等于本报名可退课时。
+            // 这里改取按缴费批次 FIFO 还原出的本报名额度，与家长提交、财务审核同源（INC-76）。
+            Map<String, Object> quota = financeService.refundQuotaOf(e.getId());
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("enrollmentId", e.getId());
             m.put("studentId", e.getStudentId());
             m.put("studentName", studentNameMap.getOrDefault(e.getStudentId(), ""));
             m.put("courseId", e.getCourseId());
             m.put("courseName", courseNameMap.getOrDefault(e.getCourseId(), ""));
-            m.put("paidAmount", paidMap.getOrDefault(e.getId(), BigDecimal.ZERO));
-            m.put("remainingLessons", remainMap.getOrDefault(e.getStudentId() + "_" + e.getCourseId(), BigDecimal.ZERO));
+            m.put("paidAmount", quota.get("paidAmount"));
+            // 本报名剩余课时（含赠送），不再展示共享账户余额
+            m.put("remainingLessons", quota.get("remainingLessons"));
+            m.put("remainingPurchased", quota.get("remainingPurchased"));
+            m.put("remainingBonus", quota.get("remainingBonus"));
+            m.put("bonusLessons", quota.get("bonusLessons"));
+            m.put("unitPrice", quota.get("unitPrice"));
+            // INC-86：赠送课时不折现，可退金额只覆盖购买课时
+            m.put("refundableAmount", quota.get("refundableAmount"));
+            m.put("accountRemaining", remainMap.getOrDefault(e.getStudentId() + "_" + e.getCourseId(), BigDecimal.ZERO));
             result.add(m);
         }
         return Result.success(result);
@@ -134,6 +145,11 @@ public class ParentRefundController {
         Long parentUserId = CurrentUserHolder.get().getUserId();
         Enrollment enrollment = enrollmentMapper.selectById(enrollmentId);
         if (enrollment == null) throw new BusinessException(404, "报名记录不存在");
+        // INC-76：提交侧与「可退列表」使用同一准入条件（仅已缴费=3 可申请），
+        // 否则会出现列表里看不到、但构造请求仍能提单的情况
+        if (!Integer.valueOf(3).equals(enrollment.getStatus())) {
+            throw new BusinessException(409, "该报名当前状态不可申请退费（仅已缴费的报名可申请）");
+        }
 
         // 验证家长-学员绑定
         Long bindingCount = parentStudentMapper.selectCount(
@@ -142,45 +158,39 @@ public class ParentRefundController {
                         .eq(ParentStudent::getStudentId, enrollment.getStudentId()));
         if (bindingCount == 0) throw new BusinessException(403, "无权为该学员申请退费");
 
-        // 使用累计缴费总额（含续费），而非仅最近一笔缴费金额
-        BigDecimal totalPaid = paymentRecordMapper.sumByEnrollmentId(enrollmentId);
+        // INC-70 / INC-76：退费金额与课时一律取服务端按缴费批次还原的额度，家长不可自报，
+        // 也不再引用共享课时账户的余额（同一课程多次报名共用账户）
+        Map<String, Object> quota = financeService.refundQuotaOf(enrollmentId);
+        BigDecimal remainingLessons = toDecimal(quota.get("remainingLessons"));
+        BigDecimal refundableAmount = toDecimal(quota.get("refundableAmount"));
+        BigDecimal totalPaid = toDecimal(quota.get("paidAmount"));
         if (totalPaid.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException(404, "未找到关联缴费记录");
         }
-        // 取最近一笔缴费记录用于关联引用
+        if (remainingLessons.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException(409, "本报名课时已全部消耗或已退完，无可退课时");
+        }
+
+        // 取最近一笔「有效」缴费记录用于关联引用（原实现未排除已作废缴费，可能把退费挂到作废单据上）
         PaymentRecord latestPayment = paymentRecordMapper.selectOne(
                 new LambdaQueryWrapper<PaymentRecord>()
                         .eq(PaymentRecord::getEnrollmentId, enrollmentId)
+                        .and(com.pzhu.eduadmin.common.QueryConditions.validPayment())
                         .orderByDesc(PaymentRecord::getCreateTime)
                         .last("LIMIT 1"));
-
-        // 取剩余课时
-        LessonAccount account = lessonAccountMapper.selectOne(
-                new LambdaQueryWrapper<LessonAccount>()
-                        .eq(LessonAccount::getStudentId, enrollment.getStudentId())
-                        .eq(LessonAccount::getCourseId, enrollment.getCourseId()));
+        if (latestPayment == null) {
+            throw new BusinessException(404, "未找到有效缴费记录，无法申请退费");
+        }
 
         RefundRecord record = new RefundRecord();
         record.setStudentId(enrollment.getStudentId());
         record.setEnrollmentId(enrollmentId);
-        record.setPaymentRecordId(latestPayment != null ? latestPayment.getId() : null);
+        record.setPaymentRecordId(latestPayment.getId());
         record.setApplicantId(parentUserId);
         record.setApplicantRole("PARENT");
-
-        // 退费金额 = 累计已缴金额 × (剩余课时 / 原始总课时)，按比例扣除已上课时费用
-        // 使用稳定的原始总课时（不随退费缩小）作为分母，与审核端计算一致
-        if (account != null) {
-            record.setLessonCount(account.getRemainingLessons());
-            BigDecimal remain = account.getRemainingLessons() != null ? account.getRemainingLessons() : BigDecimal.ZERO;
-            BigDecimal originalTotal = paymentRecordMapper.sumLessonCountByEnrollmentId(enrollmentId);
-            if (originalTotal != null && originalTotal.compareTo(BigDecimal.ZERO) > 0) {
-                record.setAmount(totalPaid.multiply(remain).divide(originalTotal, 2, java.math.RoundingMode.HALF_UP));
-            } else {
-                record.setAmount(totalPaid);
-            }
-        } else {
-            record.setAmount(totalPaid);
-        }
+        // 回退课时含本报名剩余赠送课时（随报名终止作废），但金额只按购买课时计算（INC-86）
+        record.setLessonCount(remainingLessons);
+        record.setAmount(refundableAmount);
 
         return Result.success(financeService.createRefund(record));
     }
@@ -289,5 +299,13 @@ public class ParentRefundController {
         if (v == null) return null;
         if (v instanceof Number n) return n.longValue();
         try { return Long.valueOf(v.toString()); } catch (NumberFormatException e) { return null; }
+    }
+
+    /** 额度试算返回的是 Map，取数时统一兜底为 0，避免 null 参与后续比较 */
+    private BigDecimal toDecimal(Object v) {
+        if (v == null) return BigDecimal.ZERO;
+        if (v instanceof BigDecimal b) return b;
+        if (v instanceof Number n) return BigDecimal.valueOf(n.doubleValue());
+        try { return new BigDecimal(v.toString()); } catch (NumberFormatException e) { return BigDecimal.ZERO; }
     }
 }

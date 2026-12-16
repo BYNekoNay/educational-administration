@@ -173,11 +173,31 @@ class SalaryServiceMockTest {
     @Test
     @DisplayName("删除薪资规则 - 正常成功")
     void deleteSalaryRule_shouldSucceed() {
+        // INC-99/105：删除前先按 id 取规则做存在性校验并留痕，故需 stub 查询
+        SalaryRule existingRule = new SalaryRule();
+        existingRule.setId(1L);
+        existingRule.setTeacherId(1L);
+        existingRule.setCourseId(10L);
+        existingRule.setLessonUnitPrice(new BigDecimal("150"));
+        existingRule.setSubstituteRate(new BigDecimal("0.8"));
+        when(ruleMapper.selectById(1L)).thenReturn(existingRule);
         when(ruleMapper.deleteById(1L)).thenReturn(1);
 
         salaryService.deleteSalaryRule(1L);
 
         verify(ruleMapper).deleteById(1L);
+    }
+
+    @Test
+    @DisplayName("删除薪资规则 - 规则不存在时拒绝")
+    void deleteSalaryRule_notFound() {
+        when(ruleMapper.selectById(888L)).thenReturn(null);
+
+        assertThatThrownBy(() -> salaryService.deleteSalaryRule(888L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("薪资规则不存在");
+
+        verify(ruleMapper, never()).deleteById(anyLong());
     }
 
     // ==================== calculateSalary happy path ====================

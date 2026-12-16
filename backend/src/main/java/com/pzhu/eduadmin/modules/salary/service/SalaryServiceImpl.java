@@ -73,6 +73,10 @@ public class SalaryServiceImpl implements SalaryService {
     @org.springframework.context.annotation.Lazy
     private SalaryService self;
 
+    /** INC-98：薪资调整的教师侧通知；可选注入，避免破坏手工构造的单测。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.notification.service.NotificationService notificationService;
+
     private static final Map<String, SFunction<SalaryRule, ?>> RULE_SORT_MAP = Map.of("id", SalaryRule::getId);
     private static final Map<String, SFunction<TeacherSalary, ?>> SALARY_SORT_MAP = Map.of(
             "id", TeacherSalary::getId, "salaryMonth", TeacherSalary::getSalaryMonth,
@@ -138,7 +142,7 @@ public class SalaryServiceImpl implements SalaryService {
         if (rule.getSubstituteRate().compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException(400, "代课系数必须大于0");
         }
-        // 检查教师+课程唯一性
+        // 检查教师+课程唯一性（@TableLogic 会自动过滤已删除行，这里只比较在用规则）
         Long existCount = salaryRuleMapper.selectCount(
                 new LambdaQueryWrapper<SalaryRule>()
                         .eq(SalaryRule::getTeacherId, rule.getTeacherId())
@@ -146,12 +150,37 @@ public class SalaryServiceImpl implements SalaryService {
         if (existCount > 0) {
             throw new BusinessException(409, "该教师在此课程已有薪资规则，不可重复创建");
         }
-        // 软删除行仍占用物理唯一键，捕获 DuplicateKeyException
+
+        // INC-99：此前 uk_teacher_course 是物理唯一键且不含 is_deleted，规则一旦被逻辑删除，
+        // 该教师该课程就永久建不回来（insert 撞键），而核算又因查不到规则恒报「未配置薪资规则」。
+        // 现在唯一键降级为普通索引（见 sql/schema.sql），这里优先复活最近一条已删除规则并覆盖费率，
+        // 保证同一 (教师, 课程) 始终只有一条在用规则，且历史删除记录可复用而非无限堆积新行。
+        SalaryRule softDeleted = salaryRuleMapper.selectSoftDeleted(rule.getTeacherId(), rule.getCourseId());
+        if (softDeleted != null) {
+            int revived = salaryRuleMapper.reviveWithParams(softDeleted.getId(),
+                    rule.getLessonUnitPrice(), rule.getSubstituteRate());
+            if (revived > 0) {
+                operationLogService.log("薪资管理", "重建薪资规则（复用了此前删除的规则：教师="
+                        + nameResolver.getUserDisplayName(rule.getTeacherId())
+                        + "，课程=" + nameResolver.getCourseName(rule.getCourseId())
+                        + "，课时单价=" + rule.getLessonUnitPrice()
+                        + "，代课系数=" + rule.getSubstituteRate() + "，规则id=" + softDeleted.getId() + "）",
+                        "SALARY_RULE", softDeleted.getId());
+                return salaryRuleMapper.selectById(softDeleted.getId());
+            }
+        }
+
         try {
             salaryRuleMapper.insert(rule);
         } catch (DuplicateKeyException e) {
-            throw new BusinessException(409, "该教师在此课程已有薪资规则（含已删除），不可重复创建");
+            // 并发创建同一 (教师, 课程)：回读已存在行并给出可操作提示
+            throw new BusinessException(409, "该教师在此课程已有薪资规则，请刷新后编辑现有规则");
         }
+        operationLogService.log("薪资管理", "新增薪资规则（教师=" + nameResolver.getUserDisplayName(rule.getTeacherId())
+                + "，课程=" + nameResolver.getCourseName(rule.getCourseId())
+                + "，课时单价=" + rule.getLessonUnitPrice()
+                + "，代课系数=" + rule.getSubstituteRate() + "，规则id=" + rule.getId() + "）",
+                "SALARY_RULE", rule.getId());
         return rule;
     }
 
@@ -170,13 +199,46 @@ public class SalaryServiceImpl implements SalaryService {
         // 禁止修改 teacherId/courseId，防止历史薪资重算使用错误费率
         rule.setTeacherId(null);
         rule.setCourseId(null);
-        salaryRuleMapper.updateById(rule);
-        return salaryRuleMapper.selectById(rule.getId());
+        // INC-105：费率直接决定老师工资，此前改了不留任何痕迹，出问题无法回溯是谁改的。
+        // 表上无 version 列，故用「旧值→新值」快照走严格日志（日志写失败则整笔回滚）。
+        int affected = salaryRuleMapper.updateById(rule);
+        if (affected == 0) {
+            throw new BusinessException(409, "薪资规则已被变更，请刷新后重试");
+        }
+        SalaryRule saved = salaryRuleMapper.selectById(rule.getId());
+        BigDecimal newPrice = saved.getLessonUnitPrice();
+        BigDecimal newRate = saved.getSubstituteRate();
+        boolean changed = existing.getLessonUnitPrice() == null
+                ? newPrice != null
+                : existing.getLessonUnitPrice().compareTo(newPrice) != 0
+                || (existing.getSubstituteRate() == null
+                    ? newRate != null
+                    : existing.getSubstituteRate().compareTo(newRate) != 0);
+        if (changed) {
+            operationLogService.logStrict("薪资管理", "修改薪资规则费率（教师="
+                    + nameResolver.getUserDisplayName(existing.getTeacherId())
+                    + "，课程=" + nameResolver.getCourseName(existing.getCourseId())
+                    + "，课时单价 " + existing.getLessonUnitPrice() + "→" + newPrice
+                    + "，代课系数 " + existing.getSubstituteRate() + "→" + newRate
+                    + "，规则id=" + rule.getId() + "）", "SALARY_RULE", rule.getId());
+        }
+        return saved;
     }
 
     @Override
     public void deleteSalaryRule(Long id) {
+        SalaryRule existing = salaryRuleMapper.selectById(id);
+        if (existing == null) {
+            throw new BusinessException(404, "薪资规则不存在");
+        }
+        // INC-99/105：删除会影响该教师后续核算取价，必须留痕；
+        // 重复删除（已不存在）不再静默成功，避免前端以为删掉了别的规则。
         salaryRuleMapper.deleteById(id);
+        operationLogService.logStrict("薪资管理", "删除薪资规则（教师="
+                + nameResolver.getUserDisplayName(existing.getTeacherId())
+                + "，课程=" + nameResolver.getCourseName(existing.getCourseId())
+                + "，课时单价=" + existing.getLessonUnitPrice()
+                + "，代课系数=" + existing.getSubstituteRate() + "，规则id=" + id + "）", "SALARY_RULE", id);
     }
 
     @Override
@@ -410,16 +472,32 @@ public class SalaryServiceImpl implements SalaryService {
             }
         }
 
-        // 6. 计算金额
-        baseAmount = baseAmount.setScale(2, RoundingMode.HALF_UP);
-        substituteAmount = substituteAmount.setScale(2, RoundingMode.HALF_UP);
-        BigDecimal totalAmount = baseAmount.add(substituteAmount).add(bonusAmount).setScale(2, RoundingMode.HALF_UP);
-
-        // 7. 检查是否已存在薪资单
+        // 5. 先定位该教师该月已有薪资单（必须在算金额前查：INC-100 需要它的历史调整额）
         TeacherSalary existing = teacherSalaryMapper.selectOne(new LambdaQueryWrapper<TeacherSalary>()
                 .eq(TeacherSalary::getTeacherId, teacherId)
                 .eq(TeacherSalary::getSalaryMonth, salaryMonth));
 
+        // 6. 计算金额
+        baseAmount = baseAmount.setScale(2, RoundingMode.HALF_UP);
+        substituteAmount = substituteAmount.setScale(2, RoundingMode.HALF_UP);
+        // INC-100：薪资调整记录在创建时已累加进 total_amount，但重新核算是「从零重算」并用
+        // 主讲+代课+奖金覆盖总额，导致作废重算/待确认重算时既有调整额被静默清零，
+        // 而调整列表里那些记录还在，页面与实发金额对不上。
+        // 现把该薪资单已挂的调整额重新计入总额，保持「调整列表 = 总额组成部分」口径一致。
+        BigDecimal adjustmentAmount = BigDecimal.ZERO;
+        if (existing != null && existing.getId() != null) {
+            List<SalaryAdjustment> adjustments = salaryAdjustmentMapper.selectList(
+                    new LambdaQueryWrapper<SalaryAdjustment>()
+                            .eq(SalaryAdjustment::getTeacherSalaryId, existing.getId()));
+            for (SalaryAdjustment a : adjustments) {
+                if (a.getAdjustAmount() != null) adjustmentAmount = adjustmentAmount.add(a.getAdjustAmount());
+            }
+            adjustmentAmount = adjustmentAmount.setScale(2, RoundingMode.HALF_UP);
+        }
+        BigDecimal totalAmount = baseAmount.add(substituteAmount).add(bonusAmount)
+                .add(adjustmentAmount).setScale(2, RoundingMode.HALF_UP);
+
+        // 7. 复核是否已存在薪资单（existing 已在计算金额前查出，此处只做状态守卫）
         if (existing != null) {
             // 【P0 修复】已发放(status=3)同样必须拦截。
             // 此前只拦已确认(status=2)，导致已发放的薪资可被重新核算重置为待确认(1)，
@@ -429,7 +507,7 @@ public class SalaryServiceImpl implements SalaryService {
                 throw new BusinessException(409, "该月薪资已确认，不可覆盖。请先作废后再重新核算");
             }
             if (existing.getStatus() == 3) {
-                throw new BusinessException(409, "该月薪资已发放，不可重新核算。如需更正请使用薪资调整功能");
+                throw new BusinessException(409, "该月薪资已发放，不可重新核算；如需更正请使用薪资调整功能追加调整（已发放的调整需线下补付或扣回差额）");
             }
         }
         // salary 是 existing 的别名，下方 setStatus(1) 会改写同一对象，
@@ -450,9 +528,20 @@ public class SalaryServiceImpl implements SalaryService {
         salary.setCalcSnapshotTime(calcSnapshot);
         int allLeaveTotal = allLeaveMainCount + allLeaveSubCount;
         salary.setAllLeaveLessonCount(allLeaveTotal);
+        // INC-101：salaryWarning 此前只在「全班请假」时赋值，重新核算时既不覆盖旧文案
+        // （作废重算/待确认重算会带着上一次的提示继续显示），强制核算忽略的未考勤课次
+        // 这一最大的金额失真来源也完全没进提示。现统一重建，无风险项时显式清空。
+        List<String> warnings = new ArrayList<>();
         if (allLeaveTotal > 0) {
-            salary.setSalaryWarning("本月有 " + allLeaveTotal + " 节课次全班请假/缺勤，已按课次计薪但请核对");
+            warnings.add("本月有 " + allLeaveTotal + " 节课次全班请假/缺勤，已按课次计薪但请核对");
         }
+        if (force && !attendanceGaps.isEmpty()) {
+            warnings.add("强制核算已忽略 " + attendanceGaps.size() + " 节无考勤记录的课次，相应课时费未计入");
+        }
+        if (adjustmentAmount.compareTo(BigDecimal.ZERO) != 0) {
+            warnings.add("含 " + adjustmentAmount.toPlainString() + " 元薪资调整额（来自历史调整记录），已并入总额");
+        }
+        salary.setSalaryWarning(String.join("；", warnings));
 
         if (existing != null) {
             // 条件更新（CAS on status），防止并发确认(1→2)/作废(→4)被核算写回覆盖。
@@ -474,9 +563,9 @@ public class SalaryServiceImpl implements SalaryService {
         // 单人核算补写审计日志：批次结算只在最后写一条汇总，单次核算必须留痕。
         // 强制核算时额外记录忽略的未考勤课次数，供教务/审计追溯历史月份处理依据。
         operationLogService.log("薪资管理", String.format(
-                "薪资核算（月份=%s，教师=%s，主讲=%s课时，代课=%s课时，应发=¥%s%s%s）",
+                "薪资核算（月份=%s，教师=%s，主讲=%s课时，代课=%s课时，调整=%s元，应发=¥%s%s%s）",
                 salaryMonth, nameResolver.getUserDisplayName(teacherId),
-                mainLessonCount, substituteCount, totalAmount,
+                mainLessonCount, substituteCount, adjustmentAmount.toPlainString(), totalAmount,
                 force ? "，强制核算" : "",
                 force && !attendanceGaps.isEmpty() ? "，忽略无考勤课次=" + attendanceGaps.size() : ""));
         return salary;
@@ -723,9 +812,18 @@ public class SalaryServiceImpl implements SalaryService {
     public SalaryAdjustment createAdjustment(Long salaryId, BigDecimal adjustAmount, String reason, Long operatorId) {
         TeacherSalary salary = teacherSalaryMapper.selectById(salaryId);
         if (salary == null) throw new BusinessException(404, "薪资记录不存在");
-        if (salary.getStatus() != 2) throw new BusinessException(409, "仅可对已确认的薪资进行调整");
+        // INC-98：核算时的拦截语是「如需更正请使用薪资调整功能」，但本方法只允许已确认(2)，
+        // 而核算又禁止覆盖已发放(3)，导致已发薪月份的更正两头堵死、没有出口。
+        // 现允许对已确认与已发放两种状态调整；已发放的调整会显式要求线下补付/扣回并留痕。
+        int salaryStatus = salary.getStatus() == null ? 0 : salary.getStatus();
+        if (salaryStatus != 2 && salaryStatus != 3) {
+            throw new BusinessException(409, "仅可对已确认或已发放的薪资进行调整，当前状态不可调整");
+        }
         if (adjustAmount == null || adjustAmount.compareTo(BigDecimal.ZERO) == 0) {
             throw new BusinessException(400, "调整金额不能为空或为零");
+        }
+        if (!StringUtils.hasText(reason)) {
+            throw new BusinessException(400, "请填写调整原因，便于后续对账追溯");
         }
         // 允许负向调整（更正）但禁止把薪资总额减为负数
         if (salary.getTotalAmount() != null
@@ -742,17 +840,61 @@ public class SalaryServiceImpl implements SalaryService {
 
         // 原子 SQL 递增 totalAmount，防止并发调整丢失更新
         // （原 read-sum-write 在 REPEATABLE_READ 下并发时 SUM 仅见自身插入）
-        // 更新条件附带 status=2，防止并发 voidSalary 后调整落到已作废薪资上
+        // 更新条件附带原状态，防止并发 voidSalary/发放后调整落到已作废薪资上
         int updated = teacherSalaryMapper.update(null,
                 new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<TeacherSalary>()
                         .eq(TeacherSalary::getId, salaryId)
-                        .eq(TeacherSalary::getStatus, 2)
+                        .eq(TeacherSalary::getStatus, salaryStatus)
                         .setSql("total_amount = total_amount + " + adjustAmount.toPlainString()));
         if (updated == 0) {
-            throw new BusinessException(409, "薪资状态已变更（可能已被作废），调整失败");
+            throw new BusinessException(409, "薪资状态已变更（可能已被作废或重新核算），调整失败");
         }
 
+        // INC-105：调整直接改工资数额，属资金类操作，日志必须严格（写失败整笔回滚）。
+        String statusText = salaryStatus == 3 ? "已发放" : "已确认";
+        operationLogService.logStrict("薪资管理", "薪资调整（教师="
+                + nameResolver.getUserDisplayName(salary.getTeacherId())
+                + "，月份=" + salary.getSalaryMonth()
+                + "，原状态=" + statusText
+                + "，调整额=" + adjustAmount.toPlainString()
+                + "，调整后总额=" + (salary.getTotalAmount() == null
+                        ? adjustAmount.toPlainString()
+                        : salary.getTotalAmount().add(adjustAmount).toPlainString())
+                + "，原因=" + reason
+                + (salaryStatus == 3 ? "；已发放薪资追加调整，需线下补付或扣回差额" : "")
+                + "，薪资id=" + salaryId + "）", "TEACHER_SALARY", salaryId);
+
+        // INC-98（收尾）：已发放薪资的更正通道打通后，教师本人必须被显式告知。
+        // 调整直接改变工资数额，若只留在管理端列表里，教师要么不知道少发/多发了，
+        // 要么在下次发薪时才发现对不上，争议成本远高于一条通知。
+        notifySalaryAdjustment(salary, adjustAmount, reason, salaryStatus);
         return adj;
+    }
+
+    /** INC-98：薪资调整的教师侧通知（可选依赖，单测未装配时静默跳过）。 */
+    private void notifySalaryAdjustment(TeacherSalary salary, BigDecimal adjustAmount,
+                                        String reason, int salaryStatus) {
+        if (notificationService == null || salary == null || salary.getTeacherId() == null) {
+            return;
+        }
+        try {
+            String amountText = adjustAmount.toPlainString();
+            boolean add = adjustAmount.compareTo(BigDecimal.ZERO) > 0;
+            com.pzhu.eduadmin.modules.notification.entity.Notification n =
+                    new com.pzhu.eduadmin.modules.notification.entity.Notification();
+            n.setType("SALARY_ADJUSTED");
+            n.setTitle("薪资调整通知");
+            n.setContent(salary.getSalaryMonth() + " 的薪资已" + (add ? "增加" : "扣减")
+                    + " " + amountText + " 元（" + reason + "）"
+                    + (salaryStatus == 3 ? "。该月薪资此前已发放，差额将另行补付或扣回。" : "")
+                    + "如有疑问请联系教务。");
+            n.setRelatedId(salary.getId());
+            notificationService.sendOnce(salary.getTeacherId(), n,
+                    "SALARY_ADJUST:" + salary.getId() + ":" + amountText + ":"
+                            + java.time.LocalDateTime.now().withNano(0));
+        } catch (Exception e) {
+            log.warn("薪资调整通知发送失败, salaryId={}", salary.getId(), e);
+        }
     }
 
     @Override
