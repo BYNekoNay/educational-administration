@@ -223,6 +223,11 @@ public class ExamController {
                     result.fail(signupId, "仅已考试(2)的报名可批量发证，请先录入成绩");
                     continue;
                 }
+                // V43：已被撤销的证书（certificateStatus=2）不可通过批量发证静默复活原证书编号
+                if (Integer.valueOf(2).equals(existing.getCertificateStatus())) {
+                    result.fail(signupId, "该证书已撤销作废，不能批量重新发证；如需重发请单独更换新证书编号");
+                    continue;
+                }
                 String certificateNo = existing.getCertificateNo() != null
                         && !existing.getCertificateNo().isBlank()
                         ? existing.getCertificateNo() : "CERT" + datePart + "-" + signupId;

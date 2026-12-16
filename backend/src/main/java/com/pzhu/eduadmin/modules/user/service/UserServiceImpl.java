@@ -174,6 +174,12 @@ public class UserServiceImpl implements UserService {
                     throw new BusinessException(400, "不能变更最后一个超级管理员的角色");
                 }
             }
+            // V43：教师角色被改为非教师前必须过交接守卫，避免名下班级/待上课次无主
+            if ("TEACHER".equals(user.getRoleCode())
+                    && !"TEACHER".equals(request.getRoleCode())
+                    && teacherAdminService != null) {
+                teacherAdminService.assertHandoverClean(id, "变更该教师角色");
+            }
             user.setRoleCode(request.getRoleCode());
             roleChanged = true;
         }

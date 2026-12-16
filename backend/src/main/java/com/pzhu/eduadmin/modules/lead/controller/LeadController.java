@@ -26,6 +26,23 @@ import java.util.Map;
 public class LeadController {
 
     private final LeadService leadService;
+    private final com.pzhu.eduadmin.modules.user.mapper.UserMapper userMapper;
+
+    /** V43：转正时按手机号查询匹配的家长账号候选（多家长共用手机号需显式选择 parentUserId）。 */
+    @GetMapping("/parent-candidates")
+    public Result<List<com.pzhu.eduadmin.modules.user.entity.User>> parentCandidates(
+            @RequestParam(required = false) String phone) {
+        if (phone == null || phone.isBlank()) {
+            return Result.success(List.of());
+        }
+        List<com.pzhu.eduadmin.modules.user.entity.User> list = userMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.pzhu.eduadmin.modules.user.entity.User>()
+                        .eq(com.pzhu.eduadmin.modules.user.entity.User::getPhone, phone.trim())
+                        .eq(com.pzhu.eduadmin.modules.user.entity.User::getRoleCode, "PARENT")
+                        .orderByAsc(com.pzhu.eduadmin.modules.user.entity.User::getId));
+        list.forEach(u -> u.setPassword(null));
+        return Result.success(list);
+    }
 
     @GetMapping
     public Result<PageResult<LeadInfo>> page(PageQuery query,

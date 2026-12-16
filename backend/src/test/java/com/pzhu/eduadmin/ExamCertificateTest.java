@@ -66,6 +66,10 @@ class ExamCertificateTest {
         s.setExamId(10L);
         s.setStudentId(5L);
         s.setStatus(status);
+        // V43：已考试/已发证记录必须有及格成绩，否则无法发证
+        if (status != null && status >= 2) {
+            s.setScore(new java.math.BigDecimal("85"));
+        }
         return s;
     }
 

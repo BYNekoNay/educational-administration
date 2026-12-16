@@ -154,11 +154,13 @@ public class RiskWarningServiceImpl implements RiskWarningService {
             }
         }
 
-        // 课次（覆盖 lookback 窗口）
+        // 课次（覆盖 lookback 窗口，且只统计今天及以前的课次）：
+        // 未来排课会把还没开课的新班/新报名学员立即判定为「近期有排课但从未到课」→ F1=70 高危误报
         List<ScheduleLesson> lessons = scheduleLessonMapper.selectList(
                 new LambdaQueryWrapper<ScheduleLesson>()
                         .in(ScheduleLesson::getClassId, effectiveClassIds)
                         .ge(ScheduleLesson::getLessonDate, lookbackStart)
+                        .le(ScheduleLesson::getLessonDate, LocalDate.now())
                         .in(ScheduleLesson::getStatus, 1, 2));
         Map<Long, List<ScheduleLesson>> lessonsByClass = lessons.stream()
                 .filter(l -> l.getClassId() != null)
@@ -197,11 +199,27 @@ public class RiskWarningServiceImpl implements RiskWarningService {
         // 跟进状态
         Map<Long, StudentRiskFollowup> followupByStudent = followupMapper.selectList(new LambdaQueryWrapper<>())
                 .stream().collect(Collectors.toMap(StudentRiskFollowup::getStudentId, Function.identity(), (a, b) -> a));
+        // V43：最近一次跟进日志（含风险快照与 nextFollowUpAt），用于判断已跟进风险是否复发/升级/到期需重开
+        Map<Long, StudentRiskFollowupLog> lastFollowupLogByStudent = new HashMap<>();
+        if (!followupByStudent.isEmpty() && followupLogMapper != null) {
+            List<StudentRiskFollowupLog> logs = followupLogMapper.selectList(new LambdaQueryWrapper<StudentRiskFollowupLog>()
+                    .in(StudentRiskFollowupLog::getStudentId, followupByStudent.keySet())
+                    .orderByDesc(StudentRiskFollowupLog::getCreateTime)
+                    .orderByDesc(StudentRiskFollowupLog::getId));
+            if (logs != null) {
+                for (StudentRiskFollowupLog l : logs) {
+                    if (l.getStudentId() != null) {
+                        lastFollowupLogByStudent.putIfAbsent(l.getStudentId(), l);
+                    }
+                }
+            }
+        }
 
         List<RiskStudentVO> rows = new ArrayList<>();
         for (ClassStudent cs : candidates) {
             RiskStudentVO vo = buildRow(cs, classMap, studentMap, courseNameMap,
-                    lessonsByClass, eventsByStudentClass, accountsByStudent, followupByStudent);
+                    lessonsByClass, eventsByStudentClass, accountsByStudent, followupByStudent,
+                    lastFollowupLogByStudent);
             if (vo == null) {
                 continue;
             }
@@ -228,6 +246,19 @@ public class RiskWarningServiceImpl implements RiskWarningService {
                                    Map<Long, Map<Long, List<AttendEvent>>> eventsByStudentClass,
                                    Map<Long, List<LessonAccount>> accountsByStudent,
                                    Map<Long, StudentRiskFollowup> followupByStudent) {
+        return buildRow(cs, classMap, studentMap, courseNameMap, lessonsByClass, eventsByStudentClass,
+                accountsByStudent, followupByStudent, Collections.emptyMap());
+    }
+
+    private RiskStudentVO buildRow(ClassStudent cs,
+                                   Map<Long, ClassGroup> classMap,
+                                   Map<Long, Student> studentMap,
+                                   Map<Long, String> courseNameMap,
+                                   Map<Long, List<ScheduleLesson>> lessonsByClass,
+                                   Map<Long, Map<Long, List<AttendEvent>>> eventsByStudentClass,
+                                   Map<Long, List<LessonAccount>> accountsByStudent,
+                                   Map<Long, StudentRiskFollowup> followupByStudent,
+                                   Map<Long, StudentRiskFollowupLog> lastFollowupLogByStudent) {
         LocalDate today = LocalDate.now();
         ClassGroup cg = classMap.get(cs.getClassId());
         Student st = studentMap.get(cs.getStudentId());
@@ -294,9 +325,11 @@ public class RiskWarningServiceImpl implements RiskWarningService {
             }
         }
 
-        // 账户快照
+        // 账户快照：只看本班对应课程的课时账户。
+        // 传入学员全部课程账户时，已结课/过期旧课的 0 余额会把正常在读的新课拖成高危（跨课程串算）
         List<RiskStudentFacts.AccountSnapshot> accountSnapshots = accountsByStudent
                 .getOrDefault(cs.getStudentId(), Collections.emptyList()).stream()
+                .filter(a -> Objects.equals(cg.getCourseId(), a.getCourseId()))
                 .map(a -> RiskStudentFacts.AccountSnapshot.builder()
                         .remainingLessons(a.getRemainingLessons())
                         .totalLessons(a.getTotalLessons())
@@ -345,9 +378,40 @@ public class RiskWarningServiceImpl implements RiskWarningService {
         vo.setSuggestedAction(result.getSuggestedAction());
 
         StudentRiskFollowup fu = followupByStudent.get(st.getId());
-        vo.setFollowUpStatus(fu != null && fu.getStatus() != null ? fu.getStatus() : StudentRiskFollowup.STATUS_PENDING);
+        int followUpStatus = fu != null && fu.getStatus() != null ? fu.getStatus() : StudentRiskFollowup.STATUS_PENDING;
+        if (followUpStatus == StudentRiskFollowup.STATUS_FOLLOWED
+                && shouldReopenFollowup(vo, lastFollowupLogByStudent.get(st.getId()), LocalDateTime.now())) {
+            // 已跟进后风险回升/升级或计划跟进时间到期，自动重开为待跟进
+            followUpStatus = StudentRiskFollowup.STATUS_PENDING;
+        }
+        vo.setFollowUpStatus(followUpStatus);
         vo.setFollowUpRemark(fu != null ? fu.getRemark() : null);
         return vo;
+    }
+
+    /** V43：已跟进风险在升级、复发（分数上升）或 nextFollowUpAt 到期后应重开为待跟进。 */
+    private boolean shouldReopenFollowup(RiskStudentVO vo, StudentRiskFollowupLog lastLog, LocalDateTime now) {
+        if (lastLog == null) {
+            return false;
+        }
+        if (lastLog.getNextFollowUpAt() != null && !lastLog.getNextFollowUpAt().isAfter(now)) {
+            return true;
+        }
+        int currentRank = riskLevelRank(vo.getRiskLevel());
+        int snapshotRank = riskLevelRank(lastLog.getRiskLevel());
+        if (currentRank > snapshotRank) {
+            return true;
+        }
+        return vo.getRiskScore() != null && lastLog.getRiskScore() != null
+                && vo.getRiskScore() > lastLog.getRiskScore();
+    }
+
+    private int riskLevelRank(String level) {
+        if (level == null) return 0;
+        if (RiskScoreResult.LEVEL_HIGH.equalsIgnoreCase(level)) return 3;
+        if (RiskScoreResult.LEVEL_MEDIUM.equalsIgnoreCase(level)) return 2;
+        if (RiskScoreResult.LEVEL_LOW.equalsIgnoreCase(level)) return 1;
+        return 0;
     }
 
     @Override
@@ -529,6 +593,7 @@ public class RiskWarningServiceImpl implements RiskWarningService {
 
             List<RiskStudentFacts.AccountSnapshot> accountSnapshots = accountsByStudent
                     .getOrDefault(cs.getStudentId(), Collections.emptyList()).stream()
+                    .filter(a -> cg != null && Objects.equals(cg.getCourseId(), a.getCourseId()))
                     .map(a -> RiskStudentFacts.AccountSnapshot.builder()
                             .remainingLessons(a.getRemainingLessons())
                             .totalLessons(a.getTotalLessons())

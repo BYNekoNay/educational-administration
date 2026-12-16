@@ -174,6 +174,8 @@ class LeaveRequestServiceMockTest {
         LeaveRequest lr = new LeaveRequest();
         lr.setId(1L);
         lr.setStudentId(10L);
+        // V43：按学员查询需校验家长绑定关系
+        when(parentStudentMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(1L);
         when(leaveRequestMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(lr));
         when(studentMapper.selectNamesByIdsIncludeDeleted(anySet()))
                 .thenReturn(List.of(Map.of("id", 10L, "name", "张三")));

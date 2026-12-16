@@ -272,6 +272,11 @@ public class ExamServiceImpl implements ExamService {
         if (existing == null) {
             throw new BusinessException(404, "报名记录不存在");
         }
+        // V43：已发证（status=3）的记录禁止直接改成绩/状态，避免证书与成绩不一致；更正须先撤销发证
+        if (Integer.valueOf(3).equals(existing.getStatus())
+                || Integer.valueOf(1).equals(existing.getCertificateStatus())) {
+            throw new BusinessException(409, "该报名已发证，不能直接修改成绩或状态；如需更正请先撤销发证");
+        }
         // 有效状态变更: 1→2(已考试) 仅此一种；禁止普通编辑直接置 3(已发证)——发证必须走
         // 专用端点 PUT /signups/{id}/certificate（校验证书要素、记录发证时间并通知家长）。
         // 终态(2/3)不可再变更状态。null-safe 比较，防止 null 自动拆箱 NPE
@@ -467,6 +472,20 @@ public class ExamServiceImpl implements ExamService {
         Integer current = existing.getStatus();
         if (current == null || (current != 2 && current != 3)) {
             throw new BusinessException(409, "该报名尚未录入考试成绩，不能发证（请先在报名列表录入成绩）");
+        }
+        // V43：无成绩或不及格不能发证（及格线 60 分）
+        if (existing.getScore() == null) {
+            throw new BusinessException(409, "该报名尚未录入考试成绩，不能发证");
+        }
+        if (existing.getScore().compareTo(java.math.BigDecimal.valueOf(60)) < 0) {
+            throw new BusinessException(409, "考试成绩不及格（低于60分），不能颁发证书");
+        }
+        // V43：已撤销的证书编号不得静默复活
+        if (hasNo && Integer.valueOf(2).equals(existing.getCertificateStatus())) {
+            String normalizedForCheck = certificateNo.trim();
+            if (normalizedForCheck.equals(existing.getCertificateNo())) {
+                throw new BusinessException(409, "该证书编号已撤销作废，重新发证请更换新编号");
+            }
         }
         // INC-80：发证也必须落在考试日期尚未过期的项目上（补录开关打开时放行并留痕）
         assertResultOpen(examLevelMapper.selectById(existing.getExamId()), "颁发证书");

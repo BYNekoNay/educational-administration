@@ -131,8 +131,9 @@ class GrowthReportServiceTest {
 
         when(attendanceMapper.selectList(any())).thenReturn(List.of(
                 attendance(10L, 1), attendance(11L, 2), attendance(12L, 4)));
+        // V43：纳入 source_type=3 回冲（正值）后按净额统计消课：1.0 + 1.5 - 0.5 = 2.0
         when(lessonFlowMapper.selectList(any())).thenReturn(List.of(
-                flow("-1.0"), flow("-1.5")));
+                flow("-1.0"), flow("-1.5"), flow("0.5")));
         when(examSignupMapper.selectCount(any())).thenReturn(1L);
         when(learningRecordMapper.selectList(any())).thenReturn(List.of(
                 record("色彩感强"), record("控笔进步")));
@@ -172,19 +173,21 @@ class GrowthReportServiceTest {
         assertThat(attendance.get("total")).isEqualTo(3);
         assertThat(attendance.get("present")).isEqualTo(2);
         assertThat(attendance.get("rate")).isEqualTo(0.67);
-        assertThat(stats.get("lessonConsumed")).isEqualTo(2.5);
+        // V43：消课净额（含回冲）1.0 + 1.5 - 0.5 = 2.0
+        assertThat(stats.get("lessonConsumed")).isEqualTo(2.0);
         assertThat(stats.get("certificateCount")).isEqualTo(1);
         List<String> tags = objectMapper.convertValue(stats.get("growthTags"),
                 new TypeReference<List<String>>() { });
         assertThat(tags).containsExactly("色彩感强", "控笔进步");
 
         Map<String, Object> homework = castMap(stats.get("homework"));
+        // V43：中文等级「优秀」纳入折算（90 + 82 + 95）/ 3 = 89.0，不再计入 otherCount
         assertThat(homework.get("numericCount")).isEqualTo(3);
-        assertThat(homework.get("gradeCount")).isEqualTo(2);
-        assertThat(homework.get("otherCount")).isEqualTo(1);
+        assertThat(homework.get("gradeCount")).isEqualTo(3);
+        assertThat(homework.get("otherCount")).isEqualTo(0);
         assertThat(homework.get("ungradedCount")).isEqualTo(1);
         assertThat(homework.get("numericAvg")).isEqualTo(91.7);
-        assertThat(homework.get("gradeAvg")).isEqualTo(86.0);
+        assertThat(homework.get("gradeAvg")).isEqualTo(89.0);
         assertThat(homework.get("gradeNote")).isEqualTo("等级折算，仅供参考");
         List<?> trend = (List<?>) homework.get("trend");
         assertThat(trend).hasSize(3);

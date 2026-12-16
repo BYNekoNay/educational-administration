@@ -457,6 +457,10 @@ public class AttendanceServiceImpl implements AttendanceService {
                         .eq(Attendance::getLessonId, attendance.getLessonId())
                         .eq(Attendance::getStudentId, attendance.getStudentId()));
         boolean makeupInsertion = existing == null && hasCompletedMakeup(attendance.getStudentId(), lesson.getId());
+        // 已在库的补课到课考勤（备注以「补课到课」开头）：后续任何改判都必须继续免扣，
+        // 不能因为本次提交覆盖了备注就在下一次改判时丢掉免扣标记、误扣正常课时
+        boolean makeupAttendance = existing != null && existing.getRemark() != null
+                && existing.getRemark().startsWith("补课到课");
         if (existing == null && !makeupInsertion) {
             com.pzhu.eduadmin.common.ClassMembership.assertInClass(classStudentMapper,
                     attendance.getStudentId(), lesson.getClassId(), "该学员未在此班级报名，无法考勤");
@@ -480,24 +484,27 @@ public class AttendanceServiceImpl implements AttendanceService {
         int deductPeriods = lesson.getPeriodCount() != null && lesson.getPeriodCount() > 0
                 ? lesson.getPeriodCount() : 1;
         boolean noDeduction = makeupInsertion
-                || (existing != null && existing.getRemark() != null
-                    && existing.getRemark().startsWith("补课到课")
-                    && (attendance.getStatus() == 1 || attendance.getStatus() == 2));
+                || (makeupAttendance && (attendance.getStatus() == 1 || attendance.getStatus() == 2));
         attendance.setDeductLessons(
                 (attendance.getStatus() == 1 || attendance.getStatus() == 2) && !noDeduction
                         ? BigDecimal.valueOf(deductPeriods) : BigDecimal.ZERO);
 
         if (existing != null) {
-            // 保护请假记录：已有请假审批（status=3, deductLessons=0），不允许覆盖为到课/迟到
+            // 保护请假记录：存在已通过的请假审批（status=3, deductLessons=0）时，不允许覆盖为到课/迟到。
+            // 但老师手工点名的请假（没有已通过请假单可撤销）不能一律锁死，否则该学员永远无法改判到课；
+            // 只有确实挂着已通过请假单时才 409，引导先撤销请假审批。
             if (existing.getStatus() == 3 && BigDecimal.ZERO.compareTo(
                     existing.getDeductLessons() != null ? existing.getDeductLessons() : BigDecimal.ZERO) == 0
-                    && (attendance.getStatus() == 1 || attendance.getStatus() == 2)) {
+                    && (attendance.getStatus() == 1 || attendance.getStatus() == 2)
+                    && (hasApprovedLeave(attendance.getStudentId(), lesson)
+                            || isApprovedLeaveRemark(existing.getRemark()))) {
                 throw new BusinessException(409, "该学员已通过请假审批，不可覆盖为到课/迟到；请先撤销请假审批");
             }
             // INC-33：已批准请假也不能被改成「缺勤」——缺勤会进到课率分母/欠费口径，
             // 等于绕过审批把合法请假变成旷课。必须先在请假管理里撤销审批再重记。
             if (existing.getStatus() == 3 && Integer.valueOf(4).equals(attendance.getStatus())
-                    && hasApprovedLeave(attendance.getStudentId(), lesson)) {
+                    && (hasApprovedLeave(attendance.getStudentId(), lesson)
+                            || isApprovedLeaveRemark(existing.getRemark()))) {
                 throw new BusinessException(409, "该学员已通过请假审批，不可覆盖为缺勤；请先撤销请假审批");
             }
             Integer oldStatus = existing.getStatus();
@@ -506,7 +513,11 @@ public class AttendanceServiceImpl implements AttendanceService {
             existing.setStatus(attendance.getStatus());
             existing.setDeductLessons(attendance.getDeductLessons());
             if (attendance.getCheckTime() != null) existing.setCheckTime(attendance.getCheckTime());
-            if (attendance.getRemark() != null) existing.setRemark(attendance.getRemark());
+            if (attendance.getRemark() != null) {
+                // 补课到课考勤改判时保留原备注中的「补课到课」标记，避免下次再改判时被误扣正常课时
+                existing.setRemark(makeupAttendance && !attendance.getRemark().startsWith("补课到课")
+                        ? existing.getRemark() : attendance.getRemark());
+            }
             attendanceMapper.updateById(existing);
             attendance.setId(existing.getId());
             // 考勤改判可能影响已确认/已发放的教师薪资月份 → 提示财务待复核
@@ -537,24 +548,37 @@ public class AttendanceServiceImpl implements AttendanceService {
                     throw new BusinessException(409, "考勤记录冲突，请重试");
                 }
                 // 并发分支同样需要请假保护——若并发请假审批已写入请假考勤(status=3, deduct=0)，
-                // 不可覆盖为到课/迟到，否则已批准请假被静默取消且会扣课时（绕过业务规则）
-                if (Integer.valueOf(3).equals(conflicted.getStatus())
-                        && BigDecimal.ZERO.compareTo(conflicted.getDeductLessons() != null ? conflicted.getDeductLessons() : BigDecimal.ZERO) == 0
-                        && (attendance.getStatus() == 1 || attendance.getStatus() == 2)) {
-                    throw new BusinessException(409, "该学员已通过请假审批，不可覆盖为到课/迟到；请先撤销请假审批");
-                }
+            // 不可覆盖为到课/迟到，否则已批准请假被静默取消且会扣课时（绕过业务规则）；
+            // 同样仅限确有已通过请假单，老师手工点的请假允许改判
+            if (Integer.valueOf(3).equals(conflicted.getStatus())
+                    && BigDecimal.ZERO.compareTo(conflicted.getDeductLessons() != null ? conflicted.getDeductLessons() : BigDecimal.ZERO) == 0
+                    && (attendance.getStatus() == 1 || attendance.getStatus() == 2)
+                    && (hasApprovedLeave(attendance.getStudentId(), lesson)
+                            || isApprovedLeaveRemark(conflicted.getRemark()))) {
+                throw new BusinessException(409, "该学员已通过请假审批，不可覆盖为到课/迟到；请先撤销请假审批");
+            }
                 // INC-33：并发分支同样禁止把已批请假改成缺勤
                 if (Integer.valueOf(3).equals(conflicted.getStatus())
                         && Integer.valueOf(4).equals(attendance.getStatus())
-                        && hasApprovedLeave(attendance.getStudentId(), lesson)) {
+                        && (hasApprovedLeave(attendance.getStudentId(), lesson)
+                            || isApprovedLeaveRemark(conflicted.getRemark()))) {
                     throw new BusinessException(409, "该学员已通过请假审批，不可覆盖为缺勤；请先撤销请假审批");
                 }
                 reverseDeduct(conflicted, "考勤改判为" + attendanceStatusLabel(attendance.getStatus()));
                 oldStatusForNotify = conflicted.getStatus();
+                boolean conflictedMakeup = conflicted.getRemark() != null
+                        && conflicted.getRemark().startsWith("补课到课");
+                if (conflictedMakeup && (attendance.getStatus() == 1 || attendance.getStatus() == 2)) {
+                    // 并发撞到的是补课到课考勤：继续保持免扣，避免覆盖备注后误扣正常课时
+                    attendance.setDeductLessons(BigDecimal.ZERO);
+                }
                 conflicted.setStatus(attendance.getStatus());
                 conflicted.setDeductLessons(attendance.getDeductLessons());
                 if (attendance.getCheckTime() != null) conflicted.setCheckTime(attendance.getCheckTime());
-                if (attendance.getRemark() != null) conflicted.setRemark(attendance.getRemark());
+                if (attendance.getRemark() != null) {
+                    conflicted.setRemark(conflictedMakeup && !attendance.getRemark().startsWith("补课到课")
+                            ? conflicted.getRemark() : attendance.getRemark());
+                }
                 attendanceMapper.updateById(conflicted);
                 attendance.setId(conflicted.getId());
                 // INC-82：并发转为更新的分支同样要给出薪资复核提示，口径与正常改判一致
@@ -855,6 +879,11 @@ public class AttendanceServiceImpl implements AttendanceService {
      * 该学员在该课次上是否存在「已通过」的请假（INC-33）。
      * 优先按 scheduleId 精确匹配，历史无 scheduleId 的请假退回按日期匹配。
      */
+    /** 请假审批生成的考勤备注以「请假审批…」开头。 */
+    private boolean isApprovedLeaveRemark(String remark) {
+        return remark != null && remark.startsWith("请假审批");
+    }
+
     private boolean hasApprovedLeave(Long studentId, ScheduleLesson lesson) {
         if (studentId == null || lesson == null) {
             return false;

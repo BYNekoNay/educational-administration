@@ -83,6 +83,10 @@ public class StudentServiceImpl implements StudentService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.pzhu.eduadmin.modules.attendance.mapper.LeaveRequestMapper leaveRequestMapper;
 
+    /** V43：解绑家长时同步失效该家长对该学员的课表分享链接（可选依赖，单测为 null 时跳过）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.evaluation.mapper.ScheduleShareMapper scheduleShareMapper;
+
     private static final Map<String, SFunction<Student, ?>> STUDENT_SORT_MAP = Map.of(
             "id", Student::getId,
             "name", Student::getName,
@@ -575,6 +579,20 @@ public class StudentServiceImpl implements StudentService {
         int rows = parentStudentMapper.physicalDelete(studentId, parentUserId);
         if (rows == 0) {
             throw new BusinessException(404, "未找到该家长的绑定关系");
+        }
+        // V43：解绑后立即失效该家长对本学员的课表分享链接，避免公开链接继续泄露课表
+        if (scheduleShareMapper != null) {
+            try {
+                scheduleShareMapper.update(null,
+                        new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<
+                                com.pzhu.eduadmin.modules.evaluation.entity.ScheduleShare>()
+                                .eq(com.pzhu.eduadmin.modules.evaluation.entity.ScheduleShare::getParentUserId, parentUserId)
+                                .eq(com.pzhu.eduadmin.modules.evaluation.entity.ScheduleShare::getStudentId, studentId)
+                                .eq(com.pzhu.eduadmin.modules.evaluation.entity.ScheduleShare::getStatus, 1)
+                                .set(com.pzhu.eduadmin.modules.evaluation.entity.ScheduleShare::getStatus, 0));
+            } catch (Exception e) {
+                LOGGER.warn("解绑家长失效课表分享链接失败: studentId={}, parentUserId={}", studentId, parentUserId, e);
+            }
         }
         // 日志记录失败不应影响解绑业务操作
         try {
@@ -1162,15 +1180,27 @@ public class StudentServiceImpl implements StudentService {
     @Transactional(rollbackFor = Exception.class)
     @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public StudentStatusLog transferClass(Long studentId, TransferRequest request, Long operatorId) {
+        // V43：未显式传原班级时自动推断当前在读班级并写入异动日志，避免 fromClassId=null 无法追溯
+        Long resolvedFromClassId = request.getFromClassId();
+        if (resolvedFromClassId == null) {
+            List<ClassStudent> activeClasses = classStudentMapper.selectList(
+                    new LambdaQueryWrapper<ClassStudent>()
+                            .eq(ClassStudent::getStudentId, studentId)
+                            .eq(ClassStudent::getStatus, 1)
+                            .orderByDesc(ClassStudent::getId));
+            if (activeClasses != null && !activeClasses.isEmpty()) {
+                resolvedFromClassId = activeClasses.get(0).getClassId();
+            }
+        }
         // 复用既有转班全量校验与落库（同课程/开班/容量/唯一键恢复/报名 classId 同步）
-        transferStudent(studentId, request.getToClassId(), request.getFromClassId());
+        transferStudent(studentId, request.getToClassId(), resolvedFromClassId);
         Student student = studentMapper.selectById(studentId);
         StudentStatusLog log = new StudentStatusLog();
         log.setStudentId(studentId);
         log.setChangeType(3);
         log.setFromStatus(student != null ? student.getStatus() : null);
         log.setToStatus(student != null ? student.getStatus() : null);
-        log.setFromClassId(request.getFromClassId());
+        log.setFromClassId(resolvedFromClassId);
         log.setToClassId(request.getToClassId());
         log.setReason(request.getReason());
         log.setOperatorId(operatorId);

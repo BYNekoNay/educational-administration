@@ -145,9 +145,13 @@ public class FinanceController {
         } catch (NumberFormatException e) {
             throw new BusinessException(400, "退费金额格式不正确");
         }
-        // 审核通过时退费金额必须大于0，防止零元退费与"未提供"不可区分
-        if (status == 2 && refundAmount.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new BusinessException(400, "审核通过时退费金额必须大于0");
+        // V43：纯赠送课时报名可退金额为 0，允许显式传入 refundAmount=0 通过审核；
+        // 但仍拒绝负数或未提供金额字段（防止把「漏填」当成 0 元退费）
+        if (status == 2 && refundAmount.compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessException(400, "退费金额不能为负数");
+        }
+        if (status == 2 && refundAmount.compareTo(BigDecimal.ZERO) == 0 && !body.containsKey("refundAmount")) {
+            throw new BusinessException(400, "审核通过时必须指定退费金额（纯赠送课时退费可填 0）");
         }
         // 审核备注：驳回时必填（审计事件，接口层强制，不再依赖前端），通过时选填；统一截断到列宽 255
         String remark = body.get("remark") != null ? body.get("remark").toString().trim() : null;

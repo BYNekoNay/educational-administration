@@ -514,6 +514,30 @@ public class EnrollmentServiceImpl implements EnrollmentService {
                     .set(ClassStudent::getLeaveTime, LocalDateTime.now()));
         }
         if (deleted) {
+            // V43：删除报名时同步终止该报名下未终止的合同，避免报名已删除而合同仍生效
+            try {
+                List<EnrollmentContract> contracts = contractMapper.selectList(
+                        new LambdaQueryWrapper<EnrollmentContract>()
+                                .eq(EnrollmentContract::getEnrollmentId, id)
+                                .ne(EnrollmentContract::getStatus, 4));
+                for (EnrollmentContract contract : contracts) {
+                    String suffix = "报名记录已删除，合同自动终止";
+                    int rows = contractMapper.update(null, new LambdaUpdateWrapper<EnrollmentContract>()
+                            .eq(EnrollmentContract::getId, contract.getId())
+                            .ne(EnrollmentContract::getStatus, 4)
+                            .set(EnrollmentContract::getStatus, 4)
+                            .set(EnrollmentContract::getRemark,
+                                    contract.getRemark() == null || contract.getRemark().isBlank()
+                                            ? suffix : contract.getRemark() + "；" + suffix));
+                    if (rows > 0) {
+                        operationLogService.log("报名合同", "删除报名自动终止合同（合同ID="
+                                + contract.getId() + "，报名ID=" + id + "）",
+                                "ENROLLMENT_CONTRACT", contract.getId());
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("删除报名终止合同失败: enrollmentId={}, {}", id, e.getMessage());
+            }
             try {
                 operationLogService.log("报名管理", "删除报名记录（学员=" + nameResolver.getStudentName(enrollment.getStudentId())
                         + "，id=" + id + "）");
@@ -536,6 +560,9 @@ public class EnrollmentServiceImpl implements EnrollmentService {
 
     @Override
     public Page<Enrollment> pageByParentUserId(Long parentUserId, Long studentId, int pageNum, int pageSize) {
+        if (studentId != null) {
+            assertParentBound(parentUserId, studentId);
+        }
         LambdaQueryWrapper<Enrollment> wrapper = new LambdaQueryWrapper<Enrollment>()
                 .eq(Enrollment::getParentUserId, parentUserId)
                 .orderByDesc(Enrollment::getCreateTime);
@@ -545,6 +572,19 @@ public class EnrollmentServiceImpl implements EnrollmentService {
         Page<Enrollment> page = enrollmentMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
         populateNames(page.getRecords());
         return page;
+    }
+
+    /** V43：解绑后的家长不能再查看/撤回该学员的报名单。 */
+    private void assertParentBound(Long parentUserId, Long studentId) {
+        if (parentUserId == null || studentId == null || parentStudentMapper == null) {
+            return;
+        }
+        Long bound = parentStudentMapper.selectCount(new LambdaQueryWrapper<ParentStudent>()
+                .eq(ParentStudent::getParentUserId, parentUserId)
+                .eq(ParentStudent::getStudentId, studentId));
+        if (bound == null || bound == 0) {
+            throw new BusinessException(403, "您已与该学员解绑，无权访问或操作该学员的报名");
+        }
     }
 
     @Override
@@ -765,6 +805,7 @@ public class EnrollmentServiceImpl implements EnrollmentService {
         if (!Objects.equals(enrollment.getParentUserId(), parentUserId)) {
             throw new BusinessException(403, "无权撤回他人的报名申请");
         }
+        assertParentBound(parentUserId, enrollment.getStudentId());
         if (Integer.valueOf(7).equals(enrollment.getStatus())) {
             return enrollment; // 幂等：已撤回直接返回
         }

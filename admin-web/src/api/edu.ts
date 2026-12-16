@@ -126,9 +126,13 @@ export const leadApi = {
   addFollowUp: (id: number, data: { followMethod: number; content: string; nextFollowUpAt?: string }) =>
     request.post<LeadFollowUpItem>(`/edu/leads/${id}/follow-ups`, data),
   /** 一键转正：创建正式学员（可选同步待审核报名） */
-  convert: (id: number, data: { createEnrollment?: boolean; classId?: number }) =>
+  convert: (id: number, data: { createEnrollment?: boolean; classId?: number; parentUserId?: number }) =>
     request.post<{ leadId: number; studentId: number; enrollmentId: number | null }>(
       `/edu/leads/${id}/convert`, data),
+  /** 转正时按手机号查询已有家长账号候选（多家长共用手机号需指定 parentUserId） */
+  parentCandidates: (phone: string) =>
+    request.get<Array<{ id: number; username: string; realName?: string; phone?: string }>>(
+      '/edu/leads/parent-candidates', { params: { phone } }),
 }
 
 /** 试听预约（V19） */

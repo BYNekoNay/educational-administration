@@ -43,6 +43,10 @@ public class ReminderService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.pzhu.eduadmin.modules.lead.mapper.TrialBookingMapper trialBookingMapper;
 
+    /** V43：到期提醒需排除已退班/停课学员（可选依赖，纯单测环境为 null 时跳过学员状态过滤）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.student.mapper.StudentMapper studentMapper;
+
     @Scheduled(cron = "0 */10 * * * ?", zone = "Asia/Shanghai")
     public void sendLessonReminders() {
         try {
@@ -91,13 +95,10 @@ public class ReminderService {
             int expiryWarningDays = sysConfigService.getInt("reminder.expiry_warning_days", 7);
             BigDecimal lowLessonThreshold = sysConfigService.getDecimal(
                     "reminder.low_lesson_threshold", new BigDecimal("3"));
-            // 条件: 剩余课时>=0 且 ((有到期日且 7 天内到期或已过期) 或 剩余课时<=阈值)。
-            // 阈值包含 0：课时耗尽后仍需提醒续费（此前 >0 会漏掉刚好扣完的账户）。
-            // 去掉 expireDate>=today 下限，否则已过期但剩余课时>3 的账户两个分支都不命中，
-            // 与 M30「已过期但有剩余课时仍需通知家长」的意图矛盾。
+            // V43：排除 0 余额账户（已由低余额即时通知覆盖，避免每日无限轰炸）；同时排除已退班/停课学员
             List<LessonAccount> accounts = lessonAccountMapper.selectList(
                     new LambdaQueryWrapper<LessonAccount>()
-                            .ge(LessonAccount::getRemainingLessons, BigDecimal.ZERO)
+                            .gt(LessonAccount::getRemainingLessons, BigDecimal.ZERO)
                             .and(w -> w
                                     .and(inner -> inner
                                             .isNotNull(LessonAccount::getExpireDate)
@@ -105,6 +106,24 @@ public class ReminderService {
                                     .or()
                                     .le(LessonAccount::getRemainingLessons, lowLessonThreshold)
                             ));
+
+            // 仅提醒仍在读（status=1）学员的账户
+            if (studentMapper != null && accounts != null && !accounts.isEmpty()) {
+                Set<Long> studentIds = accounts.stream().map(LessonAccount::getStudentId)
+                        .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+                if (!studentIds.isEmpty()) {
+                    List<com.pzhu.eduadmin.modules.student.entity.Student> students =
+                            studentMapper.selectBatchIds(studentIds);
+                    Set<Long> activeIds = students == null ? Collections.emptySet()
+                            : students.stream()
+                                    .filter(s -> Integer.valueOf(1).equals(s.getStatus()))
+                                    .map(com.pzhu.eduadmin.modules.student.entity.Student::getId)
+                                    .collect(Collectors.toSet());
+                    accounts = accounts.stream()
+                            .filter(a -> activeIds.contains(a.getStudentId()))
+                            .collect(Collectors.toList());
+                }
+            }
 
             for (LessonAccount account : accounts) {
                 try {
@@ -262,9 +281,27 @@ public class ReminderService {
 
     private Set<Long> parentUserIds(Set<Long> studentIds) {
         if (studentIds == null || studentIds.isEmpty()) return Collections.emptySet();
-        return parentStudentMapper.selectList(
+        Set<Long> parentIds = parentStudentMapper.selectList(
                         new LambdaQueryWrapper<ParentStudent>().in(ParentStudent::getStudentId, studentIds))
-                .stream().map(ParentStudent::getParentUserId).collect(Collectors.toSet());
+                .stream().map(ParentStudent::getParentUserId).filter(java.util.Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (parentIds.isEmpty() || userMapper == null) {
+            return parentIds;
+        }
+        // V43：已停用/禁用账号不再外发站内信/短信/微信提醒
+        try {
+            List<User> users = userMapper.selectBatchIds(parentIds);
+            if (users == null) {
+                return parentIds;
+            }
+            return users.stream()
+                    .filter(u -> Integer.valueOf(1).equals(u.getStatus()))
+                    .map(User::getId)
+                    .collect(Collectors.toSet());
+        } catch (Exception e) {
+            log.warn("过滤停用家长账号失败，退回原名单: {}", e.getMessage());
+            return parentIds;
+        }
     }
 
     private void sendOnce(Long userId, String type, String title, String content, Long relatedId) {

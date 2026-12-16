@@ -207,7 +207,8 @@ public class TeacherAdminServiceImpl implements TeacherAdminService {
     public void assertHandoverClean(Long teacherId, String actionText) {
         Long futureLessons = scheduleLessonMapper.selectCount(new LambdaQueryWrapper<ScheduleLesson>()
                 .eq(ScheduleLesson::getTeacherId, teacherId)
-                .in(ScheduleLesson::getStatus, 1, 2)
+                // V43：仅待上课(status=1)才算未交接；当天已上完(status=2)的课次不阻挠当天离职/停用
+                .eq(ScheduleLesson::getStatus, 1)
                 .ge(ScheduleLesson::getLessonDate, LocalDate.now()));
         if (futureLessons != null && futureLessons > 0) {
             throw new BusinessException(409, "该教师还有 " + futureLessons

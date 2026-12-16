@@ -575,6 +575,11 @@ public class ScheduleServiceImpl implements ScheduleService {
                 || !java.util.Objects.equals(before.getClassroomId(), updated.getClassroomId())
                 || !java.util.Objects.equals(before.getClassId(), updated.getClassId());
         if (scheduleChanged) {
+            // V43：课次时间/教室/教师/班级发生变更后，挂在原课次上的待审申请/待补课/已确认试听同步失效
+            if (lessonCompletionService != null) {
+                lessonCompletionService.invalidatePendingRequests(updated, "课次信息已调整");
+                lessonCompletionService.cancelTrialBookingsForLesson(updated, "课次信息已调整");
+            }
             notifyParents(() -> parentNotifyService.notifyLessonUpdated(before, updated));
         }
         return updated;
@@ -585,6 +590,7 @@ public class ScheduleServiceImpl implements ScheduleService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public boolean deleteLesson(Long id) {
         ScheduleLesson lesson = scheduleLessonMapper.selectById(id);
@@ -614,6 +620,11 @@ public class ScheduleServiceImpl implements ScheduleService {
             }
             throw new BusinessException(409,
                     "该课次已有考勤记录（" + lessonAttendances.size() + " 条），删除会丢失考勤与到课率数据。请使用调课或取消功能");
+        }
+        // V43：删课前失效挂在该课次上的待审请假/调课/补课申请与已确认试听预约
+        if (lessonCompletionService != null) {
+            lessonCompletionService.invalidatePendingRequests(lesson, "课次已取消");
+            lessonCompletionService.cancelTrialBookingsForLesson(lesson, "课次已取消");
         }
         boolean deleted = scheduleLessonMapper.deleteById(id) > 0;
         if (deleted) {

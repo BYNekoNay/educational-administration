@@ -403,9 +403,11 @@ const transferSaving = ref(false)
 const transferCandidates = ref<TeachingClassVO[]>([])
 const teachers = ref<TeacherInfo[]>([])
 const transferForm = reactive<{ classId?: number; teacherId?: number }>({})
+// V43：记录本次换师操作的源教师（列表行直接点换师时 detail 为空，不能用 detail.value?.id 排除自己）
+const transferSourceId = ref<number | undefined>(undefined)
 
 const otherTeachers = computed(() =>
-  teachers.value.filter(t => t.id !== detail.value?.id)
+  teachers.value.filter(t => t.id !== transferSourceId.value)
 )
 
 // ---- 离职 ----
@@ -550,6 +552,7 @@ async function ensureTeachersLoaded() {
 }
 
 async function openTransfer(row: TeacherListItem, classId?: number) {
+  transferSourceId.value = row.id
   transferForm.classId = classId
   transferForm.teacherId = undefined
   transferVisible.value = true

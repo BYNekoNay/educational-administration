@@ -182,6 +182,7 @@ class RiskWarningServiceTest {
 
         LessonAccount account = new LessonAccount();
         account.setStudentId(10L);
+        account.setCourseId(100L);
         account.setTotalLessons(new BigDecimal("20"));
         account.setRemainingLessons(new BigDecimal("3"));
         account.setExpireDate(today.plusDays(20));
@@ -263,6 +264,7 @@ class RiskWarningServiceTest {
                 .thenReturn(List.of(attendance(1L, 10L, 1), attendance(2L, 10L, 1), attendance(3L, 10L, 4)));
         LessonAccount account = new LessonAccount();
         account.setStudentId(10L);
+        account.setCourseId(100L);
         account.setTotalLessons(new BigDecimal("20"));
         account.setRemainingLessons(new BigDecimal("3"));
         account.setExpireDate(today.plusDays(5));

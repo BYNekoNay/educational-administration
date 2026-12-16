@@ -228,6 +228,13 @@
         <el-descriptions-item label="意向课程">{{ convertTarget?.courseName || '未设置' }}</el-descriptions-item>
       </el-descriptions>
       <el-form label-width="90px">
+        <el-form-item label="家长账号" v-if="parentCandidates.length > 0">
+          <el-select v-model="convertForm.parentUserId" clearable filterable style="width: 100%"
+            placeholder="该手机号匹配多个家长账号，请选择转正绑定账号">
+            <el-option v-for="p in parentCandidates" :key="p.id"
+              :label="`${p.realName || p.username}（ID:${p.id}）`" :value="p.id" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="同步报名">
           <el-switch v-model="convertForm.createEnrollment" />
           <span style="margin-left: 8px; color: #999; font-size: 12px">创建一条待审核报名（需已设置意向课程）</span>
@@ -251,8 +258,8 @@
         <el-descriptions-item label="期望日期">{{ confirmTarget?.preferredDate || '-' }}</el-descriptions-item>
       </el-descriptions>
       <el-form label-width="90px">
-        <el-form-item label="排课课次">
-          <el-select v-model="confirmScheduleId" clearable filterable style="width: 100%" placeholder="选择确认后的试听课次（可选）">
+        <el-form-item label="排课课次" required>
+          <el-select v-model="confirmScheduleId" filterable style="width: 100%" placeholder="选择确认后的试听课次（必选，仅显示未来待上课次）">
             <el-option v-for="s in scheduleOptions" :key="s.id" :label="scheduleLabel(s)" :value="s.id" />
           </el-select>
         </el-form-item>
@@ -526,14 +533,23 @@ function followMethodTag(m?: number) {
 // 一键转正
 const convertDialogVisible = ref(false), converting = ref(false)
 const convertTarget = ref<LeadInfoItem | null>(null)
-const convertForm = reactive<{ createEnrollment: boolean; classId: number | null }>(
-  { createEnrollment: false, classId: null })
+const convertForm = reactive<{ createEnrollment: boolean; classId: number | null; parentUserId: number | null }>(
+  { createEnrollment: false, classId: null, parentUserId: null })
+const parentCandidates = ref<Array<{ id: number; username: string; realName?: string; phone?: string }>>([])
 const classOptions = ref<ClassGroup[]>([])
 
 function showConvertDialog(row: LeadInfoItem) {
   convertTarget.value = row
   convertForm.createEnrollment = false
   convertForm.classId = null
+  convertForm.parentUserId = null
+  parentCandidates.value = []
+  if (row.parentPhone) {
+    leadApi.parentCandidates(row.parentPhone).then(res => {
+      // 多个同名家长账号时显示选择器，避免后端 409 无法从界面完成转正
+      parentCandidates.value = res.data || []
+    }).catch(() => { parentCandidates.value = [] })
+  }
   if (classOptions.value.length === 0) {
     classApi.list({ pageSize: 100 }).then(res => {
       classOptions.value = res.data.records
@@ -554,6 +570,7 @@ async function handleConvert() {
     const res = await leadApi.convert(target.id, {
       createEnrollment: convertForm.createEnrollment,
       classId: convertForm.classId ?? undefined,
+      parentUserId: convertForm.parentUserId ?? undefined,
     })
     ElMessage.success(
       `转正成功：学员ID ${res.data.studentId}` +
@@ -586,7 +603,8 @@ const trialCourseFilter = ref<number | null>(null)
 const route = useRoute()
 if (route?.query?.tab === 'trial') {
   activeTab.value = 'trial'
-  trialStatusFilter.value = 0
+  trialStatusFilter.value = route.query.status !== undefined && route.query.status !== ''
+    ? Number(route.query.status) : 0
 }
 // 到期回访待办：?tab=leads&followUpDue=1
 if (route?.query?.tab === 'leads') {
@@ -628,22 +646,37 @@ function scheduleLabel(s: ScheduleLesson) {
   return `${s.lessonDate} ${String(s.startTime).slice(0, 5)}-${String(s.endTime).slice(0, 5)}`
 }
 
+function localTodayStr() {
+  const d = new Date()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${d.getFullYear()}-${m}-${day}`
+}
+
 function openConfirmDialog(row: TrialBookingItem) {
   confirmTarget.value = row
   confirmScheduleId.value = null
-  // 拉取该课程未来的待上课次供选择（ScheduleQueryParams 支持 courseId/status）
+  // 拉取该课程未来的待上课次供选择（仅保留今天及以后，避免选到过期课次 409）
   scheduleOptions.value = []
-  scheduleApi.list({ pageNum: 1, pageSize: 50, courseId: row.courseId, status: 1 } as ScheduleQueryParams)
-    .then(res => { scheduleOptions.value = res.data.records })
+  const today = localTodayStr()
+  const params: ScheduleQueryParams = { pageNum: 1, pageSize: 50, status: 1 }
+  if (row.courseId) params.courseId = row.courseId
+  scheduleApi.list(params)
+    .then(res => {
+      scheduleOptions.value = res.data.records
+        .filter(s => s.status === 1 && !!s.lessonDate && s.lessonDate >= today)
+        .sort((a, b) => `${a.lessonDate} ${a.startTime}`.localeCompare(`${b.lessonDate} ${b.startTime}`))
+    })
     .catch(() => {})
   confirmDialogVisible.value = true
 }
 
 async function handleConfirm() {
   if (!confirmTarget.value?.id) return
+  if (!confirmScheduleId.value) { ElMessage.warning('请选择试听课次'); return }
   confirming.value = true
   try {
-    await trialApi.confirm(confirmTarget.value.id, confirmScheduleId.value ?? undefined)
+    await trialApi.confirm(confirmTarget.value.id, confirmScheduleId.value)
     ElMessage.success('已确认试听')
     confirmDialogVisible.value = false
     loadTrials()
@@ -730,6 +763,8 @@ watch(activeTab, (tab) => {
 
 onMounted(() => {
   loadCourses()
-  loadLeads()
+  // 首页待办直达 ?tab=trial&status=0 时默认页签即试听，需直接加载试听列表
+  if (activeTab.value === 'trial') loadTrials()
+  else loadLeads()
 })
 </script>

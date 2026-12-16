@@ -58,6 +58,9 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
 
     @Override
     public List<LeaveRequest> getByParent(Long parentUserId, Long studentId) {
+        if (studentId != null) {
+            assertParentBound(parentUserId, studentId);
+        }
         LambdaQueryWrapper<LeaveRequest> wrapper = new LambdaQueryWrapper<LeaveRequest>()
                 .eq(LeaveRequest::getParentUserId, parentUserId)
                 .eq(studentId != null, LeaveRequest::getStudentId, studentId)
@@ -519,6 +522,7 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
         if (!java.util.Objects.equals(lr.getParentUserId(), parentUserId)) {
             throw new BusinessException(403, "无权撤回该请假申请");
         }
+        assertParentBound(parentUserId, lr.getStudentId());
         if (lr.getStatus() != null && lr.getStatus() == 4) {
             return lr; // 幂等
         }
@@ -546,6 +550,19 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
                         + "，待审批→已撤回，原因=" + (StringUtils.hasText(reason) ? reason : "未填写") + "）",
                 "LEAVE_REQUEST", id);
         return lr;
+    }
+
+    /** V43：解绑后的家长不能再查看/撤回该学员的请假单。 */
+    private void assertParentBound(Long parentUserId, Long studentId) {
+        if (parentUserId == null || studentId == null || parentStudentMapper == null) {
+            return;
+        }
+        Long bound = parentStudentMapper.selectCount(new LambdaQueryWrapper<ParentStudent>()
+                .eq(ParentStudent::getParentUserId, parentUserId)
+                .eq(ParentStudent::getStudentId, studentId));
+        if (bound == null || bound == 0) {
+            throw new BusinessException(403, "您已与该学员解绑，无权访问或操作该学员的请假");
+        }
     }
 
     /**
@@ -586,6 +603,9 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
                     || !attendance.getRemark().startsWith("请假审批"))) {
                 continue;
             }
+            // 审批时是否覆盖了原「到课/迟到」出勤记录（原记录已扣过课时并已回冲）
+            boolean overwritten = attendance.getRemark() != null
+                    && attendance.getRemark().startsWith("请假审批覆盖原出勤记录");
             // 统计审批时回冲的课时流水（sourceType=3 考勤，sourceId=考勤id）
             List<com.pzhu.eduadmin.modules.finance.entity.LessonFlow> flows = lessonFlowMapper.selectList(
                     new LambdaQueryWrapper<com.pzhu.eduadmin.modules.finance.entity.LessonFlow>()
@@ -597,6 +617,14 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
                     .map(com.pzhu.eduadmin.modules.finance.entity.LessonFlow::getChangeAmount)
                     .filter(java.util.Objects::nonNull)
                     .reduce(BigDecimal.ZERO, BigDecimal::add);
+            if (!overwritten) {
+                // 审批时新建的请假考勤：没有原出勤、没有课时回冲，删除即恢复「未录」，不碰课时账户。
+                attendanceMapper.deleteById(attendance.getId());
+                continue;
+            }
+            // 覆盖了原出勤：原扣课时必须扣回，并且把考勤行恢复为出勤（而不是删除）。
+            // 原实现扣回后直接 deleteById，账户扣了课时却没有考勤记录，
+            // 老师重新点名会再扣一次（一节课扣 4 节）。原「到课/迟到」同一扣减口径，统一恢复为到课。
             if (refunded.compareTo(BigDecimal.ZERO) > 0) {
                 Long courseId = classGroupMapper.selectCourseIdByIdIncludeDeleted(lesson.getClassId());
                 if (courseId == null) {
@@ -635,8 +663,13 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
                 out.setRemark("撤销请假审批扣回课时");
                 lessonFlowMapper.insert(out);
             }
-            // 恢复为未录：删除审批生成的请假考勤
-            attendanceMapper.deleteById(attendance.getId());
+            // 恢复原出勤记录：保持考勤行存在并带回扣减课时，避免重新点名造成二次扣课
+            attendance.setStatus(1);
+            attendance.setDeductLessons(refunded);
+            attendance.setRequiredLessons(refunded);
+            attendance.setArrearLessons(BigDecimal.ZERO);
+            attendance.setRemark("撤销请假审批恢复原出勤记录");
+            attendanceMapper.updateById(attendance);
         }
     }
 

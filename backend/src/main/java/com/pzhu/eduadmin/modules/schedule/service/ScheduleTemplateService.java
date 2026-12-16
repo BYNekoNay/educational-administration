@@ -226,12 +226,13 @@ public class ScheduleTemplateService {
         if (request.getItems() == null || request.getItems().isEmpty()) {
             throw new BusinessException(400, "请至少配置一个固定节次");
         }
-        Set<Long> teacherIds = request.getItems().stream()
-                .map(ScheduleTemplateRequest.Item::getTeacherId)
-                .filter(Objects::nonNull).collect(Collectors.toSet());
-        if (teacherIds.size() != request.getItems().size()) {
+        // 只校验「每个节次都指定了教师」：同一教师一周可以上多节课，不能拿去重后的教师数与原 item 数比对
+        if (request.getItems().stream().anyMatch(item -> item.getTeacherId() == null)) {
             throw new BusinessException(400, "每个固定节次都必须指定教师");
         }
+        Set<Long> teacherIds = request.getItems().stream()
+                .map(ScheduleTemplateRequest.Item::getTeacherId)
+                .collect(Collectors.toSet());
         Map<Long, User> teachers = userMapper.selectBatchIds(teacherIds).stream()
                 .collect(Collectors.toMap(User::getId, Function.identity(), (a, b) -> a));
         for (Long teacherId : teacherIds) {

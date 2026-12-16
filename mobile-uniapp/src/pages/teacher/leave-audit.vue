@@ -125,8 +125,8 @@ const allRequests = ref([])
 const loading = ref(false)
 const loadedCount = ref(PAGE_SIZE)
 
-const statusOptions = ['全部状态', '待审核', '已通过', '已驳回', '已撤回']
-const statusValues = [null, 1, 2, 3, 4]
+const statusOptions = ['全部状态', '待审核', '已通过', '已驳回', '已撤回', '已失效']
+const statusValues = [null, 1, 2, 3, 4, 5]
 const statusIndex = ref(0)
 const dateFrom = ref('')
 const dateTo = ref('')

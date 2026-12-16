@@ -66,6 +66,10 @@ public class AdjustRequestServiceImpl implements AdjustRequestService {
     /** A4：调课审批通过后通知班级家长（Spring 注入；手工装配的纯单测实例为 null，调用处判空）。 */
     private final ParentNotifyService parentNotifyService;
 
+    /** V43：调课替换课次后迁移原课次上的请假单/补课/试听（可选依赖，单测为 null 时跳过）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private LessonCompletionService lessonCompletionService;
+
     @Override
     public Page<AdjustRequestVO> pageAdjustRequests(int pageNum, int pageSize, Integer status) {
         LambdaQueryWrapper<ScheduleAdjustRequest> wrapper = new LambdaQueryWrapper<ScheduleAdjustRequest>()
@@ -374,6 +378,10 @@ public class AdjustRequestServiceImpl implements AdjustRequestService {
 
             // 调课审批通过后，回冲原课次已扣减的考勤课时
             attendanceService.reverseDeductByLessonId(request.getLessonId(), auditorId);
+
+            if (lessonCompletionService != null) {
+                lessonCompletionService.migrateLessonReferences(oldLesson, newLesson);
+            }
 
             // A4：调课审批通过后通知班级家长「课程时间调整」（afterCommit，失败不影响主流程）。
             // 指定代课教师的分支由 SubstituteExecutor 在事务提交后发「课程教师变更」通知，此处不重复。

@@ -485,7 +485,8 @@ public class SalaryServiceImpl implements SalaryService {
         // 而调整列表里那些记录还在，页面与实发金额对不上。
         // 现把该薪资单已挂的调整额重新计入总额，保持「调整列表 = 总额组成部分」口径一致。
         BigDecimal adjustmentAmount = BigDecimal.ZERO;
-        if (existing != null && existing.getId() != null) {
+        // V43：已作废(status=4)的旧薪资单不再把历史微调重新并入新核算，避免作废重算复活旧微调重复加钱
+        if (existing != null && existing.getId() != null && !Integer.valueOf(4).equals(existing.getStatus())) {
             List<SalaryAdjustment> adjustments = salaryAdjustmentMapper.selectList(
                     new LambdaQueryWrapper<SalaryAdjustment>()
                             .eq(SalaryAdjustment::getTeacherSalaryId, existing.getId()));
@@ -581,12 +582,28 @@ public class SalaryServiceImpl implements SalaryService {
         if (!StringUtils.hasText(salaryMonth)) {
             throw new BusinessException(400, "salaryMonth不能为空");
         }
-        // 拉取所有在职（status=1）TEACHER 角色的用户
-        List<User> teachers = userMapper.selectList(
+        YearMonth batchYm = parseSalaryMonth(salaryMonth);
+        LocalDate batchMonthStart = batchYm.atDay(1);
+        LocalDate batchMonthEnd = batchYm.atEndOfMonth();
+        // 拉取全部 TEACHER 角色用户：不能只看 status=1，离职接口会立刻把 status 置 0，
+        // 月中离职教师当月已上完的课（status=2 已完成）如果不纳入，整月工资会漏算。
+        // 过滤口径：在职(status=1) 或 当月存在已完成课次（主讲/代课）的离职教师。
+        List<User> allTeachers = userMapper.selectList(
                 new LambdaQueryWrapper<User>()
                         .eq(User::getRoleCode, "TEACHER")
-                        .eq(User::getStatus, 1)
                         .orderByAsc(User::getId));
+        Set<Long> monthTeachers = scheduleLessonMapper.selectList(
+                        new LambdaQueryWrapper<ScheduleLesson>()
+                                .select(ScheduleLesson::getTeacherId)
+                                .eq(ScheduleLesson::getStatus, 2)
+                                .ge(ScheduleLesson::getLessonDate, batchMonthStart)
+                                .le(ScheduleLesson::getLessonDate, batchMonthEnd))
+                .stream().map(ScheduleLesson::getTeacherId)
+                .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        List<User> teachers = allTeachers.stream()
+                .filter(u -> Integer.valueOf(1).equals(u.getStatus())
+                        || (u.getId() != null && monthTeachers.contains(u.getId())))
+                .collect(Collectors.toList());
         if (teachers.isEmpty()) {
             throw new BusinessException(404, "暂无在职教师，无需批量结算");
         }
@@ -748,6 +765,7 @@ public class SalaryServiceImpl implements SalaryService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public TeacherSalary voidSalary(Long id) {
         TeacherSalary salary = teacherSalaryMapper.selectById(id);
         if (salary == null) throw new BusinessException(404, "薪资记录不存在");
@@ -766,6 +784,11 @@ public class SalaryServiceImpl implements SalaryService {
             throw new BusinessException(409, "薪资状态已变更，请刷新后重试");
         }
         salary.setStatus(4);
+        // V43：作废同时逻辑删除该薪资单的历史调整，避免作废重算时旧微调被复活重复计入
+        if (salaryAdjustmentMapper != null) {
+            salaryAdjustmentMapper.delete(new LambdaQueryWrapper<SalaryAdjustment>()
+                    .eq(SalaryAdjustment::getTeacherSalaryId, id));
+        }
 
         // 操作日志
         try {
@@ -845,9 +868,11 @@ public class SalaryServiceImpl implements SalaryService {
                 new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<TeacherSalary>()
                         .eq(TeacherSalary::getId, salaryId)
                         .eq(TeacherSalary::getStatus, salaryStatus)
+                        // V43：并发负向微调时在 SQL 层再次兜底，禁止把实发总额扣成负数
+                        .apply("total_amount + {0} >= 0", adjustAmount)
                         .setSql("total_amount = total_amount + " + adjustAmount.toPlainString()));
         if (updated == 0) {
-            throw new BusinessException(409, "薪资状态已变更（可能已被作废或重新核算），调整失败");
+            throw new BusinessException(409, "薪资状态已变更或调整后总额将为负，调整失败，请刷新后重试");
         }
 
         // INC-105：调整直接改工资数额，属资金类操作，日志必须严格（写失败整笔回滚）。

@@ -107,6 +107,12 @@ class ContractEnrollmentGuardIntegrationTest extends IntegrationTestSupport {
     @DisplayName("家长撤回报名时，待签署合同同样终止")
     void withdraw_terminatesPendingContracts() {
         Long studentId = givenStudent("撤回终止合同学员-" + System.nanoTime());
+        com.pzhu.eduadmin.modules.student.entity.ParentStudent ps =
+                new com.pzhu.eduadmin.modules.student.entity.ParentStudent();
+        ps.setStudentId(studentId);
+        ps.setParentUserId(PARENT_ID);
+        ps.setRelation("家长");
+        parentStudentMapper.insert(ps);
         Long[] cc = courseAndClass("流程");
         Enrollment created = enrollmentService.create(newEnrollment(studentId, cc[0], cc[1]));
         contractService.create(created.getId(), request(), AUDITOR_ID);

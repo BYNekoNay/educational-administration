@@ -106,6 +106,10 @@ class ReminderServiceTest {
         when(scheduleLessonMapper.selectList(any())).thenReturn(List.of(lesson));
         when(classStudentMapper.selectList(any())).thenReturn(List.of(enrollment));
         when(parentStudentMapper.selectList(any())).thenReturn(List.of(binding));
+        com.pzhu.eduadmin.modules.user.entity.User activeParent = new com.pzhu.eduadmin.modules.user.entity.User();
+        activeParent.setId(50L);
+        activeParent.setStatus(1);
+        when(userMapper.selectBatchIds(any())).thenReturn(List.of(activeParent));
         reminderService.sendLessonReminders();
 
         verify(notificationService, times(2)).sendOnce(any(), any(), any());
@@ -127,6 +131,10 @@ class ReminderServiceTest {
 
         when(lessonAccountMapper.selectList(any())).thenReturn(List.of(account));
         when(parentStudentMapper.selectList(any())).thenReturn(List.of(binding));
+        com.pzhu.eduadmin.modules.user.entity.User activeParent = new com.pzhu.eduadmin.modules.user.entity.User();
+        activeParent.setId(50L);
+        activeParent.setStatus(1);
+        when(userMapper.selectBatchIds(any())).thenReturn(List.of(activeParent));
         reminderService.sendLessonExpiryReminders();
 
         verify(notificationService).sendOnce(any(), any(), any());

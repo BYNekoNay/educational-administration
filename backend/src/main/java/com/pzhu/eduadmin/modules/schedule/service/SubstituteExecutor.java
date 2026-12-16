@@ -60,6 +60,10 @@ public class SubstituteExecutor {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.pzhu.eduadmin.modules.statistics.service.OperationLogService operationLogService;
 
+    /** V43：代课替换课次后迁移原课次上的请假单/补课/试听（可选依赖，单测为 null 时跳过）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private LessonCompletionService lessonCompletionService;
+
     /**
      * 执行代课（时间继承原课次）。
      *
@@ -170,6 +174,10 @@ public class SubstituteExecutor {
         // 回冲原课次已扣减的考勤课时（与调课审批同口径）
         attendanceService.reverseDeductByLessonId(oldLesson.getId(),
                 operatorId != null ? operatorId : applicantId);
+
+        if (lessonCompletionService != null) {
+            lessonCompletionService.migrateLessonReferences(oldLesson, newLesson);
+        }
 
         // INC-128：三步写库动作（翻转原课次、新增代课课次、回冲考勤）全部落审计日志，
         // 单节课调课指定代课（leaveId 为 null）同样记录，不再只有请假代课才有痕迹。

@@ -99,8 +99,10 @@ public class TrialServiceImpl implements TrialService {
         // 试听做完线索状态也不动，「预约→到访→转化」的转化率统计对管理端录入的那部分完全失真
         // （管理端录的恰恰是电话邀约进来的主力来源）。
         if (booking.getLeadId() == null) {
+            // V43：source_channel 枚举为 1-线上H5、2-老生转介绍、3-自然进店、4-其他；
+            // 管理端代录试听不属于老生转介绍，归入 4-其他，避免污染渠道漏斗
             LeadInfo lead = resolveOrCreateLead(booking.getParentPhone(), booking.getStudentName(),
-                    booking.getParentName(), booking.getCourseId(), 2);
+                    booking.getParentName(), booking.getCourseId(), 4);
             booking.setLeadId(lead.getId());
         }
         trialBookingMapper.insert(booking);
@@ -112,7 +114,7 @@ public class TrialServiceImpl implements TrialService {
     /**
      * INC-117：按「手机号 + 学员姓名」复用仍在跟进的线索，没有则新建。
      *
-     * @param sourceChannel 1-线上H5，2-管理端录入
+     * @param sourceChannel 1-线上H5，4-管理端代录（其他）
      */
     private LeadInfo resolveOrCreateLead(String phone, String studentName, String parentName,
                                          Long courseId, int sourceChannel) {

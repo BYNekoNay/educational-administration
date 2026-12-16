@@ -74,7 +74,10 @@ public class GrowthReportServiceImpl implements GrowthReportService {
     private static final Map<String, Integer> GRADE_SCORES = Map.ofEntries(
             Map.entry("A+", 95), Map.entry("A", 90), Map.entry("A-", 85),
             Map.entry("B+", 82), Map.entry("B", 78), Map.entry("B-", 75),
-            Map.entry("C", 70), Map.entry("D", 60));
+            Map.entry("C", 70), Map.entry("D", 60),
+            // V43：作业批改实际常存中文评级，需纳入折算，避免被计入 otherCount 排除出平均分
+            Map.entry("优秀", 95), Map.entry("良好", 85), Map.entry("合格", 70),
+            Map.entry("待改进", 60), Map.entry("不合格", 50));
     private static final int STATUS_DRAFT = 1;
     private static final int STATUS_PUBLISHED = 2;
     private static final int MAX_TREND_SAMPLES = 50;
@@ -496,16 +499,16 @@ public class GrowthReportServiceImpl implements GrowthReportService {
     }
 
     private double computeConsumedLessons(Long studentId, LocalDate start, LocalDate end) {
+        // V43：同时纳入 source_type=3 回冲流水，按 -change_amount 求净消耗（扣减为负、回冲为正）。
         List<LessonFlow> flows = lessonFlowMapper.selectList(new LambdaQueryWrapper<LessonFlow>()
                 .eq(LessonFlow::getStudentId, studentId)
-                .eq(LessonFlow::getSourceType, 2)
-                .eq(LessonFlow::getChangeType, 2)
+                .in(LessonFlow::getSourceType, List.of(2, 3))
                 .ge(LessonFlow::getCreateTime, start.atStartOfDay())
                 .le(LessonFlow::getCreateTime, end.atTime(23, 59, 59)));
         BigDecimal consumed = flows.stream()
                 .map(LessonFlow::getChangeAmount)
                 .filter(Objects::nonNull)
-                .map(BigDecimal::abs)
+                .map(BigDecimal::negate)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         return consumed.doubleValue();
     }

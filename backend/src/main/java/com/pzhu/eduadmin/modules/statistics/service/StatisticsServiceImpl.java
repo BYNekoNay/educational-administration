@@ -226,7 +226,7 @@ public class StatisticsServiceImpl implements StatisticsService {
                 .stream().map(Attendance::getLessonId).distinct().count();
     }
 
-    /** P2 课消总量：lesson_flow 中 change_type=2（扣减）、source_type=2（考勤消费）的绝对值和。 */
+    /** P2 课消总量：lesson_flow 考勤消费（source_type=2 扣减为负）与回冲（source_type=3 为正）的净额。 */
     private BigDecimal sumLessonConsumption(LocalDate start, LocalDate end) {
         if (lessonFlowMapper == null) {
             // 单测/旧环境兜底：按已完成且有考勤的课次计 1 课时
@@ -234,15 +234,17 @@ public class StatisticsServiceImpl implements StatisticsService {
         }
         LocalDateTime from = start.atStartOfDay();
         LocalDateTime to = end.plusDays(1).atStartOfDay();
+        // V43：同时纳入 source_type=3 回冲流水，按 -change_amount 求净消耗（扣减为负、回冲为正）。
         List<LessonFlow> flows = lessonFlowMapper.selectList(
                 new LambdaQueryWrapper<LessonFlow>()
-                        .eq(LessonFlow::getChangeType, 2)
-                        .eq(LessonFlow::getSourceType, 2)
+                        .in(LessonFlow::getSourceType, List.of(2, 3))
                         .ge(LessonFlow::getCreateTime, from)
                         .lt(LessonFlow::getCreateTime, to)
                         .select(LessonFlow::getChangeAmount));
         return flows.stream()
-                .map(f -> f.getChangeAmount() != null ? f.getChangeAmount().abs() : BigDecimal.ZERO)
+                .map(LessonFlow::getChangeAmount)
+                .filter(Objects::nonNull)
+                .map(BigDecimal::negate)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 

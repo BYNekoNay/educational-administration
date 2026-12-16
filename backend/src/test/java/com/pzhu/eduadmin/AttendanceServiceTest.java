@@ -579,6 +579,7 @@ class AttendanceServiceTest {
         approvedLeave.setStudentId(1L);
         approvedLeave.setStatus(3);
         approvedLeave.setDeductLessons(BigDecimal.ZERO);
+        approvedLeave.setRemark("请假审批自动创建");
 
         when(scheduleLessonMapper.selectById(1L)).thenReturn(ownedLesson());
         when(attendanceMapper.selectOne(any())).thenReturn(approvedLeave);
@@ -609,6 +610,7 @@ class AttendanceServiceTest {
         approvedLeave.setStudentId(1L);
         approvedLeave.setStatus(3);
         approvedLeave.setDeductLessons(BigDecimal.ZERO);
+        approvedLeave.setRemark("请假审批自动创建");
 
         when(scheduleLessonMapper.selectById(1L)).thenReturn(ownedLesson());
         when(attendanceMapper.selectOne(any())).thenReturn(approvedLeave);

@@ -41,6 +41,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -50,6 +51,9 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 @lombok.extern.slf4j.Slf4j
 public class CourseServiceImpl implements CourseService {
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper SNAPSHOT_MAPPER =
+            new com.fasterxml.jackson.databind.ObjectMapper();
 
     private final CourseMapper courseMapper;
     private final ClassGroupMapper classGroupMapper;
@@ -72,6 +76,12 @@ public class CourseServiceImpl implements CourseService {
     /** INC-111：删除课程时释放课程附件归属。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.pzhu.eduadmin.modules.file.service.FileAssetService fileAssetService;
+    /** V43：移出班级时收尾在途请假/补课（可选依赖，单测为 null 时跳过）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.student.service.StudentService studentService;
+    /** V43：移出班级时终止关联合同（可选依赖，单测为 null 时跳过）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.enrollment.mapper.EnrollmentContractMapper enrollmentContractMapper;
 
     /**
      * INC-96：教师改派需要通知原教师/新教师/家长。
@@ -189,12 +199,14 @@ public class CourseServiceImpl implements CourseService {
      * 家长端「我的课程」少一门但钱还在，退班退费也算不出原单价。</p>
      */
     private void assertNoFinanceTrace(Long courseId, String courseName) {
+        // 报名状态：1待审核 / 2待缴费 / 3已完成(已缴费) 为在途或有效，4已拒绝/5已失效/6已退费/7撤回 为终态。
+        // 此前写成 IN (0,1)，既漏掉了 2-待缴费 与 3-已缴费，又查了一个不存在的状态 0。
         Long openEnrollments = enrollmentMapper.selectCount(new LambdaQueryWrapper<Enrollment>()
                 .eq(Enrollment::getCourseId, courseId)
-                .in(Enrollment::getStatus, 0, 1));
+                .in(Enrollment::getStatus, 1, 2, 3));
         if (openEnrollments != null && openEnrollments > 0) {
             throw new BusinessException(409, "「" + courseName + "」还有 " + openEnrollments
-                    + " 条待审核/已通过的报名记录，请先处理报名（退班退费或转课）后再删除课程");
+                    + " 条待审核/待缴费/已缴费的报名记录，请先处理报名（退班退费或转课）后再删除课程");
         }
         Long payments = paymentRecordMapper.selectCount(new LambdaQueryWrapper<PaymentRecord>()
                 .eq(PaymentRecord::getCourseId, courseId));
@@ -219,14 +231,15 @@ public class CourseServiceImpl implements CourseService {
                     + " 条缴费/退款流水，删除后这些单据将失去课程归属，请先为学员办理退费或转课");
         }
         // lessonAccountMapper 为可选注入（避免给构造器再加参数打断既有单测），为空时跳过该项检查
+        // lesson_account 实际列只有 total_lessons / remaining_lessons 等，不存在 gift_lessons / owed_amount；
+        // 直接引用不存在的列会让线上删除课程抛 SQLSyntaxErrorException。余额只看 remaining_lessons > 0。
         Long accounts = lessonAccountMapper == null ? null : lessonAccountMapper.selectCount(
                 new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<LessonAccount>()
                         .eq("course_id", courseId)
-                        .and(w -> w.gt("remaining_lessons", 0).or().gt("gift_lessons", 0)
-                                .or().gt("owed_amount", 0)));
+                        .gt("remaining_lessons", 0));
         if (accounts != null && accounts > 0) {
             throw new BusinessException(409, "「" + courseName + "」还有 " + accounts
-                    + " 个学员课时账户存在余额或欠费，请先结清（退班退费/转课）后再删除课程");
+                    + " 个学员课时账户存在剩余课时，请先结清（退班退费/转课）后再删除课程");
         }
     }
 
@@ -844,6 +857,9 @@ public class CourseServiceImpl implements CourseService {
             throw new BusinessException(404, "该学员不在此班级中");
         }
         ClassStudent record = records.get(0);
+        // V43：留存移出前学员状态，用于退费被驳回时按快照恢复
+        com.pzhu.eduadmin.modules.student.entity.Student studentBefore = studentMapper.selectById(studentId);
+        Integer originalStudentStatus = studentBefore != null ? studentBefore.getStatus() : 1;
         // 原实现用 deleteById（逻辑删除）会隐藏记录，导致流失统计（统计 status=3）永远为 0。
         // 改为置 status=3（已退出），保留记录用于统计。
         record.setStatus(3);
@@ -856,10 +872,10 @@ public class CourseServiceImpl implements CourseService {
                     .eq(Enrollment::getStudentId, studentId)
                     .eq(Enrollment::getClassId, classId)
                     .eq(Enrollment::getStatus, 3));
+            ClassGroup removingClass = classGroupMapper.selectById(classId);
             // INC-17 兜底：报名未回写 class_id（历史手工加人）时按「学员 + 本班所属课程」兜底匹配，
             // 否则退出后报名永远停留在已缴费，退费/统计都会失真。
             if (enrollments.isEmpty()) {
-                ClassGroup removingClass = classGroupMapper.selectById(classId);
                 if (removingClass != null && removingClass.getCourseId() != null) {
                     enrollments = enrollmentMapper.selectList(new LambdaQueryWrapper<Enrollment>()
                             .eq(Enrollment::getStudentId, studentId)
@@ -870,6 +886,9 @@ public class CourseServiceImpl implements CourseService {
                 }
             }
             List<Long> enrollmentIds = enrollments.stream().map(Enrollment::getId).toList();
+            // V43：记录退班前快照（学员状态/在班记录/报名原状态），退费被驳回时由财务审核链路据此回滚
+            String withdrawSnapshot = buildWithdrawSnapshot(
+                    originalStudentStatus, List.of(record.getId()), enrollments);
             if (!enrollmentIds.isEmpty()) {
                 enrollmentMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Enrollment>()
                         .in(Enrollment::getId, enrollmentIds)
@@ -895,18 +914,38 @@ public class CourseServiceImpl implements CourseService {
                     refund.setStatus(1);
                     refund.setAmount(BigDecimal.ZERO);
                     refund.setLessonCount(BigDecimal.ZERO);
+                    refund.setWithdrawSnapshot(withdrawSnapshot);
                     try {
                         refundRecordMapper.insert(refund);
                     } catch (org.springframework.dao.DuplicateKeyException ignored) {
                         // 并发下已有待审退费，唯一索引兜底
                     }
                 }
+                // V43：移出班级后关闭该学员本课程在途请假/补课申请
+                if (studentService != null) {
+                    Long courseId = removingClass != null ? removingClass.getCourseId() : null;
+                    studentService.closePendingRequestsAfterWithdraw(
+                            studentId, courseId, "学员移出班级，系统自动撤回");
+                }
+                // V43：终止关联报名合同，避免报名已终止而合同仍处于待签署/已签署/已归档
+                if (enrollmentContractMapper != null) {
+                    enrollmentContractMapper.update(null,
+                            new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<
+                                    com.pzhu.eduadmin.modules.enrollment.entity.EnrollmentContract>()
+                                    .in(com.pzhu.eduadmin.modules.enrollment.entity.EnrollmentContract::getEnrollmentId,
+                                            enrollmentIds)
+                                    .in(com.pzhu.eduadmin.modules.enrollment.entity.EnrollmentContract::getStatus, 1, 2, 3)
+                                    .set(com.pzhu.eduadmin.modules.enrollment.entity.EnrollmentContract::getStatus, 4)
+                                    .set(com.pzhu.eduadmin.modules.enrollment.entity.EnrollmentContract::getRemark,
+                                            "学员移出班级，合同自动终止"));
+                }
             }
             Long otherActive = classStudentMapper.selectCount(new LambdaQueryWrapper<ClassStudent>()
                     .eq(ClassStudent::getStudentId, studentId)
                     .eq(ClassStudent::getStatus, 1));
             if (otherActive == null || otherActive == 0) {
-                com.pzhu.eduadmin.modules.student.entity.Student student = studentMapper.selectById(studentId);
+                com.pzhu.eduadmin.modules.student.entity.Student student = studentBefore != null
+                        ? studentBefore : studentMapper.selectById(studentId);
                 if (student != null) {
                     student.setStatus(4);
                     studentMapper.updateById(student);
@@ -916,6 +955,28 @@ public class CourseServiceImpl implements CourseService {
                     + "，学员=" + nameResolver.getStudentName(studentId) + "）");
         }
         return updated;
+    }
+
+    /** V43：与学员退班保持同一快照结构，财务驳回退费时据此恢复学员/在班/报名原状态。 */
+    private String buildWithdrawSnapshot(Integer originalStudentStatus, List<Long> classStudentIds,
+                                         List<Enrollment> terminatedEnrollments) {
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("studentStatus", originalStudentStatus);
+        snapshot.put("classStudentIds", classStudentIds);
+        List<Map<String, Object>> enrollmentItems = new ArrayList<>();
+        for (Enrollment e : terminatedEnrollments) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", e.getId());
+            item.put("status", e.getStatus());
+            enrollmentItems.add(item);
+        }
+        snapshot.put("enrollments", enrollmentItems);
+        try {
+            return SNAPSHOT_MAPPER.writeValueAsString(snapshot);
+        } catch (Exception e) {
+            log.warn("移出班级快照序列化失败，退费驳回将无法自动恢复学员状态", e);
+            return null;
+        }
     }
 
 }

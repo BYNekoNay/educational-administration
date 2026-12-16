@@ -122,7 +122,7 @@ class ReversalActionsIntegrationTest extends IntegrationTestSupport {
     // ==================== A2 撤销请假审批 ====================
 
     @Test
-    @DisplayName("A2 撤销请假审批：考勤恢复未录、反向扣回课时、写审计")
+    @DisplayName("A2 撤销请假审批（覆盖原出勤型）：考勤恢复为到课、扣回课时、写审计")
     void revokeLeaveApprovalRestoresAttendanceAndLessons() {
         Long studentId = givenStudent("请假学员");
         Course course = givenCourse("钢琴", 24, "2400");
@@ -138,7 +138,8 @@ class ReversalActionsIntegrationTest extends IntegrationTestSupport {
         attendance.setDeductLessons(BigDecimal.ZERO);
         attendance.setRequiredLessons(new BigDecimal("1"));
         attendance.setArrearLessons(BigDecimal.ZERO);
-        attendance.setRemark("请假审批自动创建");
+        // V43 新口径：覆盖原出勤记录生成的请假考勤，撤销后恢复考勤行并扣回课时
+        attendance.setRemark("请假审批覆盖原出勤记录");
         attendanceMapper.insert(attendance);
 
         LessonFlow refundFlow = new LessonFlow();
@@ -160,13 +161,45 @@ class ReversalActionsIntegrationTest extends IntegrationTestSupport {
         LeaveRequest revoked = leaveRequestService.revokeApproval(lr.getId(), AUDITOR_ID, "家长已销假");
 
         assertThat(revoked.getStatus()).isEqualTo(1);
-        assertThat(attendanceCountOf(lesson.getId(), studentId)).isZero();
+        // 覆盖型撤销：考勤行恢复为到课（不再消失），账户扣回 1 节，避免重新点名二次扣课
+        assertThat(attendanceCountOf(lesson.getId(), studentId)).isEqualTo(1);
+        Attendance restored = attendanceMapper.selectOne(new LambdaQueryWrapper<Attendance>()
+                .eq(Attendance::getLessonId, lesson.getId())
+                .eq(Attendance::getStudentId, studentId));
+        assertThat(restored.getStatus()).isEqualTo(1);
+        assertThat(restored.getDeductLessons()).isEqualByComparingTo("1");
         LessonAccount latest = accountOf(studentId, course.getId());
         assertThat(latest.getRemainingLessons()).isEqualByComparingTo("10");
         assertThat(flowsOf(account.getId()))
                 .anyMatch(f -> f.getChangeType() == 2
                         && f.getRemark().contains("撤销请假审批扣回课时"));
         assertThat(auditCount("撤销请假审批")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("A2 撤销请假审批（自动创建型）：删除请假考勤且不扣课时")
+    void revokeLeaveApprovalAutoCreatedDeletesAttendanceWithoutDeduct() {
+        Long studentId = givenStudent("自动请假学员");
+        Course course = givenCourse("钢琴", 24, "2400");
+        ClassGroup classGroup = givenClassGroup(course.getId(), 10);
+        givenClassStudent(classGroup.getId(), studentId, 1);
+        ScheduleLesson lesson = givenLesson(classGroup.getId());
+        givenAccount(studentId, course.getId(), "11", 0);
+
+        Attendance attendance = new Attendance();
+        attendance.setLessonId(lesson.getId());
+        attendance.setStudentId(studentId);
+        attendance.setStatus(3);
+        attendance.setDeductLessons(BigDecimal.ZERO);
+        attendance.setRemark("请假审批自动创建");
+        attendanceMapper.insert(attendance);
+
+        LeaveRequest lr = givenLeaveRequest(studentId, PARENT_ID, lesson.getLessonDate(), 2);
+        loginAs("EDU_ADMIN");
+        leaveRequestService.revokeApproval(lr.getId(), AUDITOR_ID, "家长已销假");
+
+        assertThat(attendanceCountOf(lesson.getId(), studentId)).isZero();
+        assertThat(accountOf(studentId, course.getId()).getRemainingLessons()).isEqualByComparingTo("11");
     }
 
     @Test
@@ -248,10 +281,20 @@ class ReversalActionsIntegrationTest extends IntegrationTestSupport {
 
     // ==================== A4 家长撤回请假 ====================
 
+    private void givenParentBinding(Long studentId, Long parentId) {
+        com.pzhu.eduadmin.modules.student.entity.ParentStudent ps =
+                new com.pzhu.eduadmin.modules.student.entity.ParentStudent();
+        ps.setStudentId(studentId);
+        ps.setParentUserId(parentId);
+        ps.setRelation("家长");
+        parentStudentMapper.insert(ps);
+    }
+
     @Test
     @DisplayName("A4 家长撤回待审批请假")
     void parentWithdrawPendingLeave() {
         Long studentId = givenStudent("撤回请假学员");
+        givenParentBinding(studentId, PARENT_ID);
         LeaveRequest lr = givenLeaveRequest(studentId, PARENT_ID, LocalDate.now().plusDays(1), 1);
         loginAs("PARENT");
         LeaveRequest withdrawn = leaveRequestService.withdrawByParent(lr.getId(), PARENT_ID, "行程取消");
@@ -266,6 +309,7 @@ class ReversalActionsIntegrationTest extends IntegrationTestSupport {
     @DisplayName("A4 非法状态：已通过的请假不可撤回")
     void parentCannotWithdrawApprovedLeave() {
         Long studentId = givenStudent("已通过学员");
+        givenParentBinding(studentId, PARENT_ID);
         LeaveRequest lr = givenLeaveRequest(studentId, PARENT_ID, LocalDate.now().minusDays(1), 2);
         loginAs("PARENT");
         assertThatThrownBy(() -> leaveRequestService.withdrawByParent(lr.getId(), PARENT_ID, "x"))
@@ -290,6 +334,7 @@ class ReversalActionsIntegrationTest extends IntegrationTestSupport {
     @DisplayName("A5 家长撤回待审核退费")
     void parentWithdrawPendingRefund() {
         Long studentId = givenStudent("退费学员");
+        givenParentBinding(studentId, PARENT_ID);
         Course course = givenCourse("钢琴", 24, "2400");
         ClassGroup classGroup = givenClassGroup(course.getId(), 10);
         PaymentRecord payment = givenPaidEnrollment(studentId, course, classGroup, 10, "1000");
@@ -306,6 +351,7 @@ class ReversalActionsIntegrationTest extends IntegrationTestSupport {
     @DisplayName("A5 非法状态：已通过的退费不可撤回")
     void parentCannotWithdrawApprovedRefund() {
         Long studentId = givenStudent("已通过退费学员");
+        givenParentBinding(studentId, PARENT_ID);
         Course course = givenCourse("钢琴", 24, "2400");
         ClassGroup classGroup = givenClassGroup(course.getId(), 10);
         PaymentRecord payment = givenPaidEnrollment(studentId, course, classGroup, 10, "1000");

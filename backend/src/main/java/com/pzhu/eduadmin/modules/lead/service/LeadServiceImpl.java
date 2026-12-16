@@ -152,7 +152,25 @@ public class LeadServiceImpl implements LeadService {
         if (updated == 0) {
             throw new BusinessException(409, "线索已转化或已关闭，无法重复操作");
         }
+        // V43：线索关闭时取消其名下在途试听预约（待确认/已确认），释放试听教室名额并防止继续签到/爽约
+        cancelActiveTrialsForLead(id, "线索已关闭，试听预约自动取消");
         return leadInfoMapper.selectById(id);
+    }
+
+    /** V43：取消线索下仍在途的试听预约（0-待确认/1-已确认 → 4-已取消）。 */
+    private void cancelActiveTrialsForLead(Long leadId, String reason) {
+        if (leadId == null || trialBookingMapper == null) {
+            return;
+        }
+        try {
+            trialBookingMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<TrialBooking>()
+                    .eq(TrialBooking::getLeadId, leadId)
+                    .in(TrialBooking::getStatus, 0, 1)
+                    .set(TrialBooking::getStatus, 4)
+                    .set(TrialBooking::getFeedback, reason));
+        } catch (Exception e) {
+            log.warn("取消线索在途试听预约失败: leadId={}, {}", leadId, e.getMessage());
+        }
     }
 
     @Override
@@ -218,6 +236,8 @@ public class LeadServiceImpl implements LeadService {
         if (casRows == 0) {
             throw new BusinessException(409, "该线索已转化或已关闭，无法重复转正");
         }
+        // V43：线索转正后取消仍在途的试听预约，避免继续占用试听名额/被签到爽约
+        cancelActiveTrialsForLead(id, "线索已转正，试听预约自动取消");
         // 2. 创建正式学员（在读）
         // INC-25：先按「姓名 + 联系电话」复用已有学员档案，避免同一孩子被转正出多条学员记录
         // （重复档案会导致课时账户分裂、家长绑定错乱、到课率统计翻倍）。

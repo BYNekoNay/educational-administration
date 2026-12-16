@@ -76,6 +76,10 @@ public class LessonCompletionService {
     @Autowired(required = false)
     private com.pzhu.eduadmin.modules.student.mapper.MakeupLessonMapper makeupLessonMapper;
 
+    /** V43：已确认试听预约随课次迁移/失效（可选依赖，单测为 null 时跳过）。 */
+    @Autowired(required = false)
+    private com.pzhu.eduadmin.modules.lead.mapper.TrialBookingMapper trialBookingMapper;
+
     /** 每 5 分钟扫描一次已结束仍待上课的课次，自动结课。 */
     @Scheduled(cron = "0 */5 * * * ?", zone = "Asia/Shanghai")
     @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
@@ -190,8 +194,10 @@ public class LessonCompletionService {
             try {
                 int cancelled = makeupLessonMapper.update(null,
                         new LambdaUpdateWrapper<com.pzhu.eduadmin.modules.student.entity.MakeupLesson>()
-                                .eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getTargetScheduleId,
-                                        lesson.getId())
+                                .and(w -> w.eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getTargetScheduleId,
+                                                lesson.getId())
+                                        .or().eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getOriginalScheduleId,
+                                                lesson.getId()))
                                 .eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getStatus, 0)
                                 .set(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getStatus, 2)
                                 .set(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getRemark,
@@ -201,6 +207,109 @@ public class LessonCompletionService {
                 }
             } catch (Exception e) {
                 log.warn("收尾待补课记录失败: lessonId={}", lesson.getId(), e);
+            }
+        }
+    }
+
+    /**
+     * V43：课次被取消/删除/调整时，除待审申请外还需失效已确认试听预约，
+     * 避免试听预约继续挂在已取消的课次上被签到或占用名额。
+     */
+    public void cancelTrialBookingsForLesson(ScheduleLesson lesson, String cause) {
+        if (lesson == null || lesson.getId() == null || trialBookingMapper == null) {
+            return;
+        }
+        try {
+            int cancelled = trialBookingMapper.update(null,
+                    new LambdaUpdateWrapper<com.pzhu.eduadmin.modules.lead.entity.TrialBooking>()
+                            .eq(com.pzhu.eduadmin.modules.lead.entity.TrialBooking::getScheduleId, lesson.getId())
+                            .eq(com.pzhu.eduadmin.modules.lead.entity.TrialBooking::getStatus, 1)
+                            .set(com.pzhu.eduadmin.modules.lead.entity.TrialBooking::getStatus, 4)
+                            .set(com.pzhu.eduadmin.modules.lead.entity.TrialBooking::getFeedback,
+                                    (cause == null || cause.isBlank() ? "课次已失效" : cause) + "，试听预约自动取消"));
+            if (cancelled > 0) {
+                log.info("课次 {} 关联的 {} 条已确认试听已自动取消", lesson.getId(), cancelled);
+            }
+        } catch (Exception e) {
+            log.warn("取消课次关联试听预约失败: lessonId={}", lesson.getId(), e);
+        }
+    }
+
+    /**
+     * V43：调课/代课生成替换课次后，把原课次上的待审/已批准请假单、待补课安排与已确认试听
+     * 迁移到新课次，避免变成孤儿死单；已批准请假同步在新课次补建请假考勤（原课次考勤已作废）。
+     */
+    public void migrateLessonReferences(ScheduleLesson oldLesson, ScheduleLesson newLesson) {
+        if (oldLesson == null || newLesson == null || oldLesson.getId() == null || newLesson.getId() == null
+                || oldLesson.getId().equals(newLesson.getId())) {
+            return;
+        }
+        if (leaveRequestMapper != null) {
+            try {
+                List<com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest> leaves = leaveRequestMapper.selectList(
+                        new LambdaQueryWrapper<com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest>()
+                                .eq(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getScheduleId,
+                                        oldLesson.getId())
+                                .in(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getStatus, 1, 2));
+                for (com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest lr : leaves) {
+                    leaveRequestMapper.update(null,
+                            new LambdaUpdateWrapper<com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest>()
+                                    .eq(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getId, lr.getId())
+                                    .set(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getScheduleId,
+                                            newLesson.getId())
+                                    .set(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getLessonDate,
+                                            newLesson.getLessonDate()));
+                    if (Integer.valueOf(2).equals(lr.getStatus()) && attendanceMapper != null) {
+                        Long exists = attendanceMapper.selectCount(
+                                new LambdaQueryWrapper<Attendance>()
+                                        .eq(Attendance::getLessonId, newLesson.getId())
+                                        .eq(Attendance::getStudentId, lr.getStudentId()));
+                        if (exists == null || exists == 0) {
+                            Attendance attendance = new Attendance();
+                            attendance.setStudentId(lr.getStudentId());
+                            attendance.setLessonId(newLesson.getId());
+                            attendance.setStatus(3);
+                            attendance.setDeductLessons(java.math.BigDecimal.ZERO);
+                            attendance.setCheckTime(LocalDateTime.now());
+                            attendance.setRemark("请假审批自动创建（调课/代课迁移）");
+                            attendanceMapper.insert(attendance);
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("迁移请假单失败: old={}, new={}", oldLesson.getId(), newLesson.getId(), e);
+            }
+        }
+        if (makeupLessonMapper != null) {
+            try {
+                makeupLessonMapper.update(null,
+                        new LambdaUpdateWrapper<com.pzhu.eduadmin.modules.student.entity.MakeupLesson>()
+                                .eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getOriginalScheduleId,
+                                        oldLesson.getId())
+                                .eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getStatus, 0)
+                                .set(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getOriginalScheduleId,
+                                        newLesson.getId()));
+                makeupLessonMapper.update(null,
+                        new LambdaUpdateWrapper<com.pzhu.eduadmin.modules.student.entity.MakeupLesson>()
+                                .eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getTargetScheduleId,
+                                        oldLesson.getId())
+                                .eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getStatus, 0)
+                                .set(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getTargetScheduleId,
+                                        newLesson.getId()));
+            } catch (Exception e) {
+                log.warn("迁移补课安排失败: old={}, new={}", oldLesson.getId(), newLesson.getId(), e);
+            }
+        }
+        if (trialBookingMapper != null) {
+            try {
+                trialBookingMapper.update(null,
+                        new LambdaUpdateWrapper<com.pzhu.eduadmin.modules.lead.entity.TrialBooking>()
+                                .eq(com.pzhu.eduadmin.modules.lead.entity.TrialBooking::getScheduleId, oldLesson.getId())
+                                .eq(com.pzhu.eduadmin.modules.lead.entity.TrialBooking::getStatus, 1)
+                                .set(com.pzhu.eduadmin.modules.lead.entity.TrialBooking::getScheduleId,
+                                        newLesson.getId()));
+            } catch (Exception e) {
+                log.warn("迁移试听预约失败: old={}, new={}", oldLesson.getId(), newLesson.getId(), e);
             }
         }
     }

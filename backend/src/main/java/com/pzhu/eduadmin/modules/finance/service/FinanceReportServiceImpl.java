@@ -369,11 +369,14 @@ public class FinanceReportServiceImpl implements FinanceReportService {
                 new LambdaQueryWrapper<PaymentRecord>()
                         .in(PaymentRecord::getStudentId, remindedStudents)
                         .ge(PaymentRecord::getPayTime, earliest)
-                        .le(PaymentRecord::getPayTime, now));
+                        .le(PaymentRecord::getPayTime, now)
+                        // 续费转化只认有效缴费：status=2 已作废缴费不能算作转化实收
+                        .and(com.pzhu.eduadmin.common.QueryConditions.validPayment()));
 
         Map<String, List<PaymentRecord>> paymentByPair = payments.stream()
                 .collect(Collectors.groupingBy(p -> p.getStudentId() + ":" + p.getCourseId()));
-        int converted = 0;
+        // 分母按学员去重，分子也按学员去重：一名学员续两门课只能算转化 1 人，否则转化率会超 100%
+        java.util.Set<Long> convertedStudents = new java.util.HashSet<>();
         BigDecimal convertedAmount = BigDecimal.ZERO;
         for (Map.Entry<String, LocalDateTime> entry : reminderStart.entrySet()) {
             LocalDateTime start = entry.getValue();
@@ -389,12 +392,15 @@ public class FinanceReportServiceImpl implements FinanceReportService {
                 }
             }
             if (hit) {
-                converted++;
+                int sep = entry.getKey().indexOf(':');
+                if (sep > 0) {
+                    convertedStudents.add(Long.valueOf(entry.getKey().substring(0, sep)));
+                }
                 convertedAmount = convertedAmount.add(amount);
             }
         }
         return conversionResult(windowDays, notifications.size(), remindedStudents.size(),
-                readStudents.size(), converted, convertedAmount.setScale(2, RoundingMode.HALF_UP));
+                readStudents.size(), convertedStudents.size(), convertedAmount.setScale(2, RoundingMode.HALF_UP));
     }
 
     private Map<String, Object> conversionResult(int days, int reminderCount, int remindedStudents,
@@ -437,7 +443,8 @@ public class FinanceReportServiceImpl implements FinanceReportService {
 
         Long paymentTotal = paymentRecordMapper.selectCount(new LambdaQueryWrapper<PaymentRecord>()
                 .ge(PaymentRecord::getPayTime, startTime)
-                .lt(PaymentRecord::getPayTime, endTime));
+                .lt(PaymentRecord::getPayTime, endTime)
+                .and(com.pzhu.eduadmin.common.QueryConditions.validPayment()));
         Long refundTotal = refundRecordMapper.selectCount(approvedRefundWrapper(start, end));
         long total = (paymentTotal != null ? paymentTotal : 0) + (refundTotal != null ? refundTotal : 0);
         if (total > MAX_EXPORT_ROWS) {
@@ -503,6 +510,8 @@ public class FinanceReportServiceImpl implements FinanceReportService {
                     new LambdaQueryWrapper<PaymentRecord>()
                             .ge(PaymentRecord::getPayTime, start)
                             .lt(PaymentRecord::getPayTime, end)
+                            // 已作废（status=2）的缴费不能作为实收出现在对账单里
+                            .and(com.pzhu.eduadmin.common.QueryConditions.validPayment())
                             .gt(PaymentRecord::getId, lastId)
                             .orderByAsc(PaymentRecord::getId)
                             .last("LIMIT " + BATCH_SIZE));
