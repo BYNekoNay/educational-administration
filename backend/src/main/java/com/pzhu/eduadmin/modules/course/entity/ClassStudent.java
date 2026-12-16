@@ -40,6 +40,10 @@ public class ClassStudent {
     @TableField(exist = false)
     private java.math.BigDecimal arrears;
 
+    /** 点名名单来源标注（不持久化）：null=本班在读，"makeup"=补课插班，"left"=课次当日在班但现已离班 */
+    @TableField(exist = false)
+    private String rosterTag;
+
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createTime;
 

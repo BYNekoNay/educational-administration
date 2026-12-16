@@ -359,6 +359,13 @@ public class AdjustRequestServiceImpl implements AdjustRequestService {
             // 否则替换课次静默引用孤立教室，且冲突检测对未知教室恒通过。
             classroomService.validateClassroomExists(newLesson.getClassroomId());
 
+            // INC-75：串行化「冲突检测 → 插入新课次」。schedule_lesson 上没有
+            // （classroom_id, lesson_date, 时段）唯一约束，两个不同原课次的调课申请被并发通过时，
+            // 各自都在插入前读到"该时段空闲"，于是同一教室同一时段落下两节课。
+            // 复用 schedule_lock 的自动排课行锁（SELECT ... FOR UPDATE，单实例部署下等价于全局串行点），
+            // 持锁到本事务提交，保证后一个审批必然看见前一个审批已插入的课次。
+            scheduleLessonMapper.lockAutoSchedule();
+
             List<String> conflicts = scheduleConflictService.checkConflict(newLesson);
             if (!conflicts.isEmpty()) {
                 throw new BusinessException(409, (isSubstitute ? "代课" : "调课") + "冲突：" + String.join("；", conflicts));

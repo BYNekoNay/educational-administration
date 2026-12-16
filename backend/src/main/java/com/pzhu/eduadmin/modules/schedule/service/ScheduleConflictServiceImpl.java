@@ -90,9 +90,13 @@ public class ScheduleConflictServiceImpl implements ScheduleConflictService {
 
         // 4. 教室预约冲突检测（room_booking）
         if (lesson.getClassroomId() != null) {
+            // INC-127：此前按教室全表捞预约（不带任何时间条件），
+            // 既有跨日无效比对、又随预约量线性变慢。改为在 SQL 层直接筛出时间段有交叠的预约。
             List<RoomBooking> roomBookings = roomBookingMapper.selectList(
                     new LambdaQueryWrapper<RoomBooking>()
-                            .eq(RoomBooking::getClassroomId, lesson.getClassroomId()));
+                            .eq(RoomBooking::getClassroomId, lesson.getClassroomId())
+                            .lt(RoomBooking::getStartTime, newEndDateTime)
+                            .gt(RoomBooking::getEndTime, newStartDateTime));
             for (RoomBooking booking : roomBookings) {
                 boolean overlap = newStartDateTime.isBefore(booking.getEndTime())
                         && newEndDateTime.isAfter(booking.getStartTime());

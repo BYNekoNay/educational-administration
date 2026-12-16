@@ -310,7 +310,7 @@ class LeaveRequestServiceMockTest {
     }
 
     @Test
-    @DisplayName("审核通过但无在班记录 — 不创建考勤不崩溃")
+    @DisplayName("审核通过但学员已不在班 — 拒绝审批而非静默跳过（INC-114）")
     void audit_ApproveNoEnrollment() {
         LeaveRequest lr = new LeaveRequest();
         lr.setId(1L);
@@ -323,9 +323,13 @@ class LeaveRequestServiceMockTest {
         when(classStudentMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
         when(scheduleLessonMapper.selectById(500L)).thenReturn(lesson(500L, 5L, LocalDate.now().plusDays(7)));
 
-        LeaveRequest result = leaveRequestService.audit(1L, 2, 99L, "同意");
+        // INC-114 口径变更：学员已不在该班时不再「静默跳过考勤创建但仍标记通过」，
+        // 而是直接拒绝审批 —— 原行为会让家长收到「已通过」却没有任何请假考勤与课时回冲，
+        // 且单据已成终态无法重审，这门课永久按已扣课时挂着。
+        assertThatThrownBy(() -> leaveRequestService.audit(1L, 2, 99L, "同意"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("已不在此班级");
 
-        assertThat(result.getStatus()).isEqualTo(2);
         verify(attendanceMapper, never()).insert(any(Attendance.class));
         verify(scheduleLessonMapper, never()).selectList(any());
     }

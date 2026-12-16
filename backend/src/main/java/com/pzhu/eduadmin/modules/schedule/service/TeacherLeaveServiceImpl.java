@@ -3,7 +3,9 @@ package com.pzhu.eduadmin.modules.schedule.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.pzhu.eduadmin.common.AfterCommitNotifier;
 import com.pzhu.eduadmin.common.BusinessException;
+import com.pzhu.eduadmin.modules.notification.entity.Notification;
 import com.pzhu.eduadmin.modules.course.entity.ClassGroup;
 import com.pzhu.eduadmin.modules.course.entity.Course;
 import com.pzhu.eduadmin.modules.course.mapper.ClassGroupMapper;
@@ -38,6 +40,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -62,6 +65,18 @@ public class TeacherLeaveServiceImpl implements TeacherLeaveService {
     private final TeacherCourseMapper teacherCourseMapper;
     private final SubstituteAssignmentService substituteAssignmentService;
     private final OperationLogService operationLogService;
+
+    /**
+     * INC-125：教师请假/代课域的教师侧通知。
+     *
+     * <p>原实现只在调课域给申请人发通知（{@code ADJUST_AUDIT}），请假域批完只在管理端页面刷新结果，
+     * 请假教师本人不知道自己的申请被批/被驳回、也不知道哪几节课安排给了谁；被指定代课的教师更是
+     * 只能靠自己去课表里发现「莫名多出来一节课」。可选注入，避免破坏既有手工构造的单元测试。</p>
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.notification.service.NotificationService notificationService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.notification.service.ParentNotifyService parentNotifyService;
 
     // ==================== 教师端 ====================
 
@@ -287,6 +302,17 @@ public class TeacherLeaveServiceImpl implements TeacherLeaveService {
         } catch (Exception e) {
             log.warn("操作日志记录失败: {}", e.getMessage());
         }
+        // INC-125：驳回必须回执给请假教师，否则教师只知道自己「提交过」，
+        // 不知道申请被拒、课程仍挂在本人名下，直接造成教学事故。
+        if (notificationService != null) {
+            String reason = remark != null && !remark.isBlank() ? "原因：" + remark.trim() : "未填写原因";
+            AfterCommitNotifier.run(() -> notificationService.sendOnce(leave.getTeacherId(),
+                    buildNotice("LEAVE_AUDIT", "请假申请被驳回",
+                            "您 " + leave.getStartDate() + " 至 " + leave.getEndDate()
+                                    + " 的请假申请未通过，" + reason
+                                    + "。该时段课程仍按原课表执行，如有异议请联系教务。", id),
+                    "LEAVE_AUDIT:REJECT:" + id + ":" + java.time.LocalDate.now()));
+        }
         return leave;
     }
 
@@ -295,6 +321,25 @@ public class TeacherLeaveServiceImpl implements TeacherLeaveService {
     private LeaveDispatchResult handleDispatch(TeacherLeave leave, TeacherLeaveDispatchRequest request,
                                                Long auditorId, boolean approving) {
         LeaveDispatchResult result = new LeaveDispatchResult();
+        // INC-77：审批「通过」必须真的影响到课次。
+        // 此前 assignments 传空也会走下去：refreshProgress 算出 resolved=0，请假单停在 1-待审核，
+        // 但接口返回 200 且教师收到「审批已通过」回执，实际上他名下的课一节都没改派——
+        // 教务以为处理完了，教师以为课被接了，两边都错过自己的课。
+        // 若该时段本来就没有待上课次（例如排课还没生成，或历史死单），就直接拒绝并说明原因。
+        if (request == null || request.getAssignments() == null || request.getAssignments().isEmpty()) {
+            Long pendingLessons = scheduleLessonMapper.selectCount(new LambdaQueryWrapper<ScheduleLesson>()
+                    .eq(ScheduleLesson::getTeacherId, leave.getTeacherId())
+                    .between(ScheduleLesson::getLessonDate, leave.getStartDate(), leave.getEndDate())
+                    .eq(ScheduleLesson::getStatus, 1));
+            long pending = pendingLessons == null ? 0L : pendingLessons;
+            if (approving && pending == 0) {
+                throw new BusinessException(409, "该教师在此请假时段内没有待上课次，无法按「通过并安排代课」处理。"
+                        + "请先完成排课再审批；若这是一条不应继续存在的历史请假单，请改用「驳回」关闭它");
+            }
+            if (!approving) {
+                throw new BusinessException(400, "请至少选择一节需要改派的课次");
+            }
+        }
         // 同一请求内重复提交同一课次时只处理一次，避免重复生成代课课次
         Map<Long, TeacherLeaveDispatchRequest.Assignment> assignments = new java.util.LinkedHashMap<>();
         for (TeacherLeaveDispatchRequest.Assignment a : request.getAssignments()) {
@@ -363,7 +408,97 @@ public class TeacherLeaveServiceImpl implements TeacherLeaveService {
         } catch (Exception e) {
             log.warn("操作日志记录失败: {}", e.getMessage());
         }
+        // INC-125：给请假教师回执 + 给每位被指派的代课教师单独通知
+        AfterCommitNotifier.run(() -> notifyDispatchResult(leave, result, approving));
         return result;
+    }
+
+    /**
+     * INC-125：请假审批/补派后的教师侧通知。
+     *
+     * <p>回执发给请假教师（审批与补派用不同去重前缀，补派不会因同日审批被吞掉），
+     * 代课教师按人各发一条（同一教师被派多节课只发一条汇总，避免刷屏）。</p>
+     */
+    private void notifyDispatchResult(TeacherLeave leave, LeaveDispatchResult result, boolean approving) {
+        if (notificationService == null || leave == null) {
+            return;
+        }
+        try {
+            // 1) 请假教师回执
+            String progress = "已安排代课 " + result.getResolvedCount() + " 节"
+                    + (result.getSkippedCount() > 0 ? "，" + result.getSkippedCount() + " 节因已有待审调课申请被跳过" : "")
+                    + (result.getFailedCount() > 0 ? "，" + result.getFailedCount() + " 节安排失败" : "");
+            String title = approving ? "请假申请已通过" : "请假代课补派结果";
+            String content = "您 " + leave.getStartDate() + " 至 " + leave.getEndDate()
+                    + " 的请假申请" + (approving ? "已审批通过" : "已完成补派") + "：" + progress
+                    + "。未安排的课次请留意后续通知或联系教务。";
+            notificationService.sendOnce(leave.getTeacherId(),
+                    buildNotice("LEAVE_AUDIT", title, content, leave.getId()),
+                    "LEAVE_AUDIT:" + (approving ? "APPROVE" : "DISPATCH") + ":" + leave.getId() + ":"
+                            + result.getResolvedCount() + ":" + java.time.LocalDate.now());
+        } catch (Exception e) {
+            log.warn("请假审批回执通知失败, leaveId={}", leave.getId(), e);
+        }
+        try {
+            // 2) 代课教师：按目标教师汇总，一人一条
+            Map<Long, List<Long>> byTeacher = new LinkedHashMap<>();
+            for (LeaveDispatchResult.Detail d : result.getDetails()) {
+                if (!"RESOLVED".equals(d.getResult()) || d.getTargetTeacherId() == null) {
+                    continue;
+                }
+                byTeacher.computeIfAbsent(d.getTargetTeacherId(), k -> new ArrayList<>())
+                        .add(d.getSubstituteLessonId());
+            }
+            String leaveTeacherName = teacherDisplayName(leave.getTeacherId());
+            for (Map.Entry<Long, List<Long>> entry : byTeacher.entrySet()) {
+                try {
+                    Notification n = new Notification();
+                    n.setType("SUBSTITUTE_ASSIGNED");
+                    n.setTitle("您有新的代课任务");
+                    n.setContent("因教师「" + leaveTeacherName + "」请假（" + leave.getStartDate()
+                            + " 至 " + leave.getEndDate() + "），已为您安排 " + entry.getValue().size()
+                            + " 节课的代课，请前往「我的课表」确认上课时间与班级。");
+                    n.setRelatedId(leave.getId());
+                    notificationService.sendOnce(entry.getKey(), n,
+                            "SUBSTITUTE_ASSIGNED:" + leave.getId() + ":" + entry.getKey() + ":"
+                                    + java.time.LocalDate.now());
+                } catch (Exception e) {
+                    log.warn("代课指派通知失败, leaveId={}, teacherId={}",
+                            leave.getId(), entry.getKey(), e);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("代课教师通知整体失败, leaveId={}", leave.getId(), e);
+        }
+    }
+
+    /** 教师显示名（真实姓名优先，退回账号昵称）。 */
+    private String teacherDisplayName(Long teacherId) {
+        if (teacherId == null) {
+            return "任课教师";
+        }
+        try {
+            User user = userMapper.selectById(teacherId);
+            if (user == null) {
+                return "任课教师";
+            }
+            if (user.getRealName() != null && !user.getRealName().isBlank()) {
+                return user.getRealName();
+            }
+            return user.getUsername() != null && !user.getUsername().isBlank()
+                    ? user.getUsername() : ("教师" + teacherId);
+        } catch (Exception e) {
+            return "任课教师";
+        }
+    }
+
+    private Notification buildNotice(String type, String title, String content, Long relatedId) {
+        Notification n = new Notification();
+        n.setType(type);
+        n.setTitle(title);
+        n.setContent(content);
+        n.setRelatedId(relatedId);
+        return n;
     }
 
     /** 逐节校验归属/时段/状态；返回 null 表示通过，否则返回失败原因。 */

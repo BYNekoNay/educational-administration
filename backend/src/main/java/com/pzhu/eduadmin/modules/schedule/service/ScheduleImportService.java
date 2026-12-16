@@ -1,6 +1,7 @@
 package com.pzhu.eduadmin.modules.schedule.service;
 
 import com.pzhu.eduadmin.common.BusinessException;
+import com.pzhu.eduadmin.common.CacheNames;
 import com.pzhu.eduadmin.common.excel.ExcelImportUtil;
 import com.pzhu.eduadmin.common.excel.ImportResult;
 import com.pzhu.eduadmin.modules.course.entity.ClassGroup;
@@ -13,7 +14,9 @@ import com.pzhu.eduadmin.modules.user.entity.User;
 import com.pzhu.eduadmin.modules.user.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.ByteArrayInputStream;
@@ -49,7 +52,17 @@ public class ScheduleImportService {
         return ExcelImportUtil.buildTemplate(HEADERS.toArray(new String[0]), SAMPLE);
     }
 
-    /** 批量导入：无冲突行落库，冲突/非法行记录行号与原因跳过。 */
+    /**
+     * 批量导入：无冲突行落库，冲突/非法行记录行号与原因跳过。
+     *
+     * <p>INC-93：此前无事务无缓存失效——导入中途抛非预期异常会留下「半批课表」，
+     * 且看板/预警缓存继续显示导入前的课次数。补 {@code @Transactional} 后，
+     * 逐行校验失败仍然只跳过该行（部分成功是预期语义），但数据库层的非预期异常整批回滚；
+     * {@code @CacheEvict} 保证导入结果立刻反映到看板。</p>
+     */
+    @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY},
+            allEntries = true)
     public ImportResult importSchedules(MultipartFile file) {
         ExcelImportUtil.validateUpload(file);
         List<ExcelImportUtil.RowData> rows;
@@ -72,6 +85,10 @@ public class ScheduleImportService {
                 }
                 scheduleLessonMapper.insert(lesson);
                 result.setSuccessCount(result.getSuccessCount() + 1);
+                if (Integer.valueOf(2).equals(lesson.getStatus())) {
+                    result.addNotice(row.rowNum(), "上课日期早于今天，已按「已完成」入库（不产生考勤待补录预警，"
+                            + "也不会被定时结课改写）；如需补录考勤请先在课表里撤销结课。");
+                }
             } catch (IllegalArgumentException e) {
                 result.addError(row.rowNum(), e.getMessage());
             }
@@ -149,6 +166,10 @@ public class ScheduleImportService {
             throw new IllegalArgumentException("结束时间(" + endStr + ")必须晚于开始时间(" + startStr + ")");
         }
         // 说明：导入允许历史日期（用于补录/迁移历史课表），过去日期拦截只作用于新增/批量排课入口。
+        // INC-93：但历史行不能一律按「待上课」入库——那样每行都会结课成已完成并生成「考勤待补录」预警，
+        // 迁移一次旧课表就能把教务预警刷屏。今天以前的行直接按「已完成」入库（无考勤则不计薪资/课消），
+        // 需要补录时教务在课表里撤销结课即可。
+        boolean past = lessonDate.isBefore(LocalDate.now());
 
         ScheduleLesson lesson = new ScheduleLesson();
         lesson.setClassId(classId);
@@ -157,7 +178,10 @@ public class ScheduleImportService {
         lesson.setLessonDate(lessonDate);
         lesson.setStartTime(start);
         lesson.setEndTime(end);
-        lesson.setStatus(1); // 待上课
+        lesson.setStatus(past ? 2 : 1); // 历史=已完成，今天及以后=待上课
+        if (past) {
+            lesson.setCompleteTime(java.time.LocalDateTime.of(lessonDate, end));
+        }
         return lesson;
     }
 

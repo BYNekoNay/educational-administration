@@ -298,20 +298,24 @@ public class StatisticsServiceImpl implements StatisticsService {
         }
         for (int i = 5; i >= 0; i--) {
             YearMonth ym = YearMonth.now().minusMonths(i);
-            long lessonsInMonth = allLessons.stream().filter(l -> {
-                LocalDate d = l.getLessonDate();
-                return d != null && YearMonth.from(d).equals(ym);
-            }).count();
-            Set<Long> monthLessonIds = allLessons.stream().filter(l -> {
-                LocalDate d = l.getLessonDate();
-                return d != null && YearMonth.from(d).equals(ym);
-            }).map(ScheduleLesson::getId).collect(Collectors.toSet());
-            long attended = allAttendances.stream().filter(a -> monthLessonIds.contains(a.getLessonId()) && a.getStatus() != null && (a.getStatus() == 1 || a.getStatus() == 2)).count();
-            // 分母口径与仪表盘卡片(buildCards)统一，含 1=到场,2=迟到,3=请假,4=缺勤
-            long total = allAttendances.stream().filter(a -> monthLessonIds.contains(a.getLessonId()) && a.getStatus() != null && (a.getStatus() == 1 || a.getStatus() == 2 || a.getStatus() == 3 || a.getStatus() == 4)).count();
-            BigDecimal rate = total > 0
-                    ? BigDecimal.valueOf(attended).multiply(BigDecimal.valueOf(100)).divide(BigDecimal.valueOf(total), 1, RoundingMode.HALF_UP)
-                    : BigDecimal.ZERO;
+            // INC-74：近 6 月到课率趋势改用与仪表盘卡片完全相同的口径（AttendanceRateCalculator），
+            // 分母 = 当日在班名册还原的应到人次，不再是「已录考勤行数」——
+            // 漏点名的课次在旧口径里根本不进分母，趋势线会比卡片明显偏高，同一指标两张脸。
+            BigDecimal rate;
+            if (attendanceRateCalculator != null) {
+                rate = attendanceRateCalculator.calculate(ym.atDay(1), ym.atEndOfMonth(), null).ratePercent();
+            } else {
+                // 兼容既有手工构造的单测（未注入计算器）：回退旧的已录考勤口径
+                Set<Long> monthLessonIds = allLessons.stream().filter(l -> {
+                    LocalDate d = l.getLessonDate();
+                    return d != null && YearMonth.from(d).equals(ym);
+                }).map(ScheduleLesson::getId).collect(Collectors.toSet());
+                long attended = allAttendances.stream().filter(a -> monthLessonIds.contains(a.getLessonId()) && a.getStatus() != null && (a.getStatus() == 1 || a.getStatus() == 2)).count();
+                long total = allAttendances.stream().filter(a -> monthLessonIds.contains(a.getLessonId()) && a.getStatus() != null && (a.getStatus() == 1 || a.getStatus() == 2 || a.getStatus() == 3 || a.getStatus() == 4)).count();
+                rate = total > 0
+                        ? BigDecimal.valueOf(attended).multiply(BigDecimal.valueOf(100)).divide(BigDecimal.valueOf(total), 1, RoundingMode.HALF_UP)
+                        : BigDecimal.ZERO;
+            }
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("month", ym.format(fmt));
             item.put("rate", rate);

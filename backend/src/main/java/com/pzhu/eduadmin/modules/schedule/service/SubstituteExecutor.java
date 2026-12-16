@@ -49,6 +49,18 @@ public class SubstituteExecutor {
     private final ParentNotifyService parentNotifyService;
 
     /**
+     * INC-128：代课写审计日志。
+     *
+     * <p>原实现只有一行 {@code log.info}，代课改写了课次状态、生成了新上新课次、回冲了考勤扣减，
+     * {@code operation_log} 里却完全没有痕迹——而代课直接影响教师薪资单（代课课次计薪），
+     * 出问题时既无法追溯「谁在什么时候把谁的课换给了谁」，也无法与薪资争议对账。</p>
+     *
+     * <p>可选注入，避免破坏既有手工 {@code new SubstituteExecutor(...)} 的测试。</p>
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.statistics.service.OperationLogService operationLogService;
+
+    /**
      * 执行代课（时间继承原课次）。
      *
      * @param oldLesson       被替换的原课次（必须仍为待上课 status=1）
@@ -146,6 +158,8 @@ public class SubstituteExecutor {
         oldLesson.setStatus(4);
 
         // 冲突检测放在 CAS 之后：原课次已是 status=4，不会被 detect 成冲突；同时防止并发重复代课
+        // INC-75：先取 schedule_lock 行锁再检测，保证「检测→插入」串行（详见 AdjustRequestServiceImpl 同处注释）
+        scheduleLessonMapper.lockAutoSchedule();
         List<String> conflicts = scheduleConflictService.checkConflict(newLesson);
         if (!conflicts.isEmpty()) {
             throw new BusinessException(409, "代课冲突：" + String.join("；", conflicts));
@@ -156,6 +170,21 @@ public class SubstituteExecutor {
         // 回冲原课次已扣减的考勤课时（与调课审批同口径）
         attendanceService.reverseDeductByLessonId(oldLesson.getId(),
                 operatorId != null ? operatorId : applicantId);
+
+        // INC-128：三步写库动作（翻转原课次、新增代课课次、回冲考勤）全部落审计日志，
+        // 单节课调课指定代课（leaveId 为 null）同样记录，不再只有请假代课才有痕迹。
+        // 代课直接决定薪资归属（新课次计薪给代课教师），必须可反查「谁把谁的课换给了谁」。
+        if (operationLogService != null) {
+            operationLogService.logStrict("SCHEDULE",
+                    "代课执行：原课次 " + oldLesson.getId() + "（" + oldLesson.getLessonDate() + " "
+                            + oldLesson.getStartTime() + "，原教师 " + oldLesson.getTeacherId()
+                            + "）置为已代课，新增代课课次 " + newLesson.getId() + "（代课教师 "
+                            + targetTeacherId + "，" + newLesson.getLessonDate() + " "
+                            + newLesson.getStartTime() + "），并回冲原课次考勤扣减"
+                            + (leaveId != null ? "，关联请假单 " + leaveId : "，来源：单节课调课/手动代课")
+                            + "；代课课次计入代课教师薪资",
+                    "SCHEDULE_LESSON", oldLesson.getId());
+        }
 
         // 事务提交后通知受影响班级家长「课程教师变更」
         final Long notifyLeaveId = leaveId;

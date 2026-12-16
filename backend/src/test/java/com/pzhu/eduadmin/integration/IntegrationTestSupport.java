@@ -200,6 +200,11 @@ abstract class IntegrationTestSupport {
         classStudent.setClassId(classId);
         classStudent.setStudentId(studentId);
         classStudent.setStatus(status);
+        // INC-89 暴露的夹具缺陷：class_student.join_time 是 NOT NULL DEFAULT CURRENT_TIMESTAMP，
+        // 不显式设置就等于「今天才进班」；而多数考勤用例的课次日期是昨天，
+        // 按「课次当日在班名册」还原时这个学员会被判定为当天尚未加入而剔除，点名名单变空。
+        // 集成用例表达的语义都是「早已在该班」，因此统一取一个足够早的进班时间。
+        classStudent.setJoinTime(java.time.LocalDateTime.now().minusDays(60));
         classStudentMapper.insert(classStudent);
         return classStudent;
     }

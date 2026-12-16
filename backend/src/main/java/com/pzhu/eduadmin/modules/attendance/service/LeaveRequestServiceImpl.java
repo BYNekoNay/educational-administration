@@ -21,6 +21,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+// INC-113：请假审批会写 attendance 与 lesson_flow（把课次改判为请假并回冲课时），
+// 但本类此前一个 @CacheEvict 都没有，仪表盘与风险预警在 TTL 内仍按「到课」口径展示。
+import org.springframework.cache.annotation.CacheEvict;
+import com.pzhu.eduadmin.common.CacheNames;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
@@ -98,6 +102,7 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public LeaveRequest submitLeaveRequest(Long parentUserId, Long studentId, Long scheduleId,
                                            LocalDate lessonDate, String reason) {
         if (scheduleId == null) {
@@ -188,6 +193,7 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public LeaveRequest audit(Long id, Integer status, Long auditUserId, String remark) {
         if (status != 2 && status != 3) {
             throw new BusinessException(400, "审核状态只能为2(通过)或3(驳回)");
@@ -247,8 +253,13 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
                 .eq(ClassStudent::getClassId, lesson.getClassId())
                 .eq(ClassStudent::getStatus, 1));
         if (inClass == null || inClass == 0) {
-            log.warn("请假审批跳过考勤创建：学员 {} 已不在课次 {} 的班级", lr.getStudentId(), lesson.getId());
-            return;
+            // INC-114：原先这里只 log.warn + return。因为 audit() 已把请假单 CAS 成 2-已通过，
+            // 静默返回等于「家长收到已通过、系统里却既无请假考勤也无课时回冲」，
+            // 单据已成 2 无法重审，这节缺勤永久按已扣课时挂着。
+            // 改为抛异常：本方法在 audit() 的 @Transactional 内，抛出后状态回滚，
+            // 请假单停在 1-待审核，结论如实回传给操作人并可人工处理。
+            throw new BusinessException(409, "该学员已不在此班级（已退班或已转班），无法自动登记请假考勤。"
+                    + "请先在学员管理中确认去留：若为误操作可重新入班后再审批；若确已退班，请驳回该请假单");
         }
         // 回填 scheduleId，保证后续撤销/补课能定位到同一课次
         if (lr.getScheduleId() == null || !lr.getScheduleId().equals(lesson.getId())) {
@@ -372,6 +383,7 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public LeaveRequest auditByTeacher(Long id, Integer status, Long auditUserId, String remark) {
         LeaveRequest lr = leaveRequestMapper.selectById(id);
         if (lr == null) throw new BusinessException(404, "请假记录不存在");
@@ -421,6 +433,7 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public LeaveRequest revokeApproval(Long id, Long operatorId, String reason) {
         LeaveRequest lr = leaveRequestMapper.selectById(id);
         if (lr == null) throw new BusinessException(404, "请假记录不存在");
@@ -461,6 +474,7 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public LeaveRequest revokeApprovalByTeacher(Long id, Long teacherId, String reason) {
         LeaveRequest lr = leaveRequestMapper.selectById(id);
         if (lr == null) throw new BusinessException(404, "请假记录不存在");
@@ -470,6 +484,7 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public LeaveRequest withdrawByParent(Long id, Long parentUserId, String reason) {
         LeaveRequest lr = leaveRequestMapper.selectById(id);
         if (lr == null) throw new BusinessException(404, "请假记录不存在");

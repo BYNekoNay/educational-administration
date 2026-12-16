@@ -253,9 +253,14 @@ class ExcelImportTest {
     @Test
     @DisplayName("排课导入：合法行落库（status=1 待上课），冲突行精确行号拦截")
     void scheduleImport_conflictRowSkippedWithRowNum() {
+        // 用例断言的是「导入未来课次 → status=1 待上课」。INC-95 之后，导入历史日期的课次
+        // 会按已完成（status=2 + complete_time）入库，因此这里不能用写死的日期，
+        // 否则日历一走就自动变成历史日期、断言失真。改为相对今天取未来日期。
+        String day1 = java.time.LocalDate.now().plusDays(30).toString();
+        String day2 = java.time.LocalDate.now().plusDays(31).toString();
         List<List<String>> rows = List.of(
-                List.of("1", "3", "2", "2026-12-05", "09:00", "10:30"),
-                List.of("1", "3", "2", "2026-12-06", "09:00", "10:30")
+                List.of("1", "3", "2", day1, "09:00", "10:30"),
+                List.of("1", "3", "2", day2, "09:00", "10:30")
         );
         MockMultipartFile file = toFile(xlsx(ScheduleImportService.HEADERS, rows), "schedules.xlsx");
         mockScheduleRefsExist();
@@ -278,7 +283,7 @@ class ExcelImportTest {
         ScheduleLesson saved = captor.getValue();
         assertThat(saved.getClassId()).isEqualTo(1L);
         assertThat(saved.getTeacherId()).isEqualTo(3L);
-        assertThat(saved.getLessonDate()).isEqualTo(java.time.LocalDate.of(2026, 12, 5));
+        assertThat(saved.getLessonDate()).isEqualTo(java.time.LocalDate.now().plusDays(30));
         assertThat(saved.getStartTime()).isEqualTo(LocalTime.of(9, 0));
         assertThat(saved.getStatus()).isEqualTo(1);
     }

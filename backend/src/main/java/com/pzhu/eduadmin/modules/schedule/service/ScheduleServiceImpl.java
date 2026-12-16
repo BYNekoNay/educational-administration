@@ -403,7 +403,75 @@ public class ScheduleServiceImpl implements ScheduleService {
         }
     }
 
+    /**
+     * INC-119：批量新增课次时按教师汇总一条通知，而不是逐课次刷屏。
+     *
+     * <p>家长侧早就是「按班一条汇总」（{@code notifyLessonsBatchCreated}），教师侧却仍是每节课一条：
+     * 一次排 20 节课 → 教师收到 20 条只有日期的通知，既看不出班级、也淹掉了后续真正要看的调课通知。
+     * 三种排课入口（单节、批量、智能/模板）的通知策略在此统一为「批量一律按人/按班汇总一条」。</p>
+     */
+    private void notifyLessonsBatchToTeachers(List<ScheduleLesson> lessons) {
+        if (lessons == null || lessons.isEmpty()) {
+            return;
+        }
+        Map<Long, List<ScheduleLesson>> byTeacher = new java.util.LinkedHashMap<>();
+        for (ScheduleLesson lesson : lessons) {
+            if (lesson.getTeacherId() == null) {
+                continue;
+            }
+            byTeacher.computeIfAbsent(lesson.getTeacherId(), k -> new ArrayList<>()).add(lesson);
+        }
+        for (Map.Entry<Long, List<ScheduleLesson>> entry : byTeacher.entrySet()) {
+            List<ScheduleLesson> list = entry.getValue();
+            Set<Long> classIds = list.stream().map(ScheduleLesson::getClassId)
+                    .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toSet());
+            String classNames = classIds.isEmpty() ? "" : classIds.stream()
+                    .map(this::classNameQuietly)
+                    .filter(java.util.Objects::nonNull)
+                    .distinct()
+                    .collect(java.util.stream.Collectors.joining("、"));
+            java.time.LocalDate from = list.stream().map(ScheduleLesson::getLessonDate)
+                    .filter(java.util.Objects::nonNull).min(java.time.LocalDate::compareTo).orElse(null);
+            java.time.LocalDate to = list.stream().map(ScheduleLesson::getLessonDate)
+                    .filter(java.util.Objects::nonNull).max(java.time.LocalDate::compareTo).orElse(null);
+            final Notification n = new Notification();
+            n.setUserId(entry.getKey());
+            n.setType("SCHEDULE_CHANGE");
+            n.setTitle("新增课次安排");
+            n.setContent("已为您安排 " + list.size() + " 节课"
+                    + (classNames.isEmpty() ? "" : "（班级：" + classNames + "）")
+                    + (from != null ? "，时间范围 " + from + (to != null && !to.equals(from) ? " ~ " + to : "") : "")
+                    + "，详见「我的课表」。");
+            n.setRelatedId(list.get(0).getId());
+            final Long teacherId = entry.getKey();
+            runAfterCommit(() -> {
+                try {
+                    notificationService.send(teacherId, n);
+                } catch (Exception ignored) {
+                    // 通知失败不影响主业务
+                }
+            });
+        }
+    }
+
+    private String classNameQuietly(Long classId) {
+        try {
+            ClassGroup cg = classGroupMapper.selectById(classId);
+            return cg != null ? cg.getClassName() : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 事务提交后派发（无事务时立即执行），避免回滚产生幽灵通知。
+     *  复用类尾 {@code runAfterCommit(Runnable)}，此处不再重复定义。 */
+
     @Override
+    // INC-92：更新课次要跑「冲突检测 + 落库 + 通知」，此前既无事务（updateById 与后续
+    // 校验/通知不在同一事务，异常时课次已改而通知与回滚不一致），也不清看板缓存
+    // （到课率、风险预警按课次统计，改时间后看板最长滞后一个 TTL），且没有并发前置条件。
+    @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public ScheduleLesson updateLesson(ScheduleLesson lesson) {
         // 加载现有记录并合并非 null 字段，确保部分更新时冲突检测使用完整数据
         ScheduleLesson existing = scheduleLessonMapper.selectById(lesson.getId());
@@ -418,19 +486,20 @@ public class ScheduleServiceImpl implements ScheduleService {
         List<Attendance> lessonAttendances = attendanceService.getByLessonId(lesson.getId());
         boolean hasAttendance = lessonAttendances != null && !lessonAttendances.isEmpty();
 
+        // INC-91：课次状态不再允许通过普通编辑（PUT）改写。
+        // 结课/撤销结课/取消各自带考勤校验、薪资校验、通知与审计，走 PUT 会全部绕过：
+        // 例如把已完成课次直接改回待上课，已扣课时与薪资单不会回滚，考勤仍挂着「已完成」课次。
         Integer targetStatus = lesson.getStatus();
-        if (targetStatus != null) {
-            if (targetStatus < 1 || targetStatus > 3) {
-                throw new BusinessException(400, "课次状态仅支持 1-待上课、2-已完成、3-已取消；调课请走调课流程");
-            }
-            if (hasAttendance && targetStatus != 2) {
-                throw new BusinessException(409, "该课次已产生有效考勤，只能保持/确认为已完成，不能改为待上课或已取消");
-            }
+        if (targetStatus != null && !targetStatus.equals(existing.getStatus())) {
+            throw new BusinessException(409,
+                    "课次状态不能通过编辑修改，请使用「确认结课 / 撤销结课 / 调课 / 删除」等专用操作");
         }
+        targetStatus = null;
 
         // A4：合并前快照排课要素，更新后比对，用于家长「课程调整」通知
         ScheduleLesson before = new ScheduleLesson();
         before.setId(existing.getId());
+        before.setStatus(existing.getStatus());
         before.setLessonDate(existing.getLessonDate());
         before.setStartTime(existing.getStartTime());
         before.setEndTime(existing.getEndTime());
@@ -450,15 +519,8 @@ public class ScheduleServiceImpl implements ScheduleService {
             if (fieldChanged) {
                 throw new BusinessException(409, "该课次已产生有效考勤，排课信息不可修改（仅可确认结课）");
             }
-            if (targetStatus != null) {
-                existing.setStatus(2);
-            }
-            scheduleLessonMapper.updateById(existing);
-            ScheduleLesson updated = scheduleLessonMapper.selectById(lesson.getId());
-            if (targetStatus != null && targetStatus == 2) {
-                notifyLessonTeacher(updated, "SCHEDULE_CHANGE", "课次已确认结课");
-            }
-            return updated;
+            // INC-91 后状态不再经此路径变更，排课要素又未改动，直接返回，不做无意义写入
+            return existing;
         }
 
         if (lesson.getLessonDate() != null) existing.setLessonDate(lesson.getLessonDate());
@@ -487,7 +549,18 @@ public class ScheduleServiceImpl implements ScheduleService {
         if (!conflicts.isEmpty()) {
             throw new BusinessException(409, "排课冲突：" + String.join("；", conflicts));
         }
-        scheduleLessonMapper.updateById(existing);
+        // INC-92：冲突检测与落库之间存在「先查后写」窗口——同班同时段的两次并发编辑
+        // 都能通过检测、双双落库；自动结课/教务确认结课也可能在窗口内改掉状态。
+        // 以读到的状态 + 时间三元组作前置条件，被抢改时 0 行受影响并返回 409。
+        int rows = scheduleLessonMapper.update(existing, new LambdaUpdateWrapper<ScheduleLesson>()
+                .eq(ScheduleLesson::getId, before.getId())
+                .eq(ScheduleLesson::getStatus, before.getStatus())
+                .eq(ScheduleLesson::getLessonDate, before.getLessonDate())
+                .eq(ScheduleLesson::getStartTime, before.getStartTime())
+                .eq(ScheduleLesson::getEndTime, before.getEndTime()));
+        if (rows == 0) {
+            throw new BusinessException(409, "课次已被其他操作变更（可能刚被结课或由他人编辑），请刷新后重试");
+        }
         ScheduleLesson updated = scheduleLessonMapper.selectById(lesson.getId());
         notifyLessonTeacher(updated, "SCHEDULE_CHANGE", "课次已更新");
         // A4：排课要素（日期/时间/教室/教师/班级）确有变更才通知家长；仅改状态不打扰
@@ -619,8 +692,9 @@ public class ScheduleServiceImpl implements ScheduleService {
         for (ScheduleLesson lesson : lessons) {
             lesson.setStatus(1);
             scheduleLessonMapper.insert(lesson);
-            notifyLessonTeacher(lesson, "SCHEDULE_CHANGE", "新增课次安排");
         }
+        // INC-119：教师侧同样按人汇总一条，与家长侧的按班汇总对齐
+        notifyLessonsBatchToTeachers(lessons);
         // A4：批量排课按班级各发一条汇总通知（逐条通知会刷屏），afterCommit 派发
         if (parentNotifyService != null && !lessons.isEmpty()) {
             java.util.Map<Long, java.time.LocalDate[]> rangeByClass = new java.util.HashMap<>();

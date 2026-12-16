@@ -324,7 +324,8 @@ class ScheduleServiceMockTest {
         sl.setTeacherId(1L);
         sl.setLessonDate(LocalDate.now().plusDays(7));
         when(scheduleConflictService.checkConflict(any(ScheduleLesson.class))).thenReturn(Collections.emptyList());
-        when(scheduleLessonMapper.updateById(any(ScheduleLesson.class))).thenReturn(1);
+        // INC-92：updateLesson 改为带原状态条件的 CAS 更新（update(entity, wrapper)），生产环境命中自身行返回 1
+        when(scheduleLessonMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
         when(scheduleLessonMapper.selectById(100L)).thenReturn(sl);
         com.pzhu.eduadmin.modules.user.entity.User teacher = new com.pzhu.eduadmin.modules.user.entity.User();
         teacher.setId(1L);
@@ -362,7 +363,8 @@ class ScheduleServiceMockTest {
         request.setLessonDate(LocalDate.now().plusDays(7));
 
         when(scheduleConflictService.checkConflict(any(ScheduleLesson.class))).thenReturn(Collections.emptyList());
-        when(scheduleLessonMapper.updateById(any(ScheduleLesson.class))).thenReturn(1);
+        // INC-92：updateLesson 改为带原状态条件的 CAS 更新（update(entity, wrapper)）
+        when(scheduleLessonMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
         com.pzhu.eduadmin.modules.user.entity.User teacher = new com.pzhu.eduadmin.modules.user.entity.User();
         teacher.setId(1L);
         teacher.setRoleCode("TEACHER");

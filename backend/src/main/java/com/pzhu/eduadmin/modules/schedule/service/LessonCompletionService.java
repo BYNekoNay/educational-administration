@@ -64,6 +64,14 @@ public class LessonCompletionService {
     @Autowired(required = false)
     private ReminderService reminderService;
 
+    /** INC-84：结课时顺带失效挂在课次上的待审申请，可选依赖，便于单测。 */
+    @Autowired(required = false)
+    private com.pzhu.eduadmin.modules.schedule.mapper.ScheduleAdjustRequestMapper scheduleAdjustRequestMapper;
+    @Autowired(required = false)
+    private com.pzhu.eduadmin.modules.attendance.mapper.LeaveRequestMapper leaveRequestMapper;
+    @Autowired(required = false)
+    private com.pzhu.eduadmin.modules.notification.service.NotificationService notificationService;
+
     /** 每 5 分钟扫描一次已结束仍待上课的课次，自动结课。 */
     @Scheduled(cron = "0 */5 * * * ?", zone = "Asia/Shanghai")
     @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
@@ -95,6 +103,12 @@ public class LessonCompletionService {
                     } catch (Exception e) {
                         log.warn("结课考勤待补录评估失败, lessonId={}", lesson.getId(), e);
                     }
+                    // INC-84：结课后该课次上的待审申请已无意义，统一失效并通知发起人
+                    try {
+                        invalidatePendingRequests(lesson);
+                    } catch (Exception e) {
+                        log.warn("结课失效待审申请失败, lessonId={}", lesson.getId(), e);
+                    }
                 }
             }
             if (updated > 0) {
@@ -102,6 +116,99 @@ public class LessonCompletionService {
             }
         } catch (Exception e) {
             log.error("定时结课任务执行异常", e);
+        }
+    }
+
+    /**
+     * INC-84：课次结束时失效其上的待审调课单与待审请假单。
+     *
+     * <p>调课审批与「请假安排代课」都要求原课次仍为待上课（status=1），而本服务的定时结课每 5 分钟
+     * 就会把过期课次置为已完成。课次一结束，仍未审批的申请永远停在「待审批」：教务点通过必然 409，
+     * 列表里一直挂着，既没有超时撤销也没有提醒，成为死单。这里在结课动作上顺带收尾，
+     * 并通知发起人，避免教师以为自己的请假/调课还有效而实际未按排课代课。</p>
+     *
+     * <p>只处理 status=1 的申请，已审结的历史单据不动。</p>
+     */
+    private void invalidatePendingRequests(ScheduleLesson lesson) {
+        if (lesson == null || lesson.getId() == null) {
+            return;
+        }
+        if (scheduleAdjustRequestMapper != null) {
+            List<com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest> pendingAdjusts =
+                    scheduleAdjustRequestMapper.selectList(
+                            new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<
+                                    com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest>()
+                                    .eq(com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest::getLessonId,
+                                            lesson.getId())
+                                    .eq(com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest::getStatus, 1));
+            if (!pendingAdjusts.isEmpty()) {
+                scheduleAdjustRequestMapper.update(null,
+                        new LambdaUpdateWrapper<com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest>()
+                                .in(com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest::getId,
+                                        pendingAdjusts.stream()
+                                                .map(com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest::getId)
+                                                .toList())
+                                .eq(com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest::getStatus, 1)
+                                .set(com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest::getStatus, 4)
+                                .set(com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest::getAuditRemark,
+                                        "课次已结束，调课申请自动失效"));
+                if (notificationService != null) {
+                    for (com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest req : pendingAdjusts) {
+                        notifyRequestInvalid(req.getApplicantId(), "调课申请已失效",
+                                "你为「" + lesson.getLessonDate() + " " + lesson.getStartTime() + "」课次提交的调课申请"
+                                        + "（原因：" + (req.getReason() == null ? "未填写" : req.getReason())
+                                        + "）已因该课次结束而自动失效，如需调整请联系教务重新排课。",
+                                "ADJUST_INVALID:" + req.getId() + ":");
+                    }
+                }
+            }
+        }
+        if (leaveRequestMapper != null) {
+            List<com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest> pendingLeaves =
+                    leaveRequestMapper.selectList(
+                            new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<
+                                    com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest>()
+                                    .eq(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getScheduleId,
+                                            lesson.getId())
+                                    .eq(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getStatus, 1));
+            if (!pendingLeaves.isEmpty()) {
+                leaveRequestMapper.update(null,
+                        new LambdaUpdateWrapper<com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest>()
+                                .in(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getId,
+                                        pendingLeaves.stream()
+                                                .map(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getId)
+                                                .toList())
+                                .eq(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getStatus, 1)
+                                .set(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getStatus, 5)
+                                .set(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getAuditRemark,
+                                        "课次已结束，请假申请自动失效"));
+                if (notificationService != null) {
+                    for (com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest lr : pendingLeaves) {
+                        notifyRequestInvalid(lr.getParentUserId() != null ? lr.getParentUserId() : lr.getStudentId(),
+                                "请假申请已失效",
+                                "你在 " + lr.getLessonDate() + " 提交的请假申请已因该课次结束而自动失效，"
+                                        + "如仍需请假请联系教务补录考勤。",
+                                "LEAVE_INVALID:" + lr.getId() + ":");
+                    }
+                }
+            }
+        }
+    }
+
+    /** 失效通知统一走 sendOnce 幂等；通知失败不影响结课主流程。 */
+    private void notifyRequestInvalid(Long userId, String title, String content, String dedupeKey) {
+        if (userId == null) {
+            return;
+        }
+        try {
+            com.pzhu.eduadmin.modules.notification.entity.Notification n =
+                    new com.pzhu.eduadmin.modules.notification.entity.Notification();
+            n.setType("SCHEDULE_CHANGE");
+            n.setTitle(title);
+            n.setContent(content);
+            notificationService.sendOnce(userId, n, dedupeKey);
+        } catch (Exception e) {
+            log.warn("申请失效通知发送失败: userId={}, dedupeKey={}", userId, dedupeKey, e);
         }
     }
 
@@ -149,6 +256,12 @@ public class LessonCompletionService {
             evaluateAttendancePending(lesson);
         } catch (Exception e) {
             log.warn("结课考勤待补录评估失败, lessonId={}", lessonId, e);
+        }
+        // INC-84：手动确认结课同样要失效该课次上的待审调课/请假单，与定时结路口径一致
+        try {
+            invalidatePendingRequests(lesson);
+        } catch (Exception e) {
+            log.warn("结课失效待审申请失败, lessonId={}", lessonId, e);
         }
         return lesson;
     }

@@ -53,8 +53,10 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.YearMonth;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Map;
@@ -95,9 +97,20 @@ public class AttendanceServiceImpl implements AttendanceService {
     @Autowired(required = false)
     private NotificationService notificationService;
 
+    /** INC-104：课时返还（改判/删除/调课回冲）需要告知家长，可选依赖便于单测。 */
+    @Autowired(required = false)
+    private com.pzhu.eduadmin.modules.notification.service.ParentNotifyService parentNotifyService;
+
     /** 合同强约束（开关默认关闭；单测环境为 null 时跳过）。 */
     @Autowired(required = false)
     private EnrollmentContractGuard contractGuard;
+
+    /** INC-73/89：按课次日期还原当日名册 + 追加补课插班学员（单测环境为 null 时退回当前在班口径）。 */
+    @Autowired(required = false)
+    private com.pzhu.eduadmin.modules.statistics.service.AttendanceRateCalculator attendanceRateCalculator;
+
+    @Autowired(required = false)
+    private com.pzhu.eduadmin.modules.student.mapper.MakeupLessonMapper makeupLessonMapper;
 
     private static final Map<String, SFunction<Attendance, ?>> ATTENDANCE_SORT_MAP = Map.of(
             "id", Attendance::getId,
@@ -183,6 +196,91 @@ public class AttendanceServiceImpl implements AttendanceService {
         return attendanceMapper.selectById(id);
     }
 
+    /**
+     * INC-89/73：把点名名单还原为「课次当日在班」并追加补课插班学员。
+     *
+     * <ol>
+     *   <li>当日在班：按 class_student.join_time / leave_time 过滤，
+     *       已离班但当天仍在班的学员保留（rosterTag=left，可正常补录考勤）；
+     *       课次之后才加入的学员剔除；</li>
+     *   <li>补课插班：该课次作为补课目标课次（makeup_lesson.status=1 已完成）的学员，
+     *       本就不在本班名册，此前考勤记录已写入却在名单里看不到、无法核对或改判，
+     *       这里追加展示（rosterTag=makeup）。</li>
+     * </ol>
+     *
+     * <p>计算器/补课库不可用（单测手工构造）时原样返回当前在读名单。</p>
+     */
+    private List<ClassStudent> restoreRosterAtLessonDate(ScheduleLesson lesson, List<ClassStudent> currentRoster) {
+        if (lesson == null || lesson.getLessonDate() == null || lesson.getClassId() == null) {
+            return currentRoster;
+        }
+        LocalDate lessonDate = lesson.getLessonDate();
+        List<ClassStudent> result = new ArrayList<>();
+
+        if (attendanceRateCalculator != null) {
+            // 重新取该班全部名册行（含已退出），按课次日期还原
+            List<ClassStudent> allRows = classStudentMapper.selectList(
+                    new LambdaQueryWrapper<ClassStudent>().eq(ClassStudent::getClassId, lesson.getClassId()));
+            Set<Long> rosterAtDate = attendanceRateCalculator.rosterAt(allRows, lessonDate);
+            Set<Long> currentIds = currentRoster.stream()
+                    .map(ClassStudent::getStudentId).collect(Collectors.toSet());
+            for (ClassStudent row : allRows) {
+                if (row.getStudentId() == null || !rosterAtDate.contains(row.getStudentId())) {
+                    continue;
+                }
+                if (!currentIds.contains(row.getStudentId())) {
+                    row.setRosterTag("left"); // 当日在班、现已离班/转出
+                    result.add(row);
+                }
+            }
+            // 当前在读但课次当天尚未加入的（新转入补进历史名单）要剔除
+            currentRoster.removeIf(cs -> cs.getStudentId() != null && !rosterAtDate.contains(cs.getStudentId()));
+        }
+        result.addAll(0, currentRoster);
+
+        if (makeupLessonMapper != null) {
+            List<com.pzhu.eduadmin.modules.student.entity.MakeupLesson> makeups =
+                    makeupLessonMapper.selectList(new LambdaQueryWrapper<com.pzhu.eduadmin.modules.student.entity.MakeupLesson>()
+                            .eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getTargetScheduleId, lesson.getId())
+                            .eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getStatus, 1));
+            if (!makeups.isEmpty()) {
+                Set<Long> existing = result.stream()
+                        .map(ClassStudent::getStudentId).collect(Collectors.toSet());
+                List<Long> makeupStudentIds = makeups.stream()
+                        .map(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getStudentId)
+                        .filter(id -> id != null && !existing.contains(id))
+                        .distinct().toList();
+                if (!makeupStudentIds.isEmpty()) {
+                    // 补课插班：只读展示用的临时行，不落 class_student，
+                    // 提交考勤时由 submit 的补课放行分支（INC-73）允许写入。
+                    Map<Long, String> mkNames = loadStudentNamesIncludeDeleted(new HashSet<>(makeupStudentIds));
+                    for (Long sid : makeupStudentIds) {
+                        ClassStudent mk = new ClassStudent();
+                        mk.setClassId(lesson.getClassId());
+                        mk.setStudentId(sid);
+                        mk.setStatus(1);
+                        mk.setStudentName(mkNames.getOrDefault(sid, ""));
+                        mk.setRosterTag("makeup");
+                        result.add(mk);
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
+    /** INC-73：该课次是否为该学员「已完成补课」的目标课次（补课插班放行，且不重复扣课时）。 */
+    private boolean hasCompletedMakeup(Long studentId, Long lessonId) {
+        if (makeupLessonMapper == null || studentId == null || lessonId == null) {
+            return false;
+        }
+        return makeupLessonMapper.selectCount(
+                new LambdaQueryWrapper<com.pzhu.eduadmin.modules.student.entity.MakeupLesson>()
+                        .eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getStudentId, studentId)
+                        .eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getTargetScheduleId, lessonId)
+                        .eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getStatus, 1)) > 0;
+    }
+
     @Override
     public List<ClassStudent> getLessonStudents(Long lessonId) {
         ScheduleLesson lesson = scheduleLessonMapper.selectById(lessonId);
@@ -191,6 +289,10 @@ public class AttendanceServiceImpl implements AttendanceService {
                 new LambdaQueryWrapper<ClassStudent>()
                         .eq(ClassStudent::getClassId, lesson.getClassId())
                         .eq(ClassStudent::getStatus, 1));
+        // INC-89/73：点名名单按课次日期还原「当日在班」，而不是当前在读名单——
+        // 否则转班/退班学员在其原班历史课次里既看不到也无法补录考勤，
+        // 而转入学员会出现在他还没进班的历史课次名单里。
+        students = restoreRosterAtLessonDate(lesson, students);
         Set<Long> studentIds = students.stream().map(ClassStudent::getStudentId).collect(Collectors.toSet());
         Map<Long, String> names = loadStudentNamesIncludeDeleted(studentIds);
         students.forEach(student -> student.setStudentName(names.getOrDefault(student.getStudentId(), "")));
@@ -271,7 +373,7 @@ public class AttendanceServiceImpl implements AttendanceService {
             if ((record.getStatus() == 1 || record.getStatus() == 2)
                     && record.getDeductLessons() != null
                     && record.getDeductLessons().compareTo(BigDecimal.ZERO) > 0) {
-                reverseDeduct(record);
+                reverseDeduct(record, "调课/代课，原课次考勤作废");
                 reversed++;
             }
             // 原课次调课/代课后整体作废：显式标记 status=5（已作废），统计口径自动排除；
@@ -330,9 +432,33 @@ public class AttendanceServiceImpl implements AttendanceService {
         // 1.1 教师角色校验课次归属（行级数据隔离）
         checkTeacherLessonOwnership(lesson);
 
+        // INC-81：班级已停用时，其非历史课次不能再点名。
+        // 停用入口现在会要求同时取消未来课次，但历史遗留数据（停用早于本次修复）里
+        // 仍可能存在「班级 status=0 + 课次 status=1」的组合，放任点名会继续消耗课时并计入薪资。
+        if (lesson.getClassId() != null && lesson.getLessonDate() != null
+                && !lesson.getLessonDate().isBefore(LocalDate.now())) {
+            ClassGroup lessonClass = classGroupMapper.selectById(lesson.getClassId());
+            if (lessonClass != null && Integer.valueOf(0).equals(lessonClass.getStatus())) {
+                throw new BusinessException(409, "该班级已停用，不能为停用班级当天及以后的课次考勤");
+            }
+        }
+
         // 1.2 校验学员是否在该班级报名（status=1 表示活跃报名）——A5 公共件统一口径
-        com.pzhu.eduadmin.common.ClassMembership.assertInClass(classStudentMapper,
-                attendance.getStudentId(), lesson.getClassId(), "该学员未在此班级报名，无法考勤");
+        // INC-73 例外：两类人不在「当前」名册但必须能被点名/改判——
+        //   a) 已有该课次考勤记录的学员（补课插班由 MakeupServiceImpl 直接落库；
+        //      课次当日在班、事后转班退班的学员同样有历史记录）；
+        //   b) 该课次是 TA 已完成补课的目标课次。
+        // 若继续按当前名册硬拦，点名页（已按当日名册 + 补课插班展示）改判会报
+        // 「该学员未在此班级报名，无法考勤」，这些记录将永远无法修正。
+        Attendance existing = attendanceMapper.selectOne(
+                new LambdaQueryWrapper<Attendance>()
+                        .eq(Attendance::getLessonId, attendance.getLessonId())
+                        .eq(Attendance::getStudentId, attendance.getStudentId()));
+        boolean makeupInsertion = existing == null && hasCompletedMakeup(attendance.getStudentId(), lesson.getId());
+        if (existing == null && !makeupInsertion) {
+            com.pzhu.eduadmin.common.ClassMembership.assertInClass(classStudentMapper,
+                    attendance.getStudentId(), lesson.getClassId(), "该学员未在此班级报名，无法考勤");
+        }
 
         // 1.3 合同强约束：开启后未签署报名合同不允许记到课/上课
         if (contractGuard != null) {
@@ -342,20 +468,21 @@ public class AttendanceServiceImpl implements AttendanceService {
             }
         }
 
-        // 2. 去重：同一课次同一学员已有考勤记录 → 先回冲旧扣减，再更新
-        Attendance existing = attendanceMapper.selectOne(
-                new LambdaQueryWrapper<Attendance>()
-                        .eq(Attendance::getLessonId, attendance.getLessonId())
-                        .eq(Attendance::getStudentId, attendance.getStudentId()));
-        // 服务端强制扣减口径：到课(1)/迟到(2)按课次课节数（periodCount，80 分钟课=2 节）扣减，
+        // 2. 服务端强制扣减口径：到课(1)/迟到(2)按课次课节数（periodCount，80 分钟课=2 节）扣减，
         // 请假(3)/缺勤(4)不扣。不采信客户端提交的 deductLessons——两端历史提交值不一致
         // （管理端 1 / 教师端 0.5），且客户端可任意指定扣减值属审计风险；口径以服务端为准。
         // periodCount 缺失（历史课次/单测构造）按 1 节兜底，与 PeriodService.migrateExistingLessons
         // 的 ceil(时长/40) 口径一致；课消（lesson_flow 汇总）随实际扣减自动跟随，回冲按存量对称。
+        // INC-73：补课插班学员的补课已在 makeup_lesson 流程结清（补课到课不扣课时），
+        // 这里保持与 MakeupServiceImpl.recordMakeupAttendance 一致的零扣减，避免二次扣课。
         int deductPeriods = lesson.getPeriodCount() != null && lesson.getPeriodCount() > 0
                 ? lesson.getPeriodCount() : 1;
+        boolean noDeduction = makeupInsertion
+                || (existing != null && existing.getRemark() != null
+                    && existing.getRemark().startsWith("补课到课")
+                    && (attendance.getStatus() == 1 || attendance.getStatus() == 2));
         attendance.setDeductLessons(
-                (attendance.getStatus() == 1 || attendance.getStatus() == 2)
+                (attendance.getStatus() == 1 || attendance.getStatus() == 2) && !noDeduction
                         ? BigDecimal.valueOf(deductPeriods) : BigDecimal.ZERO);
 
         if (existing != null) {
@@ -372,7 +499,7 @@ public class AttendanceServiceImpl implements AttendanceService {
                 throw new BusinessException(409, "该学员已通过请假审批，不可覆盖为缺勤；请先撤销请假审批");
             }
             Integer oldStatus = existing.getStatus();
-            reverseDeduct(existing);
+            reverseDeduct(existing, "考勤改判为" + attendanceStatusLabel(attendance.getStatus()));
             // 直接更新现有记录
             existing.setStatus(attendance.getStatus());
             existing.setDeductLessons(attendance.getDeductLessons());
@@ -387,10 +514,17 @@ public class AttendanceServiceImpl implements AttendanceService {
             }
         } else {
             // 3. 保存考勤
+            Integer oldStatusForNotify = null;
             if (attendance.getCheckTime() == null) attendance.setCheckTime(LocalDateTime.now());
             // 捕获唯一键冲突（并发提交），转为更新路径
             try {
                 attendanceMapper.insert(attendance);
+                // INC-82：向「已结课且所属月份薪资已确认/已发放」的课次补录考勤，同样会改写教师课次统计，
+                // 与改判旧记录的影响一致，必须同样生成薪资待复核待办（此前只有改判会提示）。
+                if (Integer.valueOf(2).equals(lesson.getStatus())) {
+                    notifySalaryReview(lesson, attendance.getId(), null,
+                            attendance.getStatus(), attendance.getStudentId());
+                }
             } catch (org.springframework.dao.DuplicateKeyException e) {
                 Attendance conflicted = attendanceMapper.selectOne(
                         new LambdaQueryWrapper<Attendance>()
@@ -413,13 +547,19 @@ public class AttendanceServiceImpl implements AttendanceService {
                         && hasApprovedLeave(attendance.getStudentId(), lesson)) {
                     throw new BusinessException(409, "该学员已通过请假审批，不可覆盖为缺勤；请先撤销请假审批");
                 }
-                reverseDeduct(conflicted);
+                reverseDeduct(conflicted, "考勤改判为" + attendanceStatusLabel(attendance.getStatus()));
+                oldStatusForNotify = conflicted.getStatus();
                 conflicted.setStatus(attendance.getStatus());
                 conflicted.setDeductLessons(attendance.getDeductLessons());
                 if (attendance.getCheckTime() != null) conflicted.setCheckTime(attendance.getCheckTime());
                 if (attendance.getRemark() != null) conflicted.setRemark(attendance.getRemark());
                 attendanceMapper.updateById(conflicted);
                 attendance.setId(conflicted.getId());
+                // INC-82：并发转为更新的分支同样要给出薪资复核提示，口径与正常改判一致
+                if (!Objects.equals(oldStatusForNotify, attendance.getStatus())) {
+                    notifySalaryReview(lesson, conflicted.getId(), oldStatusForNotify,
+                            attendance.getStatus(), attendance.getStudentId());
+                }
             }
         }
 
@@ -744,6 +884,14 @@ public class AttendanceServiceImpl implements AttendanceService {
 
     /** 回冲旧考勤扣减（到课/迟到扣减均需回冲）*/
     private void reverseDeduct(Attendance old) {
+        reverseDeduct(old, "考勤变更");
+    }
+
+    /**
+     * INC-104：回冲需要家长可见。此前只有「扣课时」方向发通知，
+     * 改判缺勤/删除考勤/调课作废导致的课时返还完全静默，家长端余额与实际相反。
+     */
+    private void reverseDeduct(Attendance old, String reasonText) {
         // 跳过 null 和 <=0 的 deductLessons，防止负数导致回冲时窃取课时
         if ((old.getStatus() != 1 && old.getStatus() != 2)
                 || old.getDeductLessons() == null
@@ -797,6 +945,22 @@ public class AttendanceServiceImpl implements AttendanceService {
         flow.setAfterBalance(afterBalance);
         flow.setRemark("删除考勤回冲");
         lessonFlowMapper.insert(flow);
+
+        // INC-104：课时返还通知家长（事务提交后发送，失败不影响回冲本身）
+        if (parentNotifyService != null) {
+            final Long studentId = old.getStudentId();
+            final Long lessonId = old.getLessonId();
+            final Long attendanceId = old.getId();
+            final BigDecimal refunded = old.getDeductLessons();
+            final String reason = reasonText;
+            com.pzhu.eduadmin.common.AfterCommitNotifier.run(() -> {
+                try {
+                    parentNotifyService.notifyAttendanceRefunded(studentId, lessonId, attendanceId, refunded, reason);
+                } catch (Exception e) {
+                    log.warn("课时返还通知发送失败, studentId={}, lessonId={}", studentId, lessonId, e);
+                }
+            });
+        }
     }
 
     /** 扣减课时 */

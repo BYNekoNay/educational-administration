@@ -28,16 +28,37 @@ public class ImportResult {
     /** 失败明细：rowNum 为 Excel 实际行号（表头=1，数据从 2 起） */
     private List<ImportError> errors = new ArrayList<>();
 
+    /**
+     * 逐行回执（INC-93）：成功行也可能带有需要教务知晓的说明，
+     * 例如历史日期按「已完成」入库、未指定教室等，避免导入后只看到「成功 N 行」而无从核对。
+     */
+    private List<ImportNotice> notices = new ArrayList<>();
+
     public static ImportResult of(int totalRows) {
         ImportResult r = new ImportResult();
         r.setTotalRows(totalRows);
-        r.setErrors(new ArrayList<>());
+        r.setErrors(new ArrayList());
+        r.setNotices(new ArrayList());
         return r;
     }
 
     public void addError(int rowNum, String reason) {
         errors.add(new ImportError(rowNum, reason));
         failCount++;
+    }
+
+    public void addNotice(int rowNum, String note) {
+        notices.add(new ImportNotice(rowNum, note));
+    }
+
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class ImportNotice {
+        /** Excel 实际行号 */
+        private int rowNum;
+        /** 成功入库但需要知晓的处理说明 */
+        private String note;
     }
 
     @Data

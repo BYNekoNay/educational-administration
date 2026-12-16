@@ -1,6 +1,7 @@
 package com.pzhu.eduadmin.modules.course.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.support.SFunction;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.pzhu.eduadmin.common.BusinessException;
@@ -14,6 +15,7 @@ import com.pzhu.eduadmin.modules.course.mapper.ClassStudentMapper;
 import com.pzhu.eduadmin.modules.course.mapper.CourseMapper;
 import com.pzhu.eduadmin.modules.enrollment.entity.Enrollment;
 import com.pzhu.eduadmin.modules.enrollment.mapper.EnrollmentMapper;
+import com.pzhu.eduadmin.modules.finance.entity.LessonAccount;
 import com.pzhu.eduadmin.modules.finance.entity.PaymentRecord;
 import com.pzhu.eduadmin.modules.finance.entity.RefundRecord;
 import com.pzhu.eduadmin.modules.finance.mapper.PaymentRecordMapper;
@@ -46,6 +48,7 @@ import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
+@lombok.extern.slf4j.Slf4j
 public class CourseServiceImpl implements CourseService {
 
     private final CourseMapper courseMapper;
@@ -60,6 +63,19 @@ public class CourseServiceImpl implements CourseService {
     private final ScheduleConflictService scheduleConflictService;
     private final EnrollmentMapper enrollmentMapper;
     private final RefundRecordMapper refundRecordMapper;
+    /** INC-87：删课前需要检查该课程是否还有课时余额/欠费账户。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.finance.mapper.LessonAccountMapper lessonAccountMapper;
+    /** INC-111：删除课程时释放课程附件归属。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.file.service.FileAssetService fileAssetService;
+
+    /**
+     * INC-96：教师改派需要通知原教师/新教师/家长。
+     * 走字段注入而非构造参数，避免打断既有 {@code new CourseServiceImpl(...)} 单测。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.notification.service.ParentNotifyService parentNotifyService;
 
     private static final Map<String, SFunction<Course, ?>> COURSE_SORT_MAP = Map.of(
             "id", Course::getId,
@@ -133,6 +149,84 @@ public class CourseServiceImpl implements CourseService {
         return courseMapper.selectById(course.getId());
     }
 
+    /**
+     * INC-111：删除课程时释放其名下业务附件的归属（合同 PDF 等挂在报名上的文件）。
+     * 可选依赖，纯单测 new 出来时为 null 即跳过。
+     */
+    private void releaseCourseFiles(Long courseId, Set<Long> classIds) {
+        if (fileAssetService == null) {
+            return;
+        }
+        java.util.List<Long> enrollmentIds = enrollmentMapper.selectList(
+                        new LambdaQueryWrapper<Enrollment>()
+                                .select(Enrollment::getId)
+                                .and(w -> {
+                                    w.eq(Enrollment::getCourseId, courseId);
+                                    if (!classIds.isEmpty()) {
+                                        w.or().in(Enrollment::getClassId, classIds);
+                                    }
+                                }))
+                .stream().map(Enrollment::getId).filter(java.util.Objects::nonNull)
+                .collect(Collectors.toList());
+        int released = 0;
+        for (Long eid : enrollmentIds) {
+            released += fileAssetService.releaseBiz(
+                    com.pzhu.eduadmin.modules.file.service.FileAssetService.BIZ_ENROLLMENT_CONTRACT, eid);
+        }
+        if (released > 0) {
+            operationLogService.log("课程管理", "删除课程时释放课程附件归属 " + released + " 个");
+        }
+    }
+
+    /**
+     * INC-87：删除课程前的资金与课时痕迹守卫。
+     *
+     * <p>只要该课程还挂着未了结的报名、任意缴费/退款记录，或还有学员存在课时余额（含欠费），
+     * 就拒绝删除并提示先退费或转课——否则删课会让这些单据的 {@code course_id} 悬空，
+     * 家长端「我的课程」少一门但钱还在，退班退费也算不出原单价。</p>
+     */
+    private void assertNoFinanceTrace(Long courseId, String courseName) {
+        Long openEnrollments = enrollmentMapper.selectCount(new LambdaQueryWrapper<Enrollment>()
+                .eq(Enrollment::getCourseId, courseId)
+                .in(Enrollment::getStatus, 0, 1));
+        if (openEnrollments != null && openEnrollments > 0) {
+            throw new BusinessException(409, "「" + courseName + "」还有 " + openEnrollments
+                    + " 条待审核/已通过的报名记录，请先处理报名（退班退费或转课）后再删除课程");
+        }
+        Long payments = paymentRecordMapper.selectCount(new LambdaQueryWrapper<PaymentRecord>()
+                .eq(PaymentRecord::getCourseId, courseId));
+        long paymentCount = payments == null ? 0 : payments;
+        // refund_record 上没有 course_id，退款是通过 payment_record_id 挂到课程的，需要一并计入痕迹
+        long refundCount = 0;
+        if (paymentCount > 0) {
+            java.util.Set<Long> paymentIds = paymentRecordMapper.selectList(
+                            new LambdaQueryWrapper<PaymentRecord>()
+                                    .select(PaymentRecord::getId)
+                                    .eq(PaymentRecord::getCourseId, courseId))
+                    .stream().map(PaymentRecord::getId).collect(Collectors.toSet());
+            if (!paymentIds.isEmpty()) {
+                Long r = refundRecordMapper.selectCount(new LambdaQueryWrapper<RefundRecord>()
+                        .in(RefundRecord::getPaymentRecordId, paymentIds));
+                refundCount = r == null ? 0 : r;
+            }
+        }
+        long trace = paymentCount + refundCount;
+        if (trace > 0) {
+            throw new BusinessException(409, "「" + courseName + "」已产生 " + trace
+                    + " 条缴费/退款流水，删除后这些单据将失去课程归属，请先为学员办理退费或转课");
+        }
+        // lessonAccountMapper 为可选注入（避免给构造器再加参数打断既有单测），为空时跳过该项检查
+        Long accounts = lessonAccountMapper == null ? null : lessonAccountMapper.selectCount(
+                new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<LessonAccount>()
+                        .eq("course_id", courseId)
+                        .and(w -> w.gt("remaining_lessons", 0).or().gt("gift_lessons", 0)
+                                .or().gt("owed_amount", 0)));
+        if (accounts != null && accounts > 0) {
+            throw new BusinessException(409, "「" + courseName + "」还有 " + accounts
+                    + " 个学员课时账户存在余额或欠费，请先结清（退班退费/转课）后再删除课程");
+        }
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean deleteCourse(Long id) {
@@ -161,6 +255,14 @@ public class CourseServiceImpl implements CourseService {
         if (course == null) {
             throw new BusinessException(404, "课程不存在");
         }
+        // INC-87：删课只挡了「活跃班级 + 未来排课」，没有挡财务与课时痕迹。
+        // 结果是：仍有学员欠着这门课的课时余额、或留着历史缴费/退费单据时课程可以被删掉，
+        // 之后退班退费算不出单价、财务报表的 course_id 变成悬空引用、家长端「我的课程」少一门课但钱还在。
+        // 这里要求先退班退费或转课，把资金痕迹清干净再删。
+        assertNoFinanceTrace(id, course.getName());
+        // INC-111：课程删除后，挂在班级与报名上的附件（合同 PDF 等）既无人可读也永远不会被清理，
+        // 还持续占用上传者配额。这里按课程下的班级/报名逐条释放归属。
+        releaseCourseFiles(id, courseClassIds);
         operationLogService.log("课程管理", "删除课程（课程=" + course.getName() + "）");
         return courseMapper.deleteById(id) > 0;
     }
@@ -213,6 +315,9 @@ public class CourseServiceImpl implements CourseService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    // INC-96：教师改派会影响看板与教师维度统计，此前不清缓存，最长滞后一个 TTL
+    @org.springframework.cache.annotation.CacheEvict(cacheNames = {CacheNames.DASHBOARD,
+            CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public int transferTeacher(Long classId, Long teacherId) {
         ClassGroup group = classGroupMapper.selectById(classId);
         if (group == null) {
@@ -272,10 +377,28 @@ public class CourseServiceImpl implements CourseService {
                     new LambdaQueryWrapper<ScheduleLesson>()
                             .in(ScheduleLesson::getId, lessonIds)
                             .eq(ScheduleLesson::getStatus, 1));
+            // INC-96：预检条数与实际改派条数必须一致。中间若有课次被并发结课/取消（status 已非 1），
+            // 那节课仍归原教师，班级教师却已改成新教师，此后该节完成的课会计进原教师薪资、
+            // 而出勤又出现在新教师课表上，账目与实际授课人对不上。
+            if (updated != futureLessons.size()) {
+                throw new BusinessException(409, "部分课次状态已变更（刚被结课或取消），改派未完成，请刷新后重试");
+            }
+        }
+
+        // INC-96：改派必须让原教师、新教师、家长三方都收到通知，不能只改数据不留痕于当事人
+        if (parentNotifyService != null && updated > 0) {
+            try {
+                parentNotifyService.notifyClassTeacherChanged(
+                        classId, group.getTeacherId(), teacherId, updated);
+            } catch (Exception e) {
+                log.warn("教师改派通知失败: classId={}", classId, e);
+            }
         }
 
         operationLogService.log("班级管理",
-                "变更任课教师（班级=" + group.getClassName() + "，新教师=" + teacher.getRealName()
+                "变更任课教师（班级=" + group.getClassName() + "，原教师="
+                        + nameResolver.getUserDisplayName(group.getTeacherId())
+                        + "，新教师=" + teacher.getRealName()
                         + "，改派课次=" + updated + "）");
         return updated;
     }
@@ -364,6 +487,9 @@ public class CourseServiceImpl implements CourseService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY},
+            allEntries = true)
     public ClassGroup updateClassGroup(ClassGroup classGroup) {
         if (classGroup.getMaxStudentCount() != null && classGroup.getMaxStudentCount() <= 0) {
             throw new BusinessException(400, "班级容量必须大于0");
@@ -401,6 +527,23 @@ public class CourseServiceImpl implements CourseService {
                 && activeCount != null && activeCount > 0) {
             throw new BusinessException(409, "班级仍有 " + activeCount + " 名在读学员，不能关闭；请先转班或退班");
         }
+        // INC-81：停用班级必须同时处置该班的未上课程。此前只改 class_group.status=0，
+        // 课表上未来课次照常存在、照常能点名、照常计入教师薪资与看板，
+        // 等于「班级已停用但课还在上」，教务看不到任何提醒。
+        // 现在要求调用方显式选择：不传 cancelFutureLessons 直接 409 并给出未来课次数量。
+        boolean disabling = classGroup.getStatus() != null && Integer.valueOf(0).equals(classGroup.getStatus())
+                && !Integer.valueOf(0).equals(existing.getStatus());
+        List<ScheduleLesson> futureLessons = Collections.emptyList();
+        if (disabling) {
+            futureLessons = scheduleLessonMapper.selectList(new LambdaQueryWrapper<ScheduleLesson>()
+                    .eq(ScheduleLesson::getClassId, classGroup.getId())
+                    .eq(ScheduleLesson::getStatus, 1)
+                    .ge(ScheduleLesson::getLessonDate, LocalDate.now()));
+            if (!futureLessons.isEmpty() && !Boolean.TRUE.equals(classGroup.getCancelFutureLessons())) {
+                throw new BusinessException(409, "该班级还有 " + futureLessons.size()
+                        + " 节未上课程，停用前请选择是否同时取消这些课次");
+            }
+        }
         // 白名单字段拷贝，禁止 mass assignment。courseId 创建后不可变更（否则破坏与既有报名的引用完整性），
         // createTime/updateTime 等服务端字段一律不接收客户端值。
         if (classGroup.getClassName() != null) existing.setClassName(classGroup.getClassName());
@@ -408,6 +551,29 @@ public class CourseServiceImpl implements CourseService {
         if (classGroup.getStartDate() != null) existing.setStartDate(classGroup.getStartDate());
         if (classGroup.getStatus() != null) existing.setStatus(classGroup.getStatus());
         classGroupMapper.updateById(existing);
+        // INC-81：停用时批量取消未上课程（status 1→3 已取消），统计/薪资/点名随即自动排除这些课次
+        if (disabling && !futureLessons.isEmpty()) {
+            List<Long> lessonIds = futureLessons.stream().map(ScheduleLesson::getId).toList();
+            int cancelled = scheduleLessonMapper.update(null, new LambdaUpdateWrapper<ScheduleLesson>()
+                    .in(ScheduleLesson::getId, lessonIds)
+                    .eq(ScheduleLesson::getStatus, 1)
+                    .set(ScheduleLesson::getStatus, 3));
+            log.info("停用班级同时取消未上课程：classId={}, 计划 {} 节，实际取消 {} 节",
+                    classGroup.getId(), lessonIds.size(), cancelled);
+            if (parentNotifyService != null) {
+                try {
+                    parentNotifyService.notifyClassDisabled(classGroup.getId(), lessonIds.size());
+                } catch (Exception e) {
+                    log.warn("停用班级通知失败: classId={}", classGroup.getId(), e);
+                }
+            }
+            try {
+                operationLogService.log("班级管理", "停用班级并取消 " + lessonIds.size()
+                        + " 节未上课程（班级=" + nameResolver.getClassName(classGroup.getId()) + "）");
+            } catch (Exception e) {
+                log.warn("停用班级操作日志写入失败", e);
+            }
+        }
         return classGroupMapper.selectById(classGroup.getId());
     }
 

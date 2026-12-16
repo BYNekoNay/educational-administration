@@ -41,6 +41,10 @@ public class ClassGroup {
     @TableField(exist = false)
     private Integer currentStudentCount;
 
+    /** INC-81：停用班级时是否同时取消该班未上课程（仅作请求参数，不持久化） */
+    @TableField(exist = false)
+    private Boolean cancelFutureLessons;
+
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createTime;
 
