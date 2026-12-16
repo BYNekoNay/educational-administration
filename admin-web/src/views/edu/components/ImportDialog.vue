@@ -60,6 +60,7 @@ import axios from 'axios'
 import { ElMessage } from 'element-plus'
 import { Download } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
+import { showError } from '@/utils/error'
 
 export interface ImportRowError {
   rowNum: number
@@ -133,7 +134,7 @@ async function downloadTemplate() {
     const blob = res.data as Blob
     if (blob.type.includes('application/json')) {
       const text = await blob.text()
-      ElMessage.error(JSON.parse(text).message || '模板下载失败')
+      showError({ message: JSON.parse(text).message }, '模板下载失败')
       return
     }
     const url = window.URL.createObjectURL(blob)
@@ -145,7 +146,7 @@ async function downloadTemplate() {
     document.body.removeChild(a)
     setTimeout(() => window.URL.revokeObjectURL(url), 30000)
   } catch (e: any) {
-    ElMessage.error(e?.message || '模板下载失败')
+    showError(e, '模板下载失败')
   } finally {
     templateLoading.value = false
   }
@@ -162,7 +163,7 @@ async function doImport() {
     })
     const body = res.data
     if (body.code !== 0) {
-      ElMessage.error(body.message || '导入失败')
+      showError({ message: body.message }, '导入失败')
       return
     }
     result.value = body.data as ImportReport
@@ -170,8 +171,7 @@ async function doImport() {
     emit('success', result.value)
   } catch (e: any) {
     // 后端 400（表头不匹配/超行数等）会走 axios error 分支
-    const msg = e?.response?.data?.message || e?.message || '导入失败'
-    ElMessage.error(msg)
+    showError(e, '导入失败')
   } finally {
     uploading.value = false
   }

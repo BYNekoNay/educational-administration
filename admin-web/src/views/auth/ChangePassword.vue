@@ -31,8 +31,13 @@ import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import request from '@/api/request'
+import { useAuthStore } from '@/stores/auth'
+import { useNotificationStore } from '@/stores/notification'
+import { showError } from '@/utils/error'
 
 const router = useRouter()
+const authStore = useAuthStore()
+const notificationStore = useNotificationStore()
 const saving = ref(false)
 const form = reactive({ oldPassword: '', newPassword: '', confirm: '' })
 
@@ -56,12 +61,15 @@ async function submit() {
       oldPassword: form.oldPassword,
       newPassword: form.newPassword,
     })
-    // 改密后旧 token 已因 version 递增失效，这里直接回登录页重新登录最稳妥
+    // 改密后旧 token 已因 version 递增失效：先断开 SSE 连接（否则 onerror 会拿着
+    // 旧 token 无限退避重连，把页面拖死在改密页），清未读角标并完整登出再回登录页
     ElMessage.success('密码已更新，请重新登录')
-    localStorage.removeItem('token')
+    notificationStore.disconnect()
+    notificationStore.reset()
+    authStore.logout()
     router.replace('/login')
   } catch (e: any) {
-    ElMessage.error(e?.message || '修改失败')
+    showError(e, '修改失败')
   } finally {
     saving.value = false
   }

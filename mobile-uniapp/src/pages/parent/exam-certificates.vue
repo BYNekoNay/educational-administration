@@ -149,6 +149,10 @@ async function previewCert(signup) {
       // 非图片（PDF 等）H5 端直接打开预览地址
       // #ifdef H5
       window.open(url, '_blank')
+      // H5 的 downloadProtectedFile 返回 blob: 地址：新标签页打开后延迟释放，避免每次预览泄漏文件内存
+      if (typeof url === 'string' && url.startsWith('blob:')) {
+        setTimeout(() => window.URL.revokeObjectURL(url), 30000)
+      }
       // #endif
       // #ifndef H5
       uni.showToast({ title: '请在电脑端查看该格式证书', icon: 'none' })
@@ -172,6 +176,10 @@ async function downloadCert(signup) {
     document.body.appendChild(a)
     a.click()
     a.remove()
+    // blob: 地址在下载触发后延迟释放，避免每次下载泄漏
+    if (typeof url === 'string' && url.startsWith('blob:')) {
+      setTimeout(() => window.URL.revokeObjectURL(url), 30000)
+    }
     // #endif
     // #ifndef H5
     uni.showToast({ title: '小程序端请在证书预览中长按保存', icon: 'none' })

@@ -11,7 +11,7 @@ import { Download } from '@element-plus/icons-vue'
 import request from '@/api/request'
 import axios from 'axios'
 import { useAuthStore } from '@/stores/auth'
-import { getErrorMessage } from '@/utils/error'
+import { showError } from '@/utils/error'
 
 // POST 导出无法走 <a href> 直链（仅 GET），保留独立 axios 实例做 blob 回退：
 // 仅注入鉴权头，不挂响应拦截器，避免 blob 响应（无 code 字段）被统一拦截器误判。
@@ -97,7 +97,7 @@ async function handleExport() {
       window.location.href = '/login'
       return
     }
-    ElMessage.error(getErrorMessage(e, '导出失败'))
+    showError(e, '导出失败')
   } finally {
     loading.value = false
   }
@@ -111,7 +111,7 @@ async function downloadViaBlob() {
   if (blob && blob.type.includes('application/json')) {
     const text = await blob.text()
     const json = JSON.parse(text)
-    ElMessage.error(json.message || '导出失败')
+    showError({ message: json.message }, '导出失败')
     return
   }
   const disposition = (res.headers as any)?.['content-disposition'] as string | undefined

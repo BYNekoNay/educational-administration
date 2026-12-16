@@ -9,6 +9,9 @@ export const useNotificationStore = defineStore('notification', () => {
   // 连续失败次数：仅在连接成功（onopen）时归零；disconnect() 不清零，
   // 否则 onerror → disconnect → connect 链路会把退避计数反复重置为 1
   let retryAttempts = 0
+  // 连接代际序号：connect()/disconnect() 均自增。await streamTicket() 期间可能发生
+  // 登出/切换账号/新连接发起，序号变化说明本次连接已过期，不能再挂 EventSource 或继续重连
+  let connectSeq = 0
 
   async function fetchUnreadCount() {
     try {
@@ -29,17 +32,25 @@ export const useNotificationStore = defineStore('notification', () => {
 
   async function connect() {
     disconnect()
+    const seq = ++connectSeq
     // 未登录（无 token）时不建立 SSE：避免登出/token 失效后仍周期性发起无效连接
     if (!localStorage.getItem('token')) return
     // 先用正常 Bearer 鉴权换一次性票据（60s、单次使用），避免把 JWT 拼进 URL
     let ticket = ''
     try {
       const res = await notificationApi.streamTicket()
+      // await 期间已登出/切换账号/重连：丢弃本次结果，不建连也不重连
+      if (seq !== connectSeq) return
       ticket = res.data?.ticket || ''
     } catch {
+      if (seq !== connectSeq) return
+      // token 已被清除时不再退避重连，避免登出后无限空转
+      if (!localStorage.getItem('token')) return
       scheduleReconnect()
       return
     }
+    if (seq !== connectSeq) return
+    if (!localStorage.getItem('token')) return
     if (!ticket) { scheduleReconnect(); return }
     const url = notificationApi.streamUrl(ticket)
     const es = new EventSource(url)
@@ -65,6 +76,8 @@ export const useNotificationStore = defineStore('notification', () => {
     })
 
     es.onerror = () => {
+      // 已被新连接/登出取代的旧 EventSource 报错不再触发重连
+      if (seq !== connectSeq) return
       disconnect()
       // 后端每个用户仅保留一个 SseEmitter（新订阅会踢掉旧连接），多标签页固定间隔
       // 重连会互相踢成死循环；改为指数退避 + 随机抖动 + 上限
@@ -73,6 +86,7 @@ export const useNotificationStore = defineStore('notification', () => {
   }
 
   function disconnect() {
+    connectSeq++
     if (reconnectTimer) {
       clearTimeout(reconnectTimer)
       reconnectTimer = null

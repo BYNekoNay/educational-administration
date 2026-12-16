@@ -321,6 +321,7 @@ import { useTableSelection } from '@/composables/useTableSelection'
 import { useAuthStore } from '@/stores/auth'
 import { exportCsv } from '@/utils/csv'
 import { openProtectedFile } from '@/utils/protectedFile'
+import { showError } from '@/utils/error'
 import type { TeacherDetail, TeacherInfo, TeacherListItem, TeachingClassVO } from '@/types'
 
 const loading = ref(false)
@@ -428,7 +429,7 @@ async function loadData() {
     total.value = res.data?.total || 0
     clear()
   } catch (e: any) {
-    ElMessage.error(e?.message || '加载教师列表失败')
+    showError(e, '加载教师列表失败')
   } finally {
     loading.value = false
   }
@@ -456,7 +457,7 @@ async function openDetail(row: TeacherListItem) {
     detail.value = res.data || null
     publicEnabled.value = detail.value?.teacherPublic === 1
   } catch (e: any) {
-    ElMessage.error(e?.message || '加载教师详情失败')
+    showError(e, '加载教师详情失败')
     detailVisible.value = false
   } finally {
     detailLoading.value = false
@@ -467,7 +468,7 @@ async function previewAvatar(url: string) {
   try {
     await openProtectedFile(url)
   } catch (e: any) {
-    ElMessage.error(e?.message || '头像打开失败')
+    showError(e, '头像打开失败')
   }
 }
 
@@ -506,7 +507,7 @@ async function submitProfile() {
     ElMessage.success('公开档案已保存')
     loadData()
   } catch (e: any) {
-    ElMessage.error(e?.message || '保存失败')
+    showError(e, '保存失败')
   } finally {
     profileSaving.value = false
   }
@@ -534,7 +535,7 @@ async function togglePublic(value: boolean | string | number) {
     loadData()
   } catch (e: any) {
     publicEnabled.value = !visible
-    ElMessage.error(e?.message || '操作失败')
+    showError(e, '操作失败')
   }
 }
 
@@ -592,7 +593,7 @@ async function submitTransfer() {
       openDetail(current)
     }
   } catch (e: any) {
-    ElMessage.error(e?.message || '变更失败')
+    showError(e, '变更失败')
   } finally {
     transferSaving.value = false
   }
@@ -631,7 +632,7 @@ async function handleRestoreResign(row: TeacherListItem) {
     loadData()
   } catch (e: any) {
     if (e === 'cancel' || e === 'close') return
-    ElMessage.error(e?.message || '撤销离职失败')
+    showError(e, '撤销离职失败')
   }
 }
 
@@ -649,7 +650,7 @@ async function submitResign() {
     detailVisible.value = false
     loadData()
   } catch (e: any) {
-    ElMessage.error(e?.message || '办理离职失败')
+    showError(e, '办理离职失败')
   } finally {
     resignSaving.value = false
   }

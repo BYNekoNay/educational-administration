@@ -324,7 +324,7 @@ async function handleRoleSave() {
     await loadRoles()
     allPermissions.value = await loadAllPermissions()
   } catch (e) {
-    ElMessage.error((e as { message?: string })?.message || '操作失败')
+    showError(e, '操作失败')
   } finally { roleSaving.value = false }
 }
 

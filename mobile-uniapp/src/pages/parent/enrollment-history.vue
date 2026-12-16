@@ -266,6 +266,11 @@ async function openContract(c) {
     } else {
       // #ifdef H5
       window.open(url, '_blank')
+      // H5 的 downloadProtectedFile 返回 blob: 地址：新标签页打开后延迟释放，
+      // 立即 revoke 会导致新标签页读不到内容；不释放则每次查看都泄漏一份文件内存
+      if (typeof url === 'string' && url.startsWith('blob:')) {
+        setTimeout(() => window.URL.revokeObjectURL(url), 30000)
+      }
       // #endif
       // #ifndef H5
       uni.showToast({ title: '请在电脑端查看该格式合同', icon: 'none' })

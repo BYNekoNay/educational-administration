@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { showError } from '@/utils/error'
 import type { MenuItem } from '@/types'
 
 interface UserInfo {
@@ -65,10 +65,11 @@ export const useAuthStore = defineStore('auth', () => {
       const { authApi } = await import('@/api/auth')
       const res = await authApi.myMenus()
       menuTree.value = res.data || []
-    } catch {
+    } catch (e) {
       menuTree.value = []
-      // 侧栏菜单空白且无任何提示会让用户困惑；此处仅在挂载时调用一次，不会刷屏
-      ElMessage.error('菜单加载失败，请刷新重试')
+      // 侧栏菜单空白且无任何提示会让用户困惑；此处仅在挂载时调用一次，不会刷屏。
+      // 拦截器已提示过的错误（handled）不重复弹窗
+      showError(e, '菜单加载失败，请刷新重试')
     }
   }
 

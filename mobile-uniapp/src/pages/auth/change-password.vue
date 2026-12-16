@@ -28,7 +28,7 @@
 
 <script setup>
 import { reactive, ref } from 'vue'
-import { api } from '@/utils/request'
+import { api, clearSession } from '@/utils/request'
 
 const saving = ref(false)
 const form = reactive({ oldPassword: '', newPassword: '', confirm: '' })
@@ -56,7 +56,8 @@ async function submit() {
     })
     uni.showToast({ title: '密码已更新，请重新登录', icon: 'none' })
     setTimeout(() => {
-      uni.removeStorageSync('token')
+      // 改密后旧 token 已失效：清空整个会话（token/userInfo/students/currentStudentId）再回登录页
+      clearSession()
       uni.reLaunch({ url: '/pages/login/login' })
     }, 800)
   } catch (e) {

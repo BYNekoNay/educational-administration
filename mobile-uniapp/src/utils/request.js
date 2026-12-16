@@ -24,8 +24,24 @@ import { getErrorMessage } from './error'
 // 防止并发 401 时重复跳转登录页（多个请求同时失败会各触发一次导航）
 let isRedirectingToLogin = false
 
+/**
+ * 统一清除本地会话缓存：token、用户信息、已绑定学员列表与当前选中学员。
+ * 登出 / 401 / 改密退出 / 登录与注册写入新凭据前都必须调用——
+ * 只清 token 会把上一个账号的 students/currentStudentId 留给下一个账号，
+ * 出现「切号后看到上一个孩子的课表/课时」的串数据问题。
+ */
+export function clearSession() {
+  for (const key of ['token', 'userInfo', 'students', 'currentStudentId']) {
+    try {
+      uni.removeStorageSync(key)
+    } catch {
+      // 单个 key 清除失败不影响其余清理
+    }
+  }
+}
+
 function handleUnauthorized() {
-  uni.removeStorageSync('token')
+  clearSession()
   if (isRedirectingToLogin) return
   isRedirectingToLogin = true
   uni.showToast({ title: '登录已过期，请重新登录', icon: 'none' })

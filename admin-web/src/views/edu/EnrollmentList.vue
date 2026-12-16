@@ -460,7 +460,7 @@ async function onContractUploaded(url: string) {
 async function viewContract(row: any) {
   try {
     await openProtectedFile(row.signedPdfUrl || row.fileUrl)
-  } catch (e: any) { ElMessage.error(e?.message || '文件打开失败') }
+  } catch (e: any) { showError(e, '文件打开失败') }
 }
 
 function formatTime(t?: string | null) {

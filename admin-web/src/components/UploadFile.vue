@@ -28,6 +28,7 @@ import { ElMessage } from 'element-plus'
 import { Upload } from '@element-plus/icons-vue'
 import request from '@/api/request'
 import { openProtectedFile } from '@/utils/protectedFile'
+import { showError } from '@/utils/error'
 
 const props = withDefaults(
   defineProps<{
@@ -92,14 +93,14 @@ async function customUpload(options: any) {
     })
     const url = extractUrl(res)
     if (!url) {
-      ElMessage.error(res?.message || '上传失败')
+      showError({ message: res?.message }, '上传失败')
       options.onError(new Error('upload failed'))
       return
     }
     pushUrl(String(url))
     options.onSuccess(res)
   } catch (e: any) {
-    ElMessage.error(e?.message || '上传失败')
+    showError(e, '上传失败')
     options.onError(e)
   } finally {
     uploading.value = false
@@ -113,7 +114,7 @@ async function handlePreview(file: any) {
   try {
     await openProtectedFile(String(url))
   } catch (e: any) {
-    ElMessage.error(e?.message || '文件打开失败')
+    showError(e, '文件打开失败')
   }
 }
 

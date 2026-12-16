@@ -58,6 +58,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { ElMessage } from 'element-plus'
 import { authApi } from '@/api/auth'
+import { showError } from '@/utils/error'
 import { User, Lock } from '@element-plus/icons-vue'
 
 const router = useRouter()
@@ -122,8 +123,7 @@ async function handleLogin() {
       : '/admin/dashboard'
     router.push(target)
   } catch (e) {
-    const msg = (e as { message?: string })?.message
-    if (msg) ElMessage.error(msg)
+    showError(e, '登录失败')
   } finally {
     loading.value = false
   }

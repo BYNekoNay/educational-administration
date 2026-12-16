@@ -192,7 +192,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { onReachBottom } from '@dcloudio/uni-app'
 import { api, getCurrentStudentId } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
@@ -332,6 +332,14 @@ function schedulePreview() {
   if (previewTimer) clearTimeout(previewTimer)
   previewTimer = setTimeout(requestPreview, 250)
 }
+
+// 页面卸载时清理未触发的防抖定时器：否则离开页面后仍会拿旧参数请求报价并写已销毁的组件状态
+onUnmounted(() => {
+  if (previewTimer) {
+    clearTimeout(previewTimer)
+    previewTimer = null
+  }
+})
 
 async function requestPreview() {
   const a = renewTarget.value

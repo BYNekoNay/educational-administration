@@ -116,7 +116,7 @@
 
 <script setup>
 import { reactive, ref } from 'vue'
-import { api } from '@/utils/request'
+import { api, clearSession } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
 
 const statusBarHeight = uni.getSystemInfoSync().statusBarHeight || 0
@@ -173,6 +173,8 @@ async function handleRegister() {
 
     const data = res.data || {}
     const { token, roleCode } = data
+    // 写新凭据前清掉旧会话缓存（token/userInfo/students/currentStudentId）
+    clearSession()
     uni.setStorageSync('token', token)
     uni.setStorageSync('userInfo', data)
 

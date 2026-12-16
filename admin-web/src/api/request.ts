@@ -19,6 +19,20 @@ const READONLY_WRITE_WHITELIST = [
   /^\/notifications\/\d+\/read$/
 ]
 
+/**
+ * 401 跳转单飞锁：页面并发多个请求同时 401 时，只允许第一个执行 logout + 整页跳转，
+ * 否则多个请求同时改 location.href / 重复清登录态，会出现重复提示与跳转竞态。
+ */
+let isRedirectingToLogin = false
+
+function redirectToLogin() {
+  if (isRedirectingToLogin) return
+  isRedirectingToLogin = true
+  const authStore = useAuthStore()
+  authStore.logout()
+  window.location.href = '/login'
+}
+
 instance.interceptors.request.use((config) => {
   const authStore = useAuthStore()
   if (authStore.token) {
@@ -43,9 +57,7 @@ instance.interceptors.response.use(
     const data = response.data
     // 401 未登录 / Token 过期：清除登录态并跳转
     if (data.code === 401) {
-      const authStore = useAuthStore()
-      authStore.logout()
-      window.location.href = '/login'
+      redirectToLogin()
       return Promise.reject(new Error(data.message))
     }
     // 强制改密：拦截器在"密码非本人设置"时对所有非白名单接口返回 403 + NEED_CHANGE_PASSWORD。
@@ -75,9 +87,7 @@ instance.interceptors.response.use(
     const httpStatus = error.response?.status
 
     if (httpStatus === 401 || bodyCode === 401) {
-      const authStore = useAuthStore()
-      authStore.logout()
-      window.location.href = '/login'
+      redirectToLogin()
       return Promise.reject(error)
     }
     if ((httpStatus === 403 || bodyCode === 403) && responseData?.message === 'NEED_CHANGE_PASSWORD') {

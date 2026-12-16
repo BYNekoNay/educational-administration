@@ -42,5 +42,7 @@ export function getErrorMessage(err, defaultMsg) {
 }
 
 export function showError(err, defaultMsg) {
+  // 请求层（utils/request.js）已经 toast 过的错误不再重复弹：否则一次 401/业务失败会弹两次
+  if (err && err._handled) return
   uni.showToast({ title: getErrorMessage(err, defaultMsg), icon: 'none' })
 }

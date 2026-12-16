@@ -254,9 +254,11 @@ router.beforeEach((to, _from, next) => {
     return
   }
 
-  // 防御：非管理角色（教师/家长）不允许进入后台；ADMIN 为全站只读管理员，可进入但不允许任何写操作
+  // 防御：非管理角色（教师/家长）不允许进入后台；ADMIN 为全站只读管理员，可进入但不允许任何写操作。
+  // roleCode 缺失（localStorage 被污染/旧版本残留 token）同样视为非法，先清登录态再跳登录页，
+  // 否则空角色会绕过校验进入后台，随后每个接口 403 陷入无法退出的死循环。
   const ADMIN_ROLES = ['SUPER_ADMIN', 'EDU_ADMIN', 'FINANCE', 'ADMIN']
-  if (authStore.roleCode && !ADMIN_ROLES.includes(authStore.roleCode)) {
+  if (!authStore.roleCode || !ADMIN_ROLES.includes(authStore.roleCode)) {
     authStore.logout()
     redirectCount = 0
     next('/login')
