@@ -179,7 +179,11 @@ public class LessonCompletionService {
                                         reasonText + "，请假申请自动失效"));
                 if (notificationService != null) {
                     for (com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest lr : pendingLeaves) {
-                        notifyRequestInvalid(lr.getParentUserId() != null ? lr.getParentUserId() : lr.getStudentId(),
+                        // 家长未绑定时不能用 studentId 冒充 userId，避免把通知错发给同 ID 的其他用户
+                        if (lr.getParentUserId() == null) {
+                            continue;
+                        }
+                        notifyRequestInvalid(lr.getParentUserId(),
                                 "请假申请已失效",
                                 "你在 " + lr.getLessonDate() + " 提交的请假申请已因" + reasonText + "而自动失效，"
                                         + "如仍需请假请联系教务补录考勤。",

@@ -45,7 +45,8 @@
           <button class="btn-secondary bulk-btn" @click="markAllPresent">一键全部到课</button>
         </view>
 
-        <view v-if="students.length === 0" class="att-loading">学员加载中...</view>
+        <view v-if="!studentsLoaded" class="att-loading">学员加载中...</view>
+        <view v-else-if="students.length === 0" class="att-loading">当前课次暂无学员，无需点名</view>
         <scroll-view v-else scroll-y class="att-list" :style="{ maxHeight: '50vh' }">
           <view class="cell student-cell" v-for="s in students" :key="s.studentId">
             <view class="cell-body">
@@ -84,7 +85,7 @@
         </view>
 
         <view class="att-actions">
-          <button class="btn-primary" :disabled="submitting" @click="submitAttendance">批量提交考勤</button>
+          <button class="btn-primary" :disabled="submitting || !studentsLoaded || students.length === 0" @click="submitAttendance">批量提交考勤</button>
         </view>
       </view>
     </view>
@@ -129,6 +130,7 @@ const selectedDate = ref(today)
 const loadingLessons = ref(false)
 const currentLesson = ref(null)
 const students = ref([])
+const studentsLoaded = ref(false)
 const statusMap = ref({})
 const statusOpts = ['到课', '迟到', '请假', '缺勤']
 const makeupStudents = ref([])
@@ -214,6 +216,7 @@ async function openAttendance(lesson) {
   currentLesson.value = lesson
   // 先清空旧数据，避免上一课次的学员/考勤状态残留显示
   students.value = []
+  studentsLoaded.value = false
   statusMap.value = {}
   makeupStudents.value = []
   const lid = lesson.id
@@ -222,6 +225,7 @@ async function openAttendance(lesson) {
     // 竞态守卫：请求期间用户可能已切换课次，过期响应不得覆盖当前面板
     if (!currentLesson.value || currentLesson.value.id !== lid) return
     students.value = r.data || []
+    studentsLoaded.value = true
     const aR = await api({ url: `/api/teacher/lessons/${lid}/attendances` })
     if (!currentLesson.value || currentLesson.value.id !== lid) return
     const map = {}
@@ -230,6 +234,7 @@ async function openAttendance(lesson) {
     await loadMakeups(lid)
   } catch (e) {
     if (!currentLesson.value || currentLesson.value.id !== lid) return
+    studentsLoaded.value = true
     if (!e || !e._handled) uni.showToast({ title: '加载失败', icon: 'none' })
   }
 }
@@ -267,6 +272,11 @@ function completeMakeup(m) {
 }
 
 async function submitAttendance() {  if (submitting.value) return
+  if (!studentsLoaded.value) return
+  if (!students.value || students.value.length === 0) {
+    uni.showToast({ title: '当前课次暂无学员，无需提交考勤', icon: 'none' })
+    return
+  }
   // 校验：必须为每个学员显式选择考勤状态，避免未操作学员被静默记为缺勤
   const unselected = (students.value || []).filter(s => !statusMap.value[s.studentId])
   if (unselected.length > 0) {

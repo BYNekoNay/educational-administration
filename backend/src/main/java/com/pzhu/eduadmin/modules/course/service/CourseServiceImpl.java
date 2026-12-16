@@ -182,9 +182,21 @@ public class CourseServiceImpl implements CourseService {
                 .stream().map(Enrollment::getId).filter(java.util.Objects::nonNull)
                 .collect(Collectors.toList());
         int released = 0;
-        for (Long eid : enrollmentIds) {
-            released += fileAssetService.releaseBiz(
-                    com.pzhu.eduadmin.modules.file.service.FileAssetService.BIZ_ENROLLMENT_CONTRACT, eid);
+        if (!enrollmentIds.isEmpty() && enrollmentContractMapper != null) {
+            // 合同附件绑定在 enrollment_contract.id 上，不能拿 enrollment.id 直接释放
+            java.util.List<Long> contractIds = enrollmentContractMapper.selectList(
+                            new LambdaQueryWrapper<com.pzhu.eduadmin.modules.enrollment.entity.EnrollmentContract>()
+                                    .select(com.pzhu.eduadmin.modules.enrollment.entity.EnrollmentContract::getId)
+                                    .in(com.pzhu.eduadmin.modules.enrollment.entity.EnrollmentContract::getEnrollmentId,
+                                            enrollmentIds))
+                    .stream()
+                    .map(com.pzhu.eduadmin.modules.enrollment.entity.EnrollmentContract::getId)
+                    .filter(java.util.Objects::nonNull)
+                    .collect(Collectors.toList());
+            for (Long contractId : contractIds) {
+                released += fileAssetService.releaseBiz(
+                        com.pzhu.eduadmin.modules.file.service.FileAssetService.BIZ_ENROLLMENT_CONTRACT, contractId);
+            }
         }
         if (released > 0) {
             operationLogService.log("课程管理", "删除课程时释放课程附件归属 " + released + " 个");

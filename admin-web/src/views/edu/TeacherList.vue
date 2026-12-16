@@ -104,7 +104,7 @@
         :total="total"
         :page-sizes="[10, 20, 50]"
         layout="total, sizes, prev, pager, next"
-        @size-change="loadData"
+        @size-change="handleSizeChange"
         @current-change="loadData"
       />
     </div>
@@ -417,6 +417,11 @@ const resignTarget = ref<TeacherListItem | null>(null)
 const resignForm = reactive<{ leaveDate: string }>({ leaveDate: '' })
 
 onMounted(loadData)
+
+function handleSizeChange() {
+  pageNum.value = 1
+  loadData()
+}
 
 async function loadData() {
   loading.value = true

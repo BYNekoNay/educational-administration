@@ -100,7 +100,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import StudentSwitcher from '@/components/StudentSwitcher.vue'
-import { api, getMyStudents, refreshMyStudents } from '@/utils/request'
+import { api, getMyStudents, refreshMyStudents, clearSession } from '@/utils/request'
 import { todayLocalDate } from '@/utils/date'
 import { formatBadge, shouldShowBadge } from '@/utils/unread-count'
 
@@ -226,9 +226,8 @@ function handleLogout() {
     content: '确定要退出登录吗？',
     success: (res) => {
       if (res.confirm) {
-        uni.removeStorageSync('token')
-        uni.removeStorageSync('userInfo')
-        uni.removeStorageSync('students')
+        // 清理 token/userInfo/students/currentStudentId，避免切换账号后残留上一个学员选择
+        clearSession()
         uni.reLaunch({ url: '/pages/login/login' })
       }
     }

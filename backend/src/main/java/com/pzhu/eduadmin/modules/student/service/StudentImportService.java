@@ -9,6 +9,7 @@ import com.pzhu.eduadmin.modules.student.mapper.StudentMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.ByteArrayInputStream;
@@ -39,6 +40,7 @@ public class StudentImportService {
     }
 
     /** 批量导入：合法行落库（默认在读），非法行记录行号与原因跳过。 */
+    @Transactional(rollbackFor = Exception.class)
     public ImportResult importStudents(MultipartFile file) {
         ExcelImportUtil.validateUpload(file);
         List<ExcelImportUtil.RowData> rows;
@@ -93,6 +95,9 @@ public class StudentImportService {
             } catch (DateTimeParseException e) {
                 throw new IllegalArgumentException("出生日期格式应为 YYYY-MM-DD，实际为「" + birthday + "」");
             }
+        }
+        if (school.length() > 100) {
+            throw new IllegalArgumentException("学校名称长度不能超过 100 字");
         }
         if (phone.isEmpty()) {
             throw new IllegalArgumentException("联系手机号不能为空");

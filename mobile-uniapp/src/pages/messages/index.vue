@@ -168,6 +168,12 @@ async function openNotification(item) {
       await api({ url: `/api/notifications/${item.id}/read`, method: 'PUT' })
       item.isRead = 1
       unreadTotal.value = Math.max(0, unreadTotal.value - 1)
+      // 单条已读后立即同步消息 Tab 角标，不必等离开再切回
+      if (shouldShowBadge(unreadTotal.value)) {
+        uni.setTabBarBadge({ index: 2, text: formatBadge(unreadTotal.value) })
+      } else {
+        uni.removeTabBarBadge({ index: 2 })
+      }
     } catch (e) {}
   }
   const url = buildNotificationUrl(item.type, item.relatedId, roleCode.value)

@@ -63,6 +63,7 @@
           v-if="lessonOptions.length > 1"
           mode="selector"
           :range="lessonOptions"
+          range-key="label"
           :value="lessonIndex"
           @change="onLessonChange"
         >

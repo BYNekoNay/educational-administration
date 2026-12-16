@@ -122,7 +122,7 @@
         :page-sizes="[10, 20, 50, 100]"
         :total="pagination.total"
         layout="total, sizes, prev, pager, next, jumper"
-        @size-change="fetchData"
+        @size-change="handleSizeChange"
         @current-change="fetchData"
       />
     </div>
@@ -329,6 +329,11 @@ const tableData = ref<UserInfo[]>([])
 const searchKeyword = ref('')
 const sortField = ref(''), sortOrder = ref('')
 const pagination = reactive({ pageNum: 1, pageSize: 10, total: 0 })
+
+function handleSizeChange() {
+  pagination.pageNum = 1
+  fetchData()
+}
 
 async function fetchData() {
   loading.value = true

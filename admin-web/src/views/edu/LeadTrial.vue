@@ -5,21 +5,21 @@
       <!-- 潜客线索 Tab -->
       <el-tab-pane label="潜客线索" name="leads">
         <div style="margin-bottom: 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
-          <el-input v-model="leadKeyword" placeholder="搜索学员/家长/电话" clearable style="width: 200px" @keyup.enter="loadLeads" />
-          <el-select v-model="leadStatusFilter" placeholder="全部状态" clearable style="width: 130px" @change="loadLeads">
+          <el-input v-model="leadKeyword" placeholder="搜索学员/家长/电话" clearable style="width: 200px" @keyup.enter="searchLeads" />
+          <el-select v-model="leadStatusFilter" placeholder="全部状态" clearable style="width: 130px" @change="searchLeads">
             <el-option v-for="s in leadStatusOptions" :key="s.value" :label="s.label" :value="s.value" />
           </el-select>
-          <el-select v-model="leadChannelFilter" placeholder="全部来源" clearable style="width: 130px" @change="loadLeads">
+          <el-select v-model="leadChannelFilter" placeholder="全部来源" clearable style="width: 130px" @change="searchLeads">
             <el-option :value="1" label="线上H5" />
             <el-option :value="2" label="老生转介绍" />
             <el-option :value="3" label="自然进店" />
             <el-option :value="4" label="其他" />
           </el-select>
-          <el-select v-model="leadCourseFilter" placeholder="意向课程" clearable filterable style="width: 150px" @change="loadLeads">
+          <el-select v-model="leadCourseFilter" placeholder="意向课程" clearable filterable style="width: 150px" @change="searchLeads">
             <el-option v-for="c in courseList" :key="c.id" :label="c.name" :value="c.id" />
           </el-select>
-          <el-switch v-model="leadFollowUpDue" active-text="仅看到期需回访" @change="loadLeads" />
-          <el-button type="primary" @click="loadLeads">搜索</el-button>
+          <el-switch v-model="leadFollowUpDue" active-text="仅看到期需回访" @change="searchLeads" />
+          <el-button type="primary" @click="searchLeads">搜索</el-button>
           <el-button @click="resetLeadFilters">重置</el-button>
           <el-button type="primary" style="margin-left: auto" @click="showLeadDialog(null)">新增线索</el-button>
         </div>
@@ -83,18 +83,18 @@
       <!-- 试听预约 Tab -->
       <el-tab-pane label="试听预约" name="trial">
         <div style="margin-bottom: 12px; display: flex; gap: 8px; align-items: center">
-          <el-input v-model="trialKeyword" placeholder="搜索学员/家长/电话" clearable style="width: 200px" @keyup.enter="loadTrials" />
-          <el-select v-model="trialStatusFilter" placeholder="全部状态" clearable style="width: 130px" @change="loadTrials">
+          <el-input v-model="trialKeyword" placeholder="搜索学员/家长/电话" clearable style="width: 200px" @keyup.enter="searchTrials" />
+          <el-select v-model="trialStatusFilter" placeholder="全部状态" clearable style="width: 130px" @change="searchTrials">
             <el-option :value="0" label="待确认" />
             <el-option :value="1" label="已确认" />
             <el-option :value="2" label="已到店试听" />
             <el-option :value="3" label="爽约" />
             <el-option :value="4" label="已取消" />
           </el-select>
-          <el-select v-model="trialCourseFilter" placeholder="试听课程" clearable filterable style="width: 150px" @change="loadTrials">
+          <el-select v-model="trialCourseFilter" placeholder="试听课程" clearable filterable style="width: 150px" @change="searchTrials">
             <el-option v-for="c in courseList" :key="c.id" :label="c.name" :value="c.id" />
           </el-select>
-          <el-button type="primary" @click="loadTrials">搜索</el-button>
+          <el-button type="primary" @click="searchTrials">搜索</el-button>
           <el-button style="margin-left: auto" @click="showTrialDialog">新增预约</el-button>
         </div>
         <BatchActionBar :count="selectedTrialCount" @clear="clearTrialSelection">
@@ -424,6 +424,11 @@ function fmtTime(t?: string | null) {
   return t ? String(t).replace('T', ' ').slice(0, 16) : ''
 }
 
+function searchLeads() {
+  leadPageNum.value = 1
+  loadLeads()
+}
+
 async function loadLeads() {
   leadsLoading.value = true
   try {
@@ -619,6 +624,11 @@ function trialStatusText(s?: number) {
 }
 function trialStatusTag(s?: number) {
   return { 0: 'warning', 1: 'primary', 2: 'success', 3: 'danger', 4: 'info' }[s ?? -1] || 'info'
+}
+
+function searchTrials() {
+  trialPageNum.value = 1
+  loadTrials()
 }
 
 async function loadTrials() {

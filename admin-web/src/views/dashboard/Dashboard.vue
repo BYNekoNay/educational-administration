@@ -398,7 +398,7 @@ function initAttendanceChart(data: AttendanceTrendPoint[]) {
 }
 
 function percent(value: unknown) {
-  return Math.round((Number(value) || 0) * 100)
+  return `${Math.round((Number(value) || 0) * 100)}%`
 }
 
 /** 金额展示：非数值（含初始 '--'）原样兜底，数值加千分位 + 两位小数 */

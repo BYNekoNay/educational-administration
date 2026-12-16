@@ -440,7 +440,8 @@ async function handlePay(enrollment) {
       data: { enrollmentId: enrollment.id },
     })
     uni.showToast({ title: '缴费成功', icon: 'success' })
-    await fetchData()
+    // 筛选/非全部 Tab 依赖全量比对，缴费后重新拉全量，避免只刷第一页导致列表截断
+    await fetchData({ loadAll: hasExtraFilter.value })
   } catch (e) {
     if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '缴费失败'), icon: 'none' })
   } finally {

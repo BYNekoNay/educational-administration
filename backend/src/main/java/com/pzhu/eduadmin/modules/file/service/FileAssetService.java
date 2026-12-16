@@ -155,7 +155,9 @@ public class FileAssetService {
                 .eq(FileAsset::getBizType, bizType)
                 .eq(FileAsset::getBizId, bizId)
                 .set(FileAsset::getBizType, null)
-                .set(FileAsset::getBizId, null));
+                .set(FileAsset::getBizId, null)
+                // 被替换/撤销的附件同步软删，释放上传者配额并纳入到期清理
+                .set(FileAsset::getIsDeleted, 1));
     }
 
     /**

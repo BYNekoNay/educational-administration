@@ -50,11 +50,11 @@ sql/reset-all.ps1
 cd backend
 mvn clean package -DskipTests
 # Windows PowerShell:
-$env:JWT_SECRET="demo-secret-key-change-in-prod"
+$env:JWT_SECRET="demo-secret-key-change-in-prod-2026"
 $env:DB_PASSWORD="123456"
 java -jar target/eduadmin.jar --server.port=8080
 # Linux/macOS:
-JWT_SECRET=demo-secret-key-change-in-prod DB_PASSWORD=123456 java -jar target/eduadmin.jar --server.port=8080
+JWT_SECRET=demo-secret-key-change-in-prod-2026 DB_PASSWORD=123456 java -jar target/eduadmin.jar --server.port=8080
 ```
 
 后端启动在 http://localhost:8080

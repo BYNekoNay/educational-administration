@@ -87,8 +87,6 @@ const rules = {
   password: [{ required: true, message: '请输入密码', trigger: 'blur' }]
 }
 
-const ADMIN_ROLES = new Set(['SUPER_ADMIN', 'EDU_ADMIN', 'FINANCE', 'ADMIN'])
-
 async function handleLogin() {
   const valid = await formRef.value.validate().catch(() => false)
   if (!valid) return
@@ -99,7 +97,8 @@ async function handleLogin() {
 
     const mustChangePassword = (res.data as unknown as { mustChangePassword?: boolean })?.mustChangePassword
 
-    if (!ADMIN_ROLES.has(roleCode)) {
+    // 仅拒绝明确属于移动端的教师/家长角色；管理端允许自定义管理角色登录
+    if (roleCode === 'TEACHER' || roleCode === 'PARENT') {
       ElMessage.warning('该账号为教师或家长角色，请使用移动端（艺培通）登录')
       return
     }

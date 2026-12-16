@@ -105,6 +105,18 @@ class ScheduleQuickAdjustTest {
         TableInfoHelper.initTableInfo(asst, ScheduleAdjustRequest.class);
     }
 
+    @org.junit.jupiter.api.BeforeEach
+    void baseValidationStubs() {
+        User teacher = new User();
+        teacher.setId(3L);
+        teacher.setRoleCode("TEACHER");
+        teacher.setStatus(1);
+        org.mockito.Mockito.lenient().when(userMapper.selectById(org.mockito.ArgumentMatchers.anyLong())).thenReturn(teacher);
+        ClassGroup cg = new ClassGroup();
+        cg.setId(5L);
+        cg.setStatus(1);
+        org.mockito.Mockito.lenient().when(classGroupMapper.selectById(org.mockito.ArgumentMatchers.anyLong())).thenReturn(cg);
+    }
     // ---------- 工具 ----------
 
     private ScheduleLesson futureLesson(long id, Long classId, Long teacherId, Long roomId,
@@ -142,11 +154,16 @@ class ScheduleQuickAdjustTest {
         cg.setId(5L);
         cg.setCourseId(100L);
         cg.setClassName("钢琴A班");
+        cg.setStatus(1);
+        org.mockito.Mockito.lenient().when(classGroupMapper.selectById(5L)).thenReturn(cg);
         when(classGroupMapper.selectBatchIds(anyCollection())).thenReturn(List.of(cg));
 
         User teacher = new User();
         teacher.setId(3L);
         teacher.setRealName("张老师");
+        teacher.setRoleCode("TEACHER");
+        teacher.setStatus(1);
+        org.mockito.Mockito.lenient().when(userMapper.selectById(3L)).thenReturn(teacher);
         when(userMapper.selectBatchIds(anyCollection())).thenReturn(List.of(teacher));
 
         Classroom room = new Classroom();
@@ -423,6 +440,9 @@ class ScheduleQuickAdjustTest {
         User teacher = new User();
         teacher.setId(3L);
         teacher.setRealName("张老师");
+        teacher.setRoleCode("TEACHER");
+        teacher.setStatus(1);
+        org.mockito.Mockito.lenient().when(userMapper.selectById(3L)).thenReturn(teacher);
         when(userMapper.selectById(3L)).thenReturn(teacher);
 
         ClassStudent cs11 = new ClassStudent(); cs11.setStudentId(11L);

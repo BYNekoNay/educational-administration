@@ -30,7 +30,7 @@ public final class ExcelImportUtil {
     public static final String XLSX_SUFFIX = ".xlsx";
     private static final byte[] ZIP_MAGIC = {'P', 'K', 0x03, 0x04};
 
-    private static final DataFormatter FORMATTER = new DataFormatter();
+    // DataFormatter 非线程安全，不能在静态字段共享；每次调用在方法内创建局部实例
 
     private ExcelImportUtil() {
     }
@@ -134,6 +134,8 @@ public final class ExcelImportUtil {
                 Cell cell = sampleRow.createCell(i);
                 cell.setCellValue(sample[i]);
                 cell.setCellStyle(textStyle);
+                // 整列设为文本格式，用户从第 2 行起录入日期/时间/手机号也不会被 Excel 转成数值
+                sheet.setDefaultColumnStyle(i, textStyle);
             }
             wb.write(out);
             return out.toByteArray();
@@ -157,7 +159,21 @@ public final class ExcelImportUtil {
         if (cell == null || cell.getCellType() == CellType.BLANK) {
             return "";
         }
-        return FORMATTER.formatCellValue(cell).trim();
+        // 兼容用户在 Excel 中直接输入日期/时间：数值型日期单元格统一转 ISO 文本，避免区域格式（2026/12/5、9:00）解析失败
+        if (cell.getCellType() == CellType.NUMERIC && org.apache.poi.ss.usermodel.DateUtil.isCellDateFormatted(cell)) {
+            java.time.LocalDateTime ldt = cell.getLocalDateTimeCellValue();
+            if (ldt != null) {
+                if (ldt.toLocalDate().getYear() <= 1900) {
+                    return ldt.getSecond() == 0
+                            ? ldt.toLocalTime().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+                            : ldt.toLocalTime().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss"));
+                }
+                return ldt.toLocalTime().equals(java.time.LocalTime.MIDNIGHT)
+                        ? ldt.toLocalDate().format(java.time.format.DateTimeFormatter.ISO_LOCAL_DATE)
+                        : ldt.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+            }
+        }
+        return new DataFormatter().formatCellValue(cell).trim();
     }
 
     /** 一行数据：rowNum 为 Excel 实际行号（表头=1，数据从 2 起）。 */

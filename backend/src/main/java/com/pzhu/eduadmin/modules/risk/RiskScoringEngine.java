@@ -120,8 +120,7 @@ public class RiskScoringEngine {
     private int scoreAccountF3(RiskStudentFacts.AccountSnapshot account) {
         BigDecimal total = account.getTotalLessons();
         BigDecimal remaining = account.getRemainingLessons();
-        if (total == null || total.compareTo(BigDecimal.ZERO) <= 0
-                || remaining == null || remaining.compareTo(BigDecimal.ZERO) < 0) {
+        if (total == null || total.compareTo(BigDecimal.ZERO) <= 0 || remaining == null) {
             return 0;
         }
         BigDecimal ratio = remaining.divide(total, 4, RoundingMode.HALF_UP);

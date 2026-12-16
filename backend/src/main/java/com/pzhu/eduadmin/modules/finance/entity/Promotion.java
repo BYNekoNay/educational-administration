@@ -47,7 +47,8 @@ public class Promotion {
     @NotNull(message = "失效时间不能为空")
     private LocalDateTime validTo;
 
-    /** 总配额；NULL=不限量，0=不可用 */
+    /** 总配额；NULL=不限量，0=不可用。编辑回“不限量”时需把 null 显式写库 */
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Integer totalQuota;
 
     private Integer perStudentLimit;

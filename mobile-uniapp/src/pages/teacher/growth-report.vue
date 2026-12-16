@@ -473,6 +473,13 @@ async function saveComment() {
       data: { comment: comment.value }
     })
     report.value = res.data
+    // 历史列表缓存的是列表接口对象，保存后同步替换，避免列表仍显示旧评语/旧更新时间
+    const idx = reports.value.findIndex(r => r.id === res.data?.id)
+    if (idx >= 0) {
+      reports.value.splice(idx, 1, { ...reports.value[idx], ...res.data })
+    } else {
+      await loadReports()
+    }
     uni.showToast({ title: '总评已保存', icon: 'success' })
   } catch (e) {
     if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '保存失败'), icon: 'none' })

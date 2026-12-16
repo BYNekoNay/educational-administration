@@ -60,10 +60,13 @@ const emit = defineEmits<{
 
 const uploading = ref(false)
 const fileList = ref<any[]>([])
+// 本地维护最新 URL 列表：多文件并发上传时各自基于最新值追加，避免互相覆盖丢图
+const currentUrls = ref<string[]>([])
 
 watch(
   () => props.modelValue,
   (val) => {
+    currentUrls.value = val ? [...val] : []
     if (val && val.length) {
       fileList.value = val.map((url, i) => ({ name: `文件${i + 1}`, url }))
     } else {
@@ -79,7 +82,9 @@ function extractUrl(res: any): string {
 }
 
 function pushUrl(url: string) {
-  emit('update:modelValue', [...props.modelValue, url])
+  const next = [...currentUrls.value, url]
+  currentUrls.value = next
+  emit('update:modelValue', next)
   emit('success', url)
 }
 
@@ -109,7 +114,8 @@ async function customUpload(options: any) {
 
 /** 文件列表点击：必须走 axios blob（带 Bearer），原生 <a href> 会被 /api/files 鉴权拒绝 */
 async function handlePreview(file: any) {
-  const url = file?.url || file?.response?.data?.url || file?.response?.url
+  const url = file?.url || file?.fileUrl || file?.response?.data?.url || file?.response?.data?.fileUrl
+    || file?.response?.url || file?.response?.fileUrl
   if (!url) return
   try {
     await openProtectedFile(String(url))
@@ -120,9 +126,11 @@ async function handlePreview(file: any) {
 
 function handleRemove(_file: any, list: any[]) {
   const urls = list
-    .map((f) => f.url || f.response?.data?.url || f.response?.url)
+    .map((f) => f.url || f.fileUrl || f.response?.data?.url || f.response?.data?.fileUrl
+      || f.response?.url || f.response?.fileUrl)
     .filter(Boolean)
     .map(String)
+  currentUrls.value = urls
   emit('update:modelValue', urls)
 }
 

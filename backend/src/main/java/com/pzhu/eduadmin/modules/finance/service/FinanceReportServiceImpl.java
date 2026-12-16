@@ -521,7 +521,7 @@ public class FinanceReportServiceImpl implements FinanceReportService {
             Map<Long, String> studentNames = studentNames(batch.stream()
                     .map(PaymentRecord::getStudentId).collect(Collectors.toSet()));
             Map<Long, String> courseNames = courseNames(batch.stream()
-                    .map(PaymentRecord::getCourseId).collect(Collectors.toSet()));
+                    .map(PaymentRecord::getCourseId).filter(Objects::nonNull).collect(Collectors.toSet()));
             for (PaymentRecord p : batch) {
                 Row row = sheet.createRow(rowIndex[0]++);
                 row.createCell(0).setCellValue(p.getReceiptNo() != null ? p.getReceiptNo() : "P" + p.getId());
@@ -565,13 +565,29 @@ public class FinanceReportServiceImpl implements FinanceReportService {
                     enrollmentCourse.put(e.getId(), e.getCourseId());
                 }
             }
-            Map<Long, String> courseNames = courseNames(new HashSet<>(enrollmentCourse.values()));
+            Map<Long, Long> paymentCourse = new HashMap<>();
+            Set<Long> paymentIds = batch.stream().map(RefundRecord::getPaymentRecordId)
+                    .filter(Objects::nonNull).collect(Collectors.toSet());
+            if (!paymentIds.isEmpty()) {
+                for (PaymentRecord p : paymentRecordMapper.selectBatchIds(paymentIds)) {
+                    if (p.getCourseId() != null) {
+                        paymentCourse.put(p.getId(), p.getCourseId());
+                    }
+                }
+            }
+            Set<Long> courseIdSet = new HashSet<>();
+            enrollmentCourse.values().stream().filter(Objects::nonNull).forEach(courseIdSet::add);
+            courseIdSet.addAll(paymentCourse.values());
+            Map<Long, String> courseNames = courseNames(courseIdSet);
             for (RefundRecord r : batch) {
                 Row row = sheet.createRow(rowIndex[0]++);
                 row.createCell(0).setCellValue("REFUND-" + r.getId());
                 row.createCell(1).setCellValue("退费冲抵");
                 row.createCell(2).setCellValue(studentNames.getOrDefault(r.getStudentId(), ""));
-                Long courseId = enrollmentCourse.get(r.getEnrollmentId());
+                Long courseId = r.getEnrollmentId() != null ? enrollmentCourse.get(r.getEnrollmentId()) : null;
+                if (courseId == null && r.getPaymentRecordId() != null) {
+                    courseId = paymentCourse.get(r.getPaymentRecordId());
+                }
                 row.createCell(3).setCellValue(courseId != null ? courseNames.getOrDefault(courseId, "") : "");
                 for (int col = 4; col <= 6; col++) {
                     Cell cell = row.createCell(col);

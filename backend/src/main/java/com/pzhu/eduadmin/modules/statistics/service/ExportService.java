@@ -92,6 +92,8 @@ public class ExportService {
 
     public void exportPayments(HttpServletResponse response, String startDate, String endDate,
                                String keyword, Integer payType) throws IOException {
+        startDate = blankToNull(startDate);
+        endDate = blankToNull(endDate);
         validateDateFormat(startDate, "startDate");
         validateDateFormat(endDate, "endDate");
         LambdaQueryWrapper<PaymentRecord> qw = new LambdaQueryWrapper<PaymentRecord>()
@@ -128,10 +130,10 @@ public class ExportService {
             for (int i = 0; i < records.size(); i++) {
                 PaymentRecord r = records.get(i);
                 Row row = sheet.createRow(i + 1);
-                row.createCell(0).setCellValue(r.getId());
-                row.createCell(1).setCellValue(r.getEnrollmentId());
-                row.createCell(2).setCellValue(r.getStudentId());
-                row.createCell(3).setCellValue(r.getCourseId());
+                row.createCell(0).setCellValue(r.getId() != null ? r.getId() : 0L);
+                row.createCell(1).setCellValue(r.getEnrollmentId() != null ? r.getEnrollmentId() : 0L);
+                row.createCell(2).setCellValue(r.getStudentId() != null ? r.getStudentId() : 0L);
+                row.createCell(3).setCellValue(r.getCourseId() != null ? r.getCourseId() : 0L);
                 Cell lessonCell = row.createCell(4);
                 lessonCell.setCellValue(r.getLessonCount() != null ? r.getLessonCount().doubleValue() : 0);
                 lessonCell.setCellStyle(countStyle);
@@ -155,6 +157,8 @@ public class ExportService {
     }
 
     public void exportLessonFlows(HttpServletResponse response, String startDate, String endDate) throws IOException {
+        startDate = blankToNull(startDate);
+        endDate = blankToNull(endDate);
         validateDateFormat(startDate, "startDate");
         validateDateFormat(endDate, "endDate");
         List<LessonFlow> records = lessonFlowMapper.selectList(
@@ -178,8 +182,8 @@ public class ExportService {
             for (int i = 0; i < records.size(); i++) {
                 LessonFlow r = records.get(i);
                 Row row = sheet.createRow(i + 1);
-                row.createCell(0).setCellValue(r.getId());
-                row.createCell(1).setCellValue(r.getStudentId());
+                row.createCell(0).setCellValue(r.getId() != null ? r.getId() : 0L);
+                row.createCell(1).setCellValue(r.getStudentId() != null ? r.getStudentId() : 0L);
                 int st = r.getSourceType() != null ? r.getSourceType() : 0;
                 row.createCell(2).setCellValue(st >= 1 && st <= 5 ? sourceTypes[st] : "其他");
                 for (int col = 3; col <= 5; col++) {
@@ -972,6 +976,10 @@ public class ExportService {
     }
 
     /** 校验日期字符串格式是否为 yyyy-MM-dd */
+    private static String blankToNull(String s) {
+        return s == null || s.isBlank() ? null : s.trim();
+    }
+
     private void validateDateFormat(String dateStr, String paramName) {
         if (dateStr == null || dateStr.isBlank()) return;
         try {

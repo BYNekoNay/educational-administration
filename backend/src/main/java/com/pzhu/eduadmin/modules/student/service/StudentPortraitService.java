@@ -116,35 +116,54 @@ public class StudentPortraitService {
                         .eq(ExamSignup::getStudentId, studentId)
                         .orderByDesc(ExamSignup::getId));
 
-        // 课程名映射（班级、报名、课时账户共用）
+        // 课程名映射（班级、报名、课时账户共用；绕过 @TableLogic 兼容已软删课程）
         Set<Long> courseIds = new java.util.HashSet<>();
         classMap.values().forEach(c -> courseIds.add(c.getCourseId()));
         enrollments.forEach(e -> courseIds.add(e.getCourseId()));
         accounts.forEach(a -> courseIds.add(a.getCourseId()));
         courseIds.remove(null);
         Map<Long, String> courseNames = courseIds.isEmpty() ? Collections.emptyMap()
-                : courseMapper.selectBatchIds(courseIds).stream()
-                        .collect(Collectors.toMap(Course::getId, Course::getName, (a, b) -> a));
+                : courseMapper.selectNamesByIdsIncludeDeleted(courseIds).stream()
+                        .collect(Collectors.toMap(m -> ((Number) m.get("id")).longValue(),
+                                m -> (String) m.get("name"), (a, b) -> a));
+
+        // 报名可能关联非在读/已软删班级，单独查班级名，避免历史报名 className 为空
+        Set<Long> enrollmentClassIds = enrollments.stream().map(Enrollment::getClassId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, String> classNames = new HashMap<>();
+        classMap.forEach((id, cg) -> classNames.put(id, cg.getClassName()));
+        if (!enrollmentClassIds.isEmpty()) {
+            for (Map<String, Object> row : classGroupMapper.selectClassNamesByIdsIncludeDeleted(enrollmentClassIds)) {
+                classNames.put(((Number) row.get("id")).longValue(), (String) row.get("class_name"));
+            }
+        }
 
         // 考勤关联课次信息（日期/时段/班级/课程）
         Set<Long> lessonIds = attendances.stream().map(Attendance::getLessonId)
                 .filter(Objects::nonNull).collect(Collectors.toSet());
         Map<Long, Map<String, Object>> lessonInfo = new HashMap<>();
         if (!lessonIds.isEmpty()) {
-            List<ScheduleLesson> lessons = scheduleLessonMapper.selectBatchIds(lessonIds);
+            // 绕过 @TableLogic 查询已软删课次，并用同口径班级/课程名补齐补课、软删课程的考勤展示
+            List<ScheduleLesson> lessons = scheduleLessonMapper.selectByIdsIncludeDeleted(lessonIds);
             Set<Long> lessonClassIds = lessons.stream().map(ScheduleLesson::getClassId)
                     .filter(Objects::nonNull).collect(Collectors.toSet());
-            Map<Long, ClassGroup> lessonClasses = lessonClassIds.isEmpty() ? Collections.emptyMap()
-                    : classGroupMapper.selectBatchIds(lessonClassIds).stream()
-                            .collect(Collectors.toMap(ClassGroup::getId, c -> c, (a, b) -> a));
+            Map<Long, String> lessonClassNames = new HashMap<>();
+            Map<Long, String> lessonCourseNames = new HashMap<>();
+            if (!lessonClassIds.isEmpty()) {
+                for (Map<String, Object> row : classGroupMapper.selectClassNamesByIdsIncludeDeleted(lessonClassIds)) {
+                    lessonClassNames.put(((Number) row.get("id")).longValue(), (String) row.get("class_name"));
+                }
+                for (Map<String, Object> row : classGroupMapper.selectCourseNamesByIdsIncludeDeleted(lessonClassIds)) {
+                    lessonCourseNames.put(((Number) row.get("id")).longValue(), (String) row.get("name"));
+                }
+            }
             for (ScheduleLesson l : lessons) {
-                ClassGroup cg = lessonClasses.get(l.getClassId());
                 Map<String, Object> info = new LinkedHashMap<>();
                 info.put("lessonDate", l.getLessonDate());
                 info.put("startTime", l.getStartTime());
                 info.put("endTime", l.getEndTime());
-                info.put("className", cg != null ? cg.getClassName() : "");
-                info.put("courseName", cg != null ? courseNames.getOrDefault(cg.getCourseId(), "") : "");
+                info.put("className", lessonClassNames.getOrDefault(l.getClassId(), ""));
+                info.put("courseName", lessonCourseNames.getOrDefault(l.getClassId(), ""));
                 lessonInfo.put(l.getId(), info);
             }
         }
@@ -153,7 +172,7 @@ public class StudentPortraitService {
         result.put("student", student);
         result.put("parents", studentService.listBoundParents(studentId));
         result.put("classes", buildClassRows(memberships, classMap, courseNames));
-        result.put("enrollments", buildEnrollmentRows(enrollments, classMap, courseNames));
+        result.put("enrollments", buildEnrollmentRows(enrollments, classNames, courseNames));
         result.put("lessonAccounts", buildAccountRows(accounts, courseNames));
         result.put("lessonFlows", flows);
         result.put("attendances", attendances);
@@ -185,15 +204,15 @@ public class StudentPortraitService {
     }
 
     private List<Map<String, Object>> buildEnrollmentRows(List<Enrollment> enrollments,
-                                                          Map<Long, ClassGroup> classMap,
+                                                          Map<Long, String> classNames,
                                                           Map<Long, String> courseNames) {
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Enrollment e : enrollments) {
-            ClassGroup cg = e.getClassId() != null ? classMap.get(e.getClassId()) : null;
+            String className = e.getClassId() != null ? classNames.getOrDefault(e.getClassId(), "") : "";
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("id", e.getId());
             row.put("courseName", courseNames.getOrDefault(e.getCourseId(), ""));
-            row.put("className", cg != null ? cg.getClassName() : "");
+            row.put("className", className);
             row.put("status", e.getStatus());
             row.put("auditRemark", e.getAuditRemark());
             row.put("holdExpireTime", e.getHoldExpireTime());

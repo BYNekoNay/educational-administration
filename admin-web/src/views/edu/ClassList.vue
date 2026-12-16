@@ -413,6 +413,7 @@ async function handleAddStudent() {
     })
     ElMessage.success('学员已加入班级')
     addStudentVisible.value = false
+    loadData()
   } catch (e) { showError(e, '加入学员失败') } finally { adding.value = false }
 }
 
@@ -434,6 +435,7 @@ async function handleWithdrawStudent(row: ClassStudent) {
     await classApi.removeStudent(currentClass.value!.id!, row.studentId!)
     ElMessage.success('已将该学员从班级移除')
     openStudentList(currentClass.value!)
+    loadData()
   } catch (e) { showError(e, '退班操作失败') }
 }
 
@@ -462,6 +464,7 @@ async function confirmTransfer() {
     ElMessage.success('转班成功')
     transferVisible.value = false
     openStudentList(currentClass.value!)
+    loadData()
   } catch (e) { showError(e, '转班失败') } finally { transferring.value = false }
 }
 

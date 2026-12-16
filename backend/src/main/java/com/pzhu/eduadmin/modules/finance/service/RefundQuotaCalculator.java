@@ -139,7 +139,13 @@ public final class RefundQuotaCalculator {
             return result;
         }
 
-        // 2. 已退课时按 FIFO 从批次中扣掉（先购买、后赠送）
+        // 1.5 先按缴费时间 FIFO 排序，再扣减历史已退课时，避免按查询顺序错扣批次
+        batches.sort(Comparator.comparing((Batch b) -> b.orderTime == null
+                        ? LocalDateTime.of(1970, 1, 1, 0, 0)
+                        : b.orderTime)
+                .thenComparingLong(b -> b.orderId));
+
+        // 2. 已退课时按 FIFO 从批次中扣掉（先扣所有批次的正课，再扣所有批次的赠课，与消耗口径一致）
         for (Map.Entry<Long, Quota> en : result.entrySet()) {
             BigDecimal refunded = nvl(mapGet(refundedLessons, en.getKey()));
             en.getValue().refundedLessons = refunded.max(ZERO);
@@ -149,18 +155,15 @@ public final class RefundQuotaCalculator {
                 continue;
             }
             for (Batch b : batches) {
-                if (left.compareTo(ZERO) <= 0) {
-                    break;
-                }
-                if (!b.enrollmentId.equals(en.getKey())) {
-                    continue;
-                }
+                if (left.compareTo(ZERO) <= 0) break;
+                if (!b.enrollmentId.equals(en.getKey())) continue;
                 BigDecimal take = b.purchased.min(left);
                 b.purchased = b.purchased.subtract(take);
                 left = left.subtract(take);
-                if (left.compareTo(ZERO) <= 0) {
-                    break;
-                }
+            }
+            for (Batch b : batches) {
+                if (left.compareTo(ZERO) <= 0) break;
+                if (!b.enrollmentId.equals(en.getKey())) continue;
                 BigDecimal takeBonus = b.bonus.min(left);
                 b.bonus = b.bonus.subtract(takeBonus);
                 left = left.subtract(takeBonus);

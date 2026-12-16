@@ -60,15 +60,27 @@ public class NotificationServiceImpl implements NotificationService {
     @Override
     public SseEmitter subscribe(Long userId) {
         SseEmitter emitter = new SseEmitter(30 * 60 * 1000L); // 30分钟超时
-        java.util.Deque<SseEmitter> group = emitters.computeIfAbsent(userId,
-                k -> new java.util.concurrent.ConcurrentLinkedDeque<>());
-        group.addLast(emitter);
-        // 超出上限淘汰最早的连接（而不是像原来那样独占单连接、把其它端全部踢下线）
-        while (group.size() > MAX_EMITTERS_PER_USER) {
-            SseEmitter oldest = group.pollFirst();
-            if (oldest == null) {
-                break;
+        // 订阅与断线清理都通过 ConcurrentHashMap.compute 原子执行同一 key，避免 removeEmitter 恰好移除空队列时丢连接
+        emitters.compute(userId, (k, existing) -> {
+            java.util.Deque<SseEmitter> group = existing != null
+                    ? existing : new java.util.concurrent.ConcurrentLinkedDeque<>();
+            group.addLast(emitter);
+            return group;
+        });
+        // 淘汰最早连接放在 compute 之外执行：complete() 可能同步触发 onCompletion 回调再次操作 emitters，
+        // 若在 compute 函数内递归更新同一个 key 会抛 IllegalStateException
+        java.util.Deque<SseEmitter> group = emitters.get(userId);
+        java.util.List<SseEmitter> evicted = new java.util.ArrayList<>();
+        if (group != null) {
+            while (group.size() > MAX_EMITTERS_PER_USER) {
+                SseEmitter oldest = group.pollFirst();
+                if (oldest == null) {
+                    break;
+                }
+                evicted.add(oldest);
             }
+        }
+        for (SseEmitter oldest : evicted) {
             try {
                 oldest.complete();
             } catch (Exception ignored) {

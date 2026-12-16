@@ -23,12 +23,5 @@ SELECT 'ADMIN', rp.permission_code
                     WHERE x.role_code = 'ADMIN'
                       AND x.permission_code = rp.permission_code);
 
--- 测试账号：密码 123456（与初始化账号同一 BCrypt 串）
-INSERT INTO `user` (username, password, real_name, phone, role_code, status)
-SELECT 'readonly',
-       '$2b$10$ZWjPz0H2FscQDKbdG1CO0OtFX91epUXwabKSLffP3zUmnLhAPDJpu',
-       '只读管理员',
-       '13800000030',
-       'ADMIN',
-       1
-WHERE NOT EXISTS (SELECT 1 FROM `user` WHERE username = 'readonly');
+-- 演示账号 readonly 不再写入生产 Flyway 迁移：仅由 sql/data.sql 初始化演示库。
+-- 生产/迁移环境不种入默认弱密码账号，避免只读 ADMIN 账号可直接查看全站数据。

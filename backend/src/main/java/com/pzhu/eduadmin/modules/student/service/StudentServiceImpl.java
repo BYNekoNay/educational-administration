@@ -12,6 +12,8 @@ import com.pzhu.eduadmin.modules.course.entity.ClassStudent;
 import com.pzhu.eduadmin.modules.course.mapper.ClassGroupMapper;
 import com.pzhu.eduadmin.modules.course.mapper.ClassStudentMapper;
 import com.pzhu.eduadmin.modules.enrollment.entity.Enrollment;
+import com.pzhu.eduadmin.modules.enrollment.entity.EnrollmentContract;
+import com.pzhu.eduadmin.modules.enrollment.mapper.EnrollmentContractMapper;
 import com.pzhu.eduadmin.modules.enrollment.mapper.EnrollmentMapper;
 import com.pzhu.eduadmin.modules.finance.entity.LessonAccount;
 import com.pzhu.eduadmin.modules.finance.entity.PaymentRecord;
@@ -73,6 +75,10 @@ public class StudentServiceImpl implements StudentService {
     private final StudentStatusLogMapper studentStatusLogMapper;
     private final com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper scheduleLessonMapper;
     private final com.pzhu.eduadmin.modules.finance.mapper.LessonAccountMapper lessonAccountMapper;
+
+    /** 可选依赖：合同附件按 enrollment_contract.id 绑定，释放时必须先反查合同 ID */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private EnrollmentContractMapper enrollmentContractMapper;
 
     /**
      * 退班收尾用（INC-57）。刻意用非 final + required=false：
@@ -466,13 +472,30 @@ public class StudentServiceImpl implements StudentService {
                             new LambdaQueryWrapper<Enrollment>()
                                     .select(Enrollment::getId)
                                     .eq(Enrollment::getStudentId, id))
-                    .stream().map(Enrollment::getId).collect(Collectors.toList());
-            for (Long eid : enrollmentIds) {
-                releasedContracts += fileAssetService.releaseBiz(
-                        com.pzhu.eduadmin.modules.file.service.FileAssetService.BIZ_ENROLLMENT_CONTRACT, eid);
+                    .stream().map(Enrollment::getId).filter(java.util.Objects::nonNull).collect(Collectors.toList());
+            if (enrollmentContractMapper != null && !enrollmentIds.isEmpty()) {
+                List<Long> contractIds = enrollmentContractMapper.selectList(
+                                new LambdaQueryWrapper<EnrollmentContract>()
+                                        .select(EnrollmentContract::getId)
+                                        .in(EnrollmentContract::getEnrollmentId, enrollmentIds))
+                        .stream().map(EnrollmentContract::getId).filter(java.util.Objects::nonNull)
+                        .collect(Collectors.toList());
+                for (Long contractId : contractIds) {
+                    releasedContracts += fileAssetService.releaseBiz(
+                            com.pzhu.eduadmin.modules.file.service.FileAssetService.BIZ_ENROLLMENT_CONTRACT, contractId);
+                }
             }
-            releasedContracts += fileAssetService.releaseBiz(
-                    com.pzhu.eduadmin.modules.file.service.FileAssetService.BIZ_CERTIFICATE, id);
+            // 证书附件按 exam_signup.id 绑定，不能用 student.id 直接释放
+            List<Long> signupIds = examSignupMapper.selectList(
+                            new LambdaQueryWrapper<com.pzhu.eduadmin.modules.exam.entity.ExamSignup>()
+                                    .select(com.pzhu.eduadmin.modules.exam.entity.ExamSignup::getId)
+                                    .eq(com.pzhu.eduadmin.modules.exam.entity.ExamSignup::getStudentId, id))
+                    .stream().map(com.pzhu.eduadmin.modules.exam.entity.ExamSignup::getId)
+                    .filter(java.util.Objects::nonNull).collect(Collectors.toList());
+            for (Long signupId : signupIds) {
+                releasedContracts += fileAssetService.releaseBiz(
+                        com.pzhu.eduadmin.modules.file.service.FileAssetService.BIZ_CERTIFICATE, signupId);
+            }
         }
         final int releasedFiles = releasedContracts;
 
@@ -935,14 +958,23 @@ public class StudentServiceImpl implements StudentService {
         // INC-111 收尾：只释放「本次退班没有产生退费单依赖」的报名附件归属。
         // 有缴费的报名其合同要留给财务审核退费时回看，等退费审完再由清理任务按保留期处理。
         if (fileAssetService != null && !noPaymentEnrollments.isEmpty()) {
+            List<Long> releaseEnrollmentIds = noPaymentEnrollments.stream()
+                    .filter(e -> !paidEnrollmentIds.contains(e.getId()))
+                    .map(Enrollment::getId).filter(java.util.Objects::nonNull)
+                    .distinct().collect(Collectors.toList());
             int released = 0;
-            for (Enrollment e : noPaymentEnrollments) {
-                if (paidEnrollmentIds.contains(e.getId())) {
-                    continue;
+            if (enrollmentContractMapper != null && !releaseEnrollmentIds.isEmpty()) {
+                List<Long> contractIds = enrollmentContractMapper.selectList(
+                                new LambdaQueryWrapper<EnrollmentContract>()
+                                        .select(EnrollmentContract::getId)
+                                        .in(EnrollmentContract::getEnrollmentId, releaseEnrollmentIds))
+                        .stream().map(EnrollmentContract::getId).filter(java.util.Objects::nonNull)
+                        .collect(Collectors.toList());
+                for (Long contractId : contractIds) {
+                    released += fileAssetService.releaseBiz(
+                            com.pzhu.eduadmin.modules.file.service.FileAssetService.BIZ_ENROLLMENT_CONTRACT,
+                            contractId);
                 }
-                released += fileAssetService.releaseBiz(
-                        com.pzhu.eduadmin.modules.file.service.FileAssetService.BIZ_ENROLLMENT_CONTRACT,
-                        e.getId());
             }
             if (released > 0) {
                 operationLogService.log("学员管理", "退班释放无缴费报名的附件归属 " + released

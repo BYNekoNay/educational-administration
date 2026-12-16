@@ -541,10 +541,11 @@ async function handleBatchCreate() {
 }
 
 async function handleAutoSchedule() {
-  if (!autoForm.classId || !autoForm.teacherId || autoDateRange.value.length !== 2) {
+  if (!autoForm.classId || !autoForm.teacherId || !autoDateRange.value || autoDateRange.value.length !== 2) {
     ElMessage.warning('请选择班级、教师和日期范围')
     return
   }
+  const autoRange = autoDateRange.value
   autoScheduling.value = true
   try {
     // classId/teacherId 已由上方必选校验保证非空，显式取值为满足接口类型
@@ -552,8 +553,8 @@ async function handleAutoSchedule() {
       ...autoForm,
       classId: autoForm.classId,
       teacherId: autoForm.teacherId,
-      startDate: autoDateRange.value[0],
-      endDate: autoDateRange.value[1]
+      startDate: autoRange[0],
+      endDate: autoRange[1]
     })
     autoResult.value = res.data || null
     autoVisible.value = false

@@ -227,6 +227,8 @@ async function publishHomework() {
     deadlineError.value = ''
     const r = await api({ url: `/api/teacher/homeworks/${currentLesson.value.id}` })
     homeworks.value = await attachProtectedUrls(r.data || [])
+    // 发布后重新拉取全班提交进度，避免新作业行显示为 -/-
+    await loadHomeworkProgress(homeworks.value)
   } catch (e) {
     if (!e || !e._handled) {
       const msg = getErrorMessage(e, '发布失败')

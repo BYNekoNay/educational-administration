@@ -103,6 +103,8 @@ public class RiskWarningServiceImpl implements RiskWarningService {
         LocalDate today = LocalDate.now();
         int windowDays = Math.max(1, ruleProperties.getAttendanceWindowDays());
         int lookbackDays = Math.max(windowDays, Math.max(1, ruleProperties.getAbsenceLookbackDays()));
+        // F5 规则固定观察近 56 天（8 周），查询窗口必须覆盖它，否则第 46~56 天考勤会被截断漏算
+        lookbackDays = Math.max(lookbackDays, 56);
         LocalDate lookbackStart = today.minusDays(lookbackDays);
 
         List<ClassStudent> members = classStudentMapper.selectList(
@@ -420,10 +422,12 @@ public class RiskWarningServiceImpl implements RiskWarningService {
                                                       Long courseId, String keyword, Integer followUpStatus) {
         List<RiskStudentVO> all = listRiskWarnings(level, classId, courseId, keyword, followUpStatus);
         int total = all.size();
-        int from = Math.min((pageNum - 1) * pageSize, total);
-        int to = Math.min(from + pageSize, total);
+        int safePageNum = Math.max(1, pageNum);
+        int safePageSize = Math.max(1, Math.min(pageSize, 200));
+        int from = Math.min((safePageNum - 1) * safePageSize, total);
+        int to = Math.min(from + safePageSize, total);
         // 回显真实分页参数（此前 pageNum/pageSize 恒为 0，前端分页元信息错乱）
-        return PageResult.of(pageNum, pageSize, total, new ArrayList<>(all.subList(from, to)));
+        return PageResult.of(safePageNum, safePageSize, total, new ArrayList<>(all.subList(from, to)));
     }
 
     @Override

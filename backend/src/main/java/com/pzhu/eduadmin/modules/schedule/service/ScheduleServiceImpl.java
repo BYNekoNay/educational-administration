@@ -998,6 +998,13 @@ public class ScheduleServiceImpl implements ScheduleService {
         }
         // A1：目标时刻粒度校验——过去日期拦，「今天但开始时刻已过」同样拦（INC-36）
         TimeRules.assertNotPastStart(request.getLessonDate(), request.getStartTime(), "目标日期");
+        // 快速调课与普通编辑同口径：已有考勤的课次不可改时间（避免考勤/薪资串账），教师与班级必须仍有效
+        List<com.pzhu.eduadmin.modules.attendance.entity.Attendance> quickAttendances =
+                attendanceService.getByLessonId(id);
+        if (quickAttendances != null && !quickAttendances.isEmpty()) {
+            throw new BusinessException(409, "该课次已产生有效考勤，排课信息不可修改");
+        }
+        validateTeacherAndClass(lesson.getTeacherId(), lesson.getClassId());
         // 教室存在且启用（无物理外键，历史/停用教室需显式拦截）
         classroomService().validateClassroomExists(lesson.getClassroomId());
         // 拖拽调课沿用原教室，但班级人数可能已增加，仍需容量校验
@@ -1046,6 +1053,15 @@ public class ScheduleServiceImpl implements ScheduleService {
                 }
             } catch (Exception e) {
                 log.warn("快速调课收尾待审调课申请失败: lessonId={}", id, e);
+            }
+        }
+
+        // 已确认试听预约随课次搬家：时间变更需同步取消/告知，避免家长按旧时间到店
+        if (lessonCompletionService != null) {
+            try {
+                lessonCompletionService.cancelTrialBookingsForLesson(lesson, "课次时间已调整");
+            } catch (Exception e) {
+                log.warn("快速调课处理试听预约失败: lessonId={}", id, e);
             }
         }
 

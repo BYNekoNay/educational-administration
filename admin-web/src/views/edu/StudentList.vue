@@ -476,7 +476,9 @@ async function handleBind() {
 }
 
 async function handleUnbind(p: ParentBinding) {
-  await ElMessageBox.confirm(`确定解除与家长"${p.realName}"的绑定？`, '解绑确认', { type: 'warning' })
+  try {
+    await ElMessageBox.confirm(`确定解除与家长"${p.realName}"的绑定？`, '解绑确认', { type: 'warning' })
+  } catch { return /* 用户取消 */ }
   try {
     await studentApi.unbindParent(currentStudent.value!.id!, p.parentUserId!)
     ElMessage.success('已解绑')
@@ -490,6 +492,7 @@ async function handleUnbind(p: ParentBinding) {
 
 async function openTransferDialog(row: Student) {
   currentStudent.value = row
+  transferReason.value = ''
   transferTargetClassId.value = null
   transferClassList.value = []
   transferVisible.value = true
