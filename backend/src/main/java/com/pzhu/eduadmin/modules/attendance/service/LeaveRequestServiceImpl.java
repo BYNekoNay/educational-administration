@@ -58,12 +58,26 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
 
     @Override
     public List<LeaveRequest> getByParent(Long parentUserId, Long studentId) {
+        List<Long> boundStudentIds = null;
         if (studentId != null) {
             assertParentBound(parentUserId, studentId);
+        } else {
+            // 默认拉“全部请假”时只统计当前仍绑定学员，解绑后不再泄露其请假记录
+            List<ParentStudent> bindings = parentStudentMapper == null ? null
+                    : parentStudentMapper.selectList(new LambdaQueryWrapper<ParentStudent>()
+                            .eq(ParentStudent::getParentUserId, parentUserId)
+                            .select(ParentStudent::getStudentId));
+            boundStudentIds = bindings == null ? List.of() : bindings.stream()
+                    .map(ParentStudent::getStudentId)
+                    .filter(java.util.Objects::nonNull).distinct().toList();
+            if (boundStudentIds.isEmpty()) {
+                return List.of();
+            }
         }
         LambdaQueryWrapper<LeaveRequest> wrapper = new LambdaQueryWrapper<LeaveRequest>()
                 .eq(LeaveRequest::getParentUserId, parentUserId)
                 .eq(studentId != null, LeaveRequest::getStudentId, studentId)
+                .in(studentId == null, LeaveRequest::getStudentId, boundStudentIds)
                 .orderByDesc(LeaveRequest::getCreateTime);
         List<LeaveRequest> list = leaveRequestMapper.selectList(wrapper);
         populateNames(list);

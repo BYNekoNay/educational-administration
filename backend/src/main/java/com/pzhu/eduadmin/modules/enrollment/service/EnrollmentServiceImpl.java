@@ -560,18 +560,45 @@ public class EnrollmentServiceImpl implements EnrollmentService {
 
     @Override
     public Page<Enrollment> pageByParentUserId(Long parentUserId, Long studentId, int pageNum, int pageSize) {
+        List<Long> boundIds = null;
         if (studentId != null) {
             assertParentBound(parentUserId, studentId);
+        } else {
+            // 默认拉“全部报名”时也只返回当前仍绑定学员的记录，避免解绑后继续看到历史学员报名
+            boundIds = boundStudentIds(parentUserId);
+            if (boundIds.isEmpty()) {
+                Page<Enrollment> empty = new Page<>(pageNum, pageSize);
+                empty.setRecords(Collections.emptyList());
+                empty.setTotal(0);
+                return empty;
+            }
         }
         LambdaQueryWrapper<Enrollment> wrapper = new LambdaQueryWrapper<Enrollment>()
                 .eq(Enrollment::getParentUserId, parentUserId)
                 .orderByDesc(Enrollment::getCreateTime);
         if (studentId != null) {
             wrapper.eq(Enrollment::getStudentId, studentId);
+        } else {
+            wrapper.in(Enrollment::getStudentId, boundIds);
         }
         Page<Enrollment> page = enrollmentMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
         populateNames(page.getRecords());
         return page;
+    }
+
+    /** 查询家长当前仍绑定的学员 ID 列表。 */
+    private List<Long> boundStudentIds(Long parentUserId) {
+        if (parentUserId == null || parentStudentMapper == null) {
+            return Collections.emptyList();
+        }
+        List<ParentStudent> bindings = parentStudentMapper.selectList(new LambdaQueryWrapper<ParentStudent>()
+                .eq(ParentStudent::getParentUserId, parentUserId)
+                .select(ParentStudent::getStudentId));
+        if (bindings == null || bindings.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return bindings.stream().map(ParentStudent::getStudentId)
+                .filter(java.util.Objects::nonNull).distinct().toList();
     }
 
     /** V43：解绑后的家长不能再查看/撤回该学员的报名单。 */

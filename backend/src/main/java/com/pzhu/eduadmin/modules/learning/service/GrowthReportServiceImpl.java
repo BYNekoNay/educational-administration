@@ -513,7 +513,8 @@ public class GrowthReportServiceImpl implements GrowthReportService {
                 .map(LessonFlow::getChangeAmount)
                 .filter(Objects::nonNull)
                 .map(BigDecimal::negate)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+                .reduce(BigDecimal.ZERO, BigDecimal::add)
+                .max(BigDecimal.ZERO);
         return consumed.doubleValue();
     }
 

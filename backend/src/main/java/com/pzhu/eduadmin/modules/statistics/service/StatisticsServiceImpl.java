@@ -249,7 +249,8 @@ public class StatisticsServiceImpl implements StatisticsService {
                 .map(LessonFlow::getChangeAmount)
                 .filter(Objects::nonNull)
                 .map(BigDecimal::negate)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+                .reduce(BigDecimal.ZERO, BigDecimal::add)
+                .max(BigDecimal.ZERO);
     }
 
     private Map<String, Object> buildCharts() {

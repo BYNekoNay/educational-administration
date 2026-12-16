@@ -158,6 +158,10 @@ class LeaveRequestServiceMockTest {
         lr.setId(1L);
         lr.setStudentId(10L);
         lr.setStatus(1);
+        // 不传 studentId 时也按当前仍绑定学员过滤
+        ParentStudent binding = new ParentStudent();
+        binding.setStudentId(10L);
+        when(parentStudentMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(binding));
         when(leaveRequestMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(lr));
         when(studentMapper.selectNamesByIdsIncludeDeleted(anySet()))
                 .thenReturn(List.of(Map.of("id", 10L, "name", "张三")));

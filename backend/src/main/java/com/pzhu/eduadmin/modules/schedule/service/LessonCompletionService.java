@@ -194,10 +194,10 @@ public class LessonCompletionService {
             try {
                 int cancelled = makeupLessonMapper.update(null,
                         new LambdaUpdateWrapper<com.pzhu.eduadmin.modules.student.entity.MakeupLesson>()
-                                .and(w -> w.eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getTargetScheduleId,
-                                                lesson.getId())
-                                        .or().eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getOriginalScheduleId,
-                                                lesson.getId()))
+                                // 只取消“补课目标课次”被取消/结束的补课单；
+                                // 原课次正常结课是补课的前提，不能连带取消学员已约好的补课。
+                                .eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getTargetScheduleId,
+                                        lesson.getId())
                                 .eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getStatus, 0)
                                 .set(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getStatus, 2)
                                 .set(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getRemark,

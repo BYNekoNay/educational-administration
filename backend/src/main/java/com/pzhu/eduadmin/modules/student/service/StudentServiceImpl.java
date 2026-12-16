@@ -1195,27 +1195,20 @@ public class StudentServiceImpl implements StudentService {
     @Transactional(rollbackFor = Exception.class)
     @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public StudentStatusLog transferClass(Long studentId, TransferRequest request, Long operatorId) {
-        // V43：未显式传原班级时自动推断当前在读班级并写入异动日志，避免 fromClassId=null 无法追溯
-        Long resolvedFromClassId = request.getFromClassId();
-        if (resolvedFromClassId == null) {
-            List<ClassStudent> activeClasses = classStudentMapper.selectList(
-                    new LambdaQueryWrapper<ClassStudent>()
-                            .eq(ClassStudent::getStudentId, studentId)
-                            .eq(ClassStudent::getStatus, 1)
-                            .orderByDesc(ClassStudent::getId));
-            if (activeClasses != null && !activeClasses.isEmpty()) {
-                resolvedFromClassId = activeClasses.get(0).getClassId();
-            }
-        }
         // 复用既有转班全量校验与落库（同课程/开班/容量/唯一键恢复/报名 classId 同步）
-        transferStudent(studentId, request.getToClassId(), resolvedFromClassId);
+        // 原班级以 transferStudent 实际定位到的 sourceRecord 为准，避免多班级学员被误推断成其他课程班级
+        Map<String, Object> transferResult = transferStudent(studentId, request.getToClassId(), request.getFromClassId());
+        Long actualFromClassId = null;
+        if (transferResult != null && transferResult.get("fromClassId") instanceof Number n) {
+            actualFromClassId = n.longValue();
+        }
         Student student = studentMapper.selectById(studentId);
         StudentStatusLog log = new StudentStatusLog();
         log.setStudentId(studentId);
         log.setChangeType(3);
         log.setFromStatus(student != null ? student.getStatus() : null);
         log.setToStatus(student != null ? student.getStatus() : null);
-        log.setFromClassId(resolvedFromClassId);
+        log.setFromClassId(actualFromClassId);
         log.setToClassId(request.getToClassId());
         log.setReason(request.getReason());
         log.setOperatorId(operatorId);
