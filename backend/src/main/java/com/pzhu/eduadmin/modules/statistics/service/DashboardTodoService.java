@@ -110,8 +110,14 @@ public class DashboardTodoService {
                 refundRecordMapper.selectCount(new LambdaQueryWrapper<RefundRecord>()
                         .eq(RefundRecord::getStatus, 1))) : 0;
         long trialCount = seeEdu ? safeCount("待确认试听", () ->
+                // INC-121：家长填了期望日期且该日期已过去的申请，早就不可能按原样安排了，
+                // 但状态仍停在 0-待确认，一直挂在首页待办里计数只增不减，
+                // 销售看久了就把这个角标当噪音忽略。这里排除已过期望日期的申请，
+                // 未填期望日期的（preferred_date IS NULL）依然计入——那些才是真正待处理的。
                 trialBookingMapper.selectCount(new LambdaQueryWrapper<TrialBooking>()
-                        .eq(TrialBooking::getStatus, 0))) : 0;
+                        .eq(TrialBooking::getStatus, 0)
+                        .and(w -> w.isNull(TrialBooking::getPreferredDate)
+                                .or().ge(TrialBooking::getPreferredDate, LocalDate.now())))) : 0;
         long leadFollowUpCount = seeEdu ? safeCount("到期回访潜客", () ->
                 leadInfoMapper.selectCount(new LambdaQueryWrapper<LeadInfo>()
                         .in(LeadInfo::getStatus, List.of(0, 1, 2, 3))

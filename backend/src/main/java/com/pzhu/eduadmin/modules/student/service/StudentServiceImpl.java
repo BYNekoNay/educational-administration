@@ -13,10 +13,12 @@ import com.pzhu.eduadmin.modules.course.mapper.ClassGroupMapper;
 import com.pzhu.eduadmin.modules.course.mapper.ClassStudentMapper;
 import com.pzhu.eduadmin.modules.enrollment.entity.Enrollment;
 import com.pzhu.eduadmin.modules.enrollment.mapper.EnrollmentMapper;
+import com.pzhu.eduadmin.modules.finance.entity.LessonAccount;
 import com.pzhu.eduadmin.modules.finance.entity.PaymentRecord;
 import com.pzhu.eduadmin.modules.finance.entity.RefundRecord;
 import com.pzhu.eduadmin.modules.finance.mapper.PaymentRecordMapper;
 import com.pzhu.eduadmin.modules.finance.mapper.RefundRecordMapper;
+import com.pzhu.eduadmin.modules.finance.service.RefundQuotaCalculator;
 import com.pzhu.eduadmin.common.EntityNameResolver;
 import com.pzhu.eduadmin.modules.statistics.service.OperationLogService;
 import com.pzhu.eduadmin.modules.student.dto.ParentBindingVO;
@@ -49,6 +51,13 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class StudentServiceImpl implements StudentService {
+
+    private static final org.slf4j.Logger LOGGER =
+            org.slf4j.LoggerFactory.getLogger(StudentServiceImpl.class);
+
+    /** INC-72：退班状态快照序列化专用（无状态、线程安全，故用静态常量，不新增构造依赖） */
+    private static final com.fasterxml.jackson.databind.ObjectMapper WITHDRAW_SNAPSHOT_MAPPER =
+            new com.fasterxml.jackson.databind.ObjectMapper();
 
     private final StudentMapper studentMapper;
     private final ParentStudentMapper parentStudentMapper;
@@ -339,6 +348,64 @@ public class StudentServiceImpl implements StudentService {
         return studentMapper.selectById(student.getId());
     }
 
+    /** INC-88：学习过程数据存在性检查用（可选注入，纯单测 new 出来时为 null 即跳过）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.attendance.mapper.AttendanceMapper attendanceTraceMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.learning.mapper.HomeworkSubmissionMapper homeworkSubmissionTraceMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.evaluation.mapper.LessonEvaluationMapper evaluationTraceMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.student.mapper.MakeupLessonMapper makeupTraceMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.attendance.mapper.LeaveRequestMapper leaveTraceMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.finance.mapper.LessonFlowMapper lessonFlowTraceMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.file.service.FileAssetService fileAssetService;
+
+    /**
+     * INC-88：返回该学员第一个存在记录的学习过程数据模块名，全部为空返回 {@code null}。
+     */
+    private String firstLearningTraceModule(Long studentId) {
+        if (positive(attendanceTraceMapper == null ? null : attendanceTraceMapper.selectCount(
+                new LambdaQueryWrapper<com.pzhu.eduadmin.modules.attendance.entity.Attendance>()
+                        .eq(com.pzhu.eduadmin.modules.attendance.entity.Attendance::getStudentId, studentId)))) {
+            return "考勤记录";
+        }
+        if (positive(lessonFlowTraceMapper == null ? null : lessonFlowTraceMapper.selectCount(
+                new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<
+                        com.pzhu.eduadmin.modules.finance.entity.LessonFlow>()
+                        .eq("student_id", studentId)))) {
+            return "课时消耗/补课流水";
+        }
+        if (positive(homeworkSubmissionTraceMapper == null ? null : homeworkSubmissionTraceMapper.selectCount(
+                new LambdaQueryWrapper<com.pzhu.eduadmin.modules.learning.entity.HomeworkSubmission>()
+                        .eq(com.pzhu.eduadmin.modules.learning.entity.HomeworkSubmission::getStudentId, studentId)))) {
+            return "作业提交记录";
+        }
+        if (positive(evaluationTraceMapper == null ? null : evaluationTraceMapper.selectCount(
+                new LambdaQueryWrapper<com.pzhu.eduadmin.modules.evaluation.entity.LessonEvaluation>()
+                        .eq(com.pzhu.eduadmin.modules.evaluation.entity.LessonEvaluation::getStudentId, studentId)))) {
+            return "课堂评价";
+        }
+        if (positive(makeupTraceMapper == null ? null : makeupTraceMapper.selectCount(
+                new LambdaQueryWrapper<com.pzhu.eduadmin.modules.student.entity.MakeupLesson>()
+                        .eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getStudentId, studentId)))) {
+            return "补课申请";
+        }
+        if (positive(leaveTraceMapper == null ? null : leaveTraceMapper.selectCount(
+                new LambdaQueryWrapper<com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest>()
+                        .eq(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getStudentId, studentId)))) {
+            return "请假记录";
+        }
+        return null;
+    }
+
+    private boolean positive(Long count) {
+        return count != null && count > 0;
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
@@ -376,6 +443,34 @@ public class StudentServiceImpl implements StudentService {
         if (examCount > 0) {
             throw new BusinessException(409, "该学员已有考级报名记录，无法删除");
         }
+
+        // INC-88：除财务/考级之外，学员的学习过程数据同样不能被「无痕删除」带走。
+        // 原先只挡了班级、报名、缴费、退款、考级五项，考勤、作业、评价、补课、请假、课时流水
+        // 都能随软删学员一起变成孤儿数据：班级到课率与教师薪资仍把它们计入分母，
+        // 家长端/导出里出现「姓名解析失败」的空行，教师端待批改列表里还挂着已删学员。
+        String learningTrace = firstLearningTraceModule(id);
+        if (learningTrace != null) {
+            throw new BusinessException(409, "该学员存在" + learningTrace
+                    + "，无法删除；如需停止服务请到「学员管理 → 退班」归档，保留可追溯的学习记录");
+        }
+
+        int releasedContracts = 0;
+        if (fileAssetService != null) {
+            // INC-111：学员名下报名合同的 PDF 是绑定在 enrollment_id 上的，
+            // 学员删除后这些附件既无人可读也永远不会被存储清理任务回收，配额还一直占着。
+            List<Long> enrollmentIds = enrollmentMapper.selectList(
+                            new LambdaQueryWrapper<Enrollment>()
+                                    .select(Enrollment::getId)
+                                    .eq(Enrollment::getStudentId, id))
+                    .stream().map(Enrollment::getId).collect(Collectors.toList());
+            for (Long eid : enrollmentIds) {
+                releasedContracts += fileAssetService.releaseBiz(
+                        com.pzhu.eduadmin.modules.file.service.FileAssetService.BIZ_ENROLLMENT_CONTRACT, eid);
+            }
+            releasedContracts += fileAssetService.releaseBiz(
+                    com.pzhu.eduadmin.modules.file.service.FileAssetService.BIZ_CERTIFICATE, id);
+        }
+        final int releasedFiles = releasedContracts;
 
         Student student = studentMapper.selectById(id);
         // 防止学员不存在时 NPE
@@ -685,6 +780,10 @@ public class StudentServiceImpl implements StudentService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    // INC-112：退班会改变在读人数、出勤统计与风险画像（退班当天到课率/课时预警应消失），
+    // 但这里此前没有 @CacheEvict，同文件其余 6 处写操作都有。结果退班后仪表盘与风险列表
+    // 仍按「在读」展示该学员，最长要等缓存 TTL 或下次改名才自己修正。
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public Map<String, Object> withdrawStudent(Long studentId) {
         // 1. 校验学员存在
         Student student = studentMapper.selectById(studentId);
@@ -711,38 +810,39 @@ public class StudentServiceImpl implements StudentService {
             classStudentMapper.updateById(cs);
         }
 
-        // 3.5 更新学员状态为已退班
+        // 3.5 更新学员状态为已退班（INC-72：先留存原状态，退费被驳回时据此恢复）
+        Integer originalStudentStatus = student.getStatus();
         student.setStatus(4);
         studentMapper.updateById(student);
 
         // INC-57：退班必须收尾在途补课与请假。
         // 原实现只改状态，退班学员的待补课/待审批请假仍然有效，仍可被「补课完成」记到课、
         // 被「请假审批通过」写入请假考勤，直接把到课率与考勤数据带偏。
-        if (makeupLessonMapper != null) {
-            makeupLessonMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<
-                    com.pzhu.eduadmin.modules.student.entity.MakeupLesson>()
-                    .eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getStudentId, studentId)
-                    .eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getStatus, 0)
-                    .set(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getStatus, 2));
-        }
-        if (leaveRequestMapper != null) {
-            leaveRequestMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<
-                    com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest>()
-                    .eq(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getStudentId, studentId)
-                    .eq(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getStatus, 1)
-                    .set(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getStatus, 4)
-                    .set(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getAuditRemark,
-                            "学员退班，系统自动撤回"));
-        }
+        // INC-78/79：这段收尾原先只写在 withdrawStudent 里，作废缴费联动退班与全额退费退班
+        // 两条路径没有调用，留下同样失控的在途申请。现抽成公共方法，三条退班路径统一复用。
+        closePendingRequestsAfterWithdraw(studentId, null, "学员退班，系统自动撤回");
 
         // 退班后同步将关联的报名记录状态更新为 6（已退班/终止），
         // 避免报名记录仍显示为有效状态（待审核/待缴费/已完成）。
-        // 仅更新非终态记录，已处于终态（4=已拒绝, 5=已失效, 6=已退班）的不重复处理。
-        enrollmentMapper.update(null,
-                new LambdaUpdateWrapper<Enrollment>()
+        // 仅更新非终态记录，已处于终态（4=已拒绝, 5=已失效, 6=已退班, 7=已撤回）的不重复处理。
+        // INC-72：终止前先留存这些报名的原状态，退费被全部驳回时按快照精确恢复，而不是统一拍成「在读」。
+        List<Enrollment> enrollmentsToRestore = enrollmentMapper.selectList(
+                new LambdaQueryWrapper<Enrollment>()
                         .eq(Enrollment::getStudentId, studentId)
-                        .notIn(Enrollment::getStatus, List.of(4, 5, 6))
-                        .set(Enrollment::getStatus, 6));
+                        // INC-71：家长已撤回的报名不是有效流程，退班收尾不应把它一起改掉
+                        .notIn(Enrollment::getStatus, List.of(4, 5, 6, 7)));
+        if (!enrollmentsToRestore.isEmpty()) {
+            enrollmentMapper.update(null,
+                    new LambdaUpdateWrapper<Enrollment>()
+                            .in(Enrollment::getId, enrollmentsToRestore.stream().map(Enrollment::getId).toList())
+                            .set(Enrollment::getStatus, 6));
+        }
+
+        // INC-111：退班后已终止的报名，其合同 PDF 不应继续挂在生效的业务对象上，
+        // 否则既占着上传者配额、也让存储清理任务把它当在用文件永久保留。
+        // 但**有缴费的报名不能释放**：退班会为它生成退费单，财务审核退费时仍要回看合同，
+        // 所以只释放没有缴费（不产生退费单）的那部分。
+        List<Enrollment> noPaymentEnrollments = enrollmentsToRestore; // 稍后按缴费集合过滤
 
         // 4. 查找该学员所有缴费记录，按 enrollmentId 分组，为每个已缴费的报名生成退费申请
         // 原实现仅为最近一笔缴费创建退费，导致其他已缴费报名永久无法退费
@@ -760,6 +860,13 @@ public class StudentServiceImpl implements StudentService {
         List<Long> refundRecordIds = new ArrayList<>();
         if (!paidEnrollmentIds.isEmpty()) {
             com.pzhu.eduadmin.security.LoginUser operator = CurrentUserHolder.get();
+            // INC-72：退班是直接生效的（学员置 4、在班置退出、报名置终止），此前生成的退费单
+            // 金额与课时恒为 0，财务既看不出该退多少钱，一旦驳回学员又已退班、课时余额留在账户，
+            // 系统没有「撤销退班」入口，余额就此永久冻结。
+            // 现在：① 按本报名自身可退额度如实写入金额与课时；② 把退班前的状态快照写进退费单，
+            // 退费被全部驳回时由审核链路据此把学员恢复到退班前状态。
+            String withdrawSnapshot = buildWithdrawSnapshot(
+                    originalStudentStatus, currentRecords, enrollmentsToRestore);
             for (Long enrollmentId : paidEnrollmentIds) {
                 // 同一报名已有待审核/已通过退费时不再重复生成，避免退班产生僵尸退费单
                 Long activeRefunds = refundRecordMapper.selectCount(new LambdaQueryWrapper<RefundRecord>()
@@ -768,23 +875,45 @@ public class StudentServiceImpl implements StudentService {
                 if (activeRefunds != null && activeRefunds > 0) {
                     continue;
                 }
-                // 取该报名下最近一笔缴费作为关联
+                // 取该报名下最近一笔有效缴费作为关联
                 PaymentRecord payment = allPayments.stream()
                         .filter(p -> enrollmentId.equals(p.getEnrollmentId()))
                         .max(java.util.Comparator.comparing(PaymentRecord::getPayTime,
                                 java.util.Comparator.nullsFirst(java.util.Comparator.naturalOrder())))
                         .orElse(null);
+                // 该报名自身的可退额度（缴费批次 + FIFO 归属，与审核端同一套算法）
+                RefundQuotaCalculator.Quota quota = refundQuotaOfEnrollment(studentId, enrollmentId, allPayments);
                 RefundRecord refund = new RefundRecord();
                 refund.setStudentId(studentId);
                 refund.setApplicantId(operator != null ? operator.getUserId() : 0L);
                 refund.setApplicantRole(operator != null ? operator.getRoleCode() : "SYSTEM");
                 refund.setStatus(1); // 待审核
-                refund.setAmount(BigDecimal.ZERO); // 退费金额由财务审核时确定
-                refund.setLessonCount(BigDecimal.ZERO);
+                refund.setAmount(quota != null ? quota.refundableAmount : BigDecimal.ZERO);
+                refund.setLessonCount(quota != null ? quota.remainingLessons : BigDecimal.ZERO);
                 refund.setPaymentRecordId(payment != null ? payment.getId() : null);
                 refund.setEnrollmentId(enrollmentId);
+                refund.setWithdrawSnapshot(withdrawSnapshot);
+                refund.setAuditRemark("学员退班联动生成，可退金额按本报名剩余购买课时折算（赠送课时不退现）");
                 refundRecordMapper.insert(refund);
                 refundRecordIds.add(refund.getId());
+            }
+        }
+
+        // INC-111 收尾：只释放「本次退班没有产生退费单依赖」的报名附件归属。
+        // 有缴费的报名其合同要留给财务审核退费时回看，等退费审完再由清理任务按保留期处理。
+        if (fileAssetService != null && !noPaymentEnrollments.isEmpty()) {
+            int released = 0;
+            for (Enrollment e : noPaymentEnrollments) {
+                if (paidEnrollmentIds.contains(e.getId())) {
+                    continue;
+                }
+                released += fileAssetService.releaseBiz(
+                        com.pzhu.eduadmin.modules.file.service.FileAssetService.BIZ_ENROLLMENT_CONTRACT,
+                        e.getId());
+            }
+            if (released > 0) {
+                operationLogService.log("学员管理", "退班释放无缴费报名的附件归属 " + released
+                        + " 个（学员id=" + studentId + "）");
             }
         }
 
@@ -793,9 +922,136 @@ public class StudentServiceImpl implements StudentService {
         result.put("withdrawnClassIds", currentRecords.stream().map(ClassStudent::getClassId).toList());
         result.put("refundRecordIds", refundRecordIds);
         result.put("message", !paidEnrollmentIds.isEmpty()
-                ? "退班申请已提交，共生成 " + refundRecordIds.size() + " 笔退费单待财务审核"
+                ? "退班完成，共生成 " + refundRecordIds.size() + " 笔退费单待财务审核"
                 : "退班完成，该学员无缴费记录");
         return result;
+    }
+
+    /**
+     * INC-78/79：退班收尾的公共实现——撤回该学员在途补课与待审批请假。
+     * 三条退班路径（手动退班 / 作废最后一笔缴费 / 全额退费扣空课时）统一复用，
+     * 否则退班学员仍可能被「补课完成」记到课、被「请假审批通过」写入请假考勤，把到课率带偏。
+     *
+     * @param courseId 仅退某一份课程时传该课程 id，只收该课程的在途申请；传 null 表示整人退班，全部收尾
+     */
+    @Override
+    public void closePendingRequestsAfterWithdraw(Long studentId, Long courseId, String reason) {
+        if (studentId == null) {
+            return;
+        }
+        if (makeupLessonMapper != null) {
+            makeupLessonMapper.update(null, new LambdaUpdateWrapper<
+                    com.pzhu.eduadmin.modules.student.entity.MakeupLesson>()
+                    .eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getStudentId, studentId)
+                    .eq(courseId != null, com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getCourseId, courseId)
+                    .eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getStatus, 0)
+                    .set(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getStatus, 2)
+                    .set(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getRemark, reason));
+        }
+        if (leaveRequestMapper == null) {
+            return;
+        }
+        // 请假单只挂 scheduleId，按课程收尾时需要先圈出该课程的全部课次
+        Set<Long> courseScheduleIds = null;
+        if (courseId != null) {
+            List<Long> classIds = classGroupMapper.selectList(new LambdaQueryWrapper<ClassGroup>()
+                            .eq(ClassGroup::getCourseId, courseId)
+                            .select(ClassGroup::getId))
+                    .stream().map(ClassGroup::getId).toList();
+            if (classIds.isEmpty()) {
+                return;     // 该课程没有班级，也就没有可收尾的请假单
+            }
+            courseScheduleIds = scheduleLessonMapper.selectList(new LambdaQueryWrapper<
+                            com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson>()
+                            .in(com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson::getClassId, classIds)
+                            .select(com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson::getId))
+                    .stream().map(com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson::getId)
+                    .collect(Collectors.toSet());
+            if (courseScheduleIds.isEmpty()) {
+                return;
+            }
+        }
+        final Set<Long> scheduleIds = courseScheduleIds;
+        leaveRequestMapper.update(null, new LambdaUpdateWrapper<
+                com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest>()
+                .eq(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getStudentId, studentId)
+                .in(scheduleIds != null, com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getScheduleId,
+                        scheduleIds == null ? java.util.List.of(-1L) : scheduleIds)
+                .eq(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getStatus, 1)
+                .set(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getStatus, 4)
+                .set(com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest::getAuditRemark, reason));
+    }
+
+    /**
+     * INC-72：把退班改动的原状态存成快照，写进联动生成的退费单。
+     * 退费被全部驳回时由 {@code FinanceServiceImpl} 据此精确恢复，
+     * 避免「学员已退班、钱没退、也没有撤销入口」造成的课时余额永久冻结。
+     * 快照序列化失败不阻断退班（退班本身是机构明确操作），只记警告。
+     */
+    private String buildWithdrawSnapshot(Integer originalStudentStatus,
+                                         List<ClassStudent> withdrawnRecords,
+                                         List<Enrollment> terminatedEnrollments) {
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("studentStatus", originalStudentStatus);
+        snapshot.put("classStudentIds", withdrawnRecords.stream().map(ClassStudent::getId).toList());
+        List<Map<String, Object>> enrollments = new ArrayList<>();
+        for (Enrollment e : terminatedEnrollments) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", e.getId());
+            item.put("status", e.getStatus());
+            enrollments.add(item);
+        }
+        snapshot.put("enrollments", enrollments);
+        try {
+            return WITHDRAW_SNAPSHOT_MAPPER.writeValueAsString(snapshot);
+        } catch (Exception e) {
+            LOGGER.warn("退班快照序列化失败，退费驳回将无法自动恢复学员状态", e);
+            return null;
+        }
+    }
+
+    /**
+     * INC-70/86 同源：取某报名自身的退费额度，复用 {@link RefundQuotaCalculator}
+     * 与审核端完全相同的算法，避免退班自动生成的单据与人工申请两套口径。
+     */
+    private RefundQuotaCalculator.Quota refundQuotaOfEnrollment(Long studentId, Long enrollmentId,
+                                                                List<PaymentRecord> allPayments) {
+        Enrollment enrollment = enrollmentMapper.selectById(enrollmentId);
+        if (enrollment == null || enrollment.getCourseId() == null) {
+            return null;
+        }
+        List<PaymentRecord> coursePayments = allPayments.stream()
+                .filter(p -> enrollment.getCourseId().equals(p.getCourseId()))
+                .collect(Collectors.toList());
+        if (coursePayments.isEmpty()) {
+            return null;
+        }
+        LessonAccount account = lessonAccountMapper.selectOne(new LambdaQueryWrapper<LessonAccount>()
+                .eq(LessonAccount::getStudentId, studentId)
+                .eq(LessonAccount::getCourseId, enrollment.getCourseId()));
+        Set<Long> enrollmentIds = coursePayments.stream().map(PaymentRecord::getEnrollmentId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, BigDecimal> refundedAmount = new HashMap<>();
+        Map<Long, BigDecimal> refundedLessons = new HashMap<>();
+        if (!enrollmentIds.isEmpty()) {
+            List<RefundRecord> approved = refundRecordMapper.selectList(new LambdaQueryWrapper<RefundRecord>()
+                    .in(RefundRecord::getEnrollmentId, enrollmentIds)
+                    .eq(RefundRecord::getStatus, 2));
+            for (RefundRecord r : approved) {
+                if (r.getEnrollmentId() == null) {
+                    continue;
+                }
+                refundedAmount.merge(r.getEnrollmentId(),
+                        r.getAmount() == null ? BigDecimal.ZERO : r.getAmount(), BigDecimal::add);
+                refundedLessons.merge(r.getEnrollmentId(),
+                        r.getLessonCount() == null ? BigDecimal.ZERO : r.getLessonCount(), BigDecimal::add);
+            }
+        }
+        return RefundQuotaCalculator.compute(coursePayments,
+                        account == null ? null : account.getTotalLessons(),
+                        account == null ? null : account.getRemainingLessons(),
+                        refundedAmount, refundedLessons)
+                .get(enrollmentId);
     }
 
     // ==================== 学员生命周期（V18：停课/复课/转班） ====================

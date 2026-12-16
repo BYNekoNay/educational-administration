@@ -33,6 +33,12 @@ public interface EnrollmentService {
 
     Enrollment audit(Long id, Integer status, Long auditorId, String remark);
 
+    /**
+     * INC-71：家长撤回自己提交的待审核报名（置 7-已撤回）。
+     * 撤回后该报名不再占用班级名额，也不再挡住同一学员重新报名。
+     */
+    Enrollment withdrawEnrollment(Long id, Long parentUserId);
+
     Page<Enrollment> pageByParentUserId(Long parentUserId, int pageNum, int pageSize);
 
     /** 按学员过滤的分页查询（可选 studentId 为 null 时查全部） */

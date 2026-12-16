@@ -187,9 +187,15 @@ public class LeadServiceImpl implements LeadService {
                 .eq(LeadInfo::getId, leadId)
                 .eq(LeadInfo::getStatus, STATUS_NEW)
                 .set(LeadInfo::getStatus, STATUS_FOLLOWING));
-        leadInfoMapper.update(null, new LambdaUpdateWrapper<LeadInfo>()
-                .eq(LeadInfo::getId, leadId)
-                .set(LeadInfo::getNextFollowUpAt, followUp.getNextFollowUpAt()));
+        // INC-121：这里原先无条件用请求值覆盖 next_follow_up_at。
+        // 前端「添加跟进」表单里下次跟进时间是选填项，销售只填内容不填时间时，
+        // 计划好的下次跟进时间被抹成 NULL，线索直接从「待跟进」列表消失，且无任何提示。
+        // 改为：填了就用新值；没填就保留原值（仍停在计划时间上，逾期会继续出现在列表里）。
+        if (followUp.getNextFollowUpAt() != null) {
+            leadInfoMapper.update(null, new LambdaUpdateWrapper<LeadInfo>()
+                    .eq(LeadInfo::getId, leadId)
+                    .set(LeadInfo::getNextFollowUpAt, followUp.getNextFollowUpAt()));
+        }
         return followUp;
     }
 

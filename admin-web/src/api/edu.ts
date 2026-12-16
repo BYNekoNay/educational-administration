@@ -408,9 +408,10 @@ export const examApi = {
   /** 批量录成绩：{ items: [{ signupId, score }] } */
   batchScore: (items: Array<{ signupId: number; score: number }>) =>
     request.post<BatchOperationResult>('/edu/exams/batch-score', { items }),
-  /** 批量发证：{ signupIds: [] } */
-  batchCertificate: (signupIds: number[]) =>
-    request.post<BatchOperationResult>('/edu/exams/batch-certificate', { signupIds }),
+  /** 批量发证：{ signupIds: [], certificateFileUrl? }（INC-143 支持统一传入一个证书电子文件） */
+  batchCertificate: (signupIds: number[], certificateFileUrl?: string | null) =>
+    request.post<BatchOperationResult>('/edu/exams/batch-certificate',
+      { signupIds, certificateFileUrl: certificateFileUrl || null }),
 }
 
 /** 教师请假审批（V22） */

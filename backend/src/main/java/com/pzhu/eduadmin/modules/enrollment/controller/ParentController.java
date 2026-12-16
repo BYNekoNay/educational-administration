@@ -129,6 +129,18 @@ public class ParentController {
                         (int) query.getPageNum(), (int) query.getPageSize())));
     }
 
+    /**
+     * INC-71：家长撤回自己提交的待审核报名。
+     *
+     * <p>此前报名一旦提交就只能等教务处理，家长填错课程/选错学员也无法自救；
+     * 而这条待审核记录在系统里既占着班级名额，又挡住该学员重新报名同一门课。</p>
+     */
+    @PutMapping("/enrollments/{id}/withdraw")
+    public Result<Enrollment> withdrawEnrollment(@PathVariable Long id) {
+        LoginUser loginUser = CurrentUserHolder.get();
+        return Result.success(enrollmentService.withdrawEnrollment(id, loginUser.getUserId()));
+    }
+
     @GetMapping("/enrollments/snapshot")
     public Result<ParentEnrollmentSnapshotVO> getEnrollmentSnapshot(@RequestParam Long studentId) {
         Long parentUserId = CurrentUserHolder.get().getUserId();

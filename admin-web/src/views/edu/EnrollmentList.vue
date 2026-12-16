@@ -29,6 +29,7 @@
         <el-option :value="4" label="已拒绝" />
         <el-option :value="5" label="已失效" />
         <el-option :value="6" label="已退费" />
+        <el-option :value="7" label="已撤回" />
       </el-select>
       <el-button type="primary" @click="handleSearch">搜索</el-button>
       <el-button @click="resetSearch">重置</el-button>
@@ -56,6 +57,7 @@
           <el-tag v-else-if="row.status === 4" type="danger">已拒绝</el-tag>
           <el-tag v-else-if="row.status === 5" type="info">已失效</el-tag>
           <el-tag v-else-if="row.status === 6" type="info">已退费</el-tag>
+          <el-tag v-else-if="row.status === 7" type="info">已撤回</el-tag>
           <el-tag v-else type="info">未知</el-tag>
         </template>
       </el-table-column>

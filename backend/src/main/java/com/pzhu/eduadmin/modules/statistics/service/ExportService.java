@@ -76,8 +76,14 @@ public class ExportService {
     private final ExamSignupMapper examSignupMapper;
     private final ExamLevelMapper examLevelMapper;
 
-    /** 单次导出上限：避免全表导出耗尽内存/连接（导出不是分页列表，但仍然有界） */
-    private static final int EXPORT_MAX_ROWS = 100_000;
+    /**
+     * 单次导出上限。
+     *
+     * <p>INC-95：此前这里是 100_000，而 {@link #assertExportRows} 用 50000 拒绝，两个数字互相矛盾——
+     * 实际行为是「先按 10 万行把数据全拉进内存，再被 5 万行的闸门拒绝」，既白拉一遍库，
+     * 又让走到分页分支的导出静默丢掉上限之后的数据且不告知。统一为同一个常量。</p>
+     */
+    private static final int EXPORT_MAX_ROWS = 50_000;
 
     /** 兼容旧调用（单测/历史控制器）：不带关键字与支付方式。 */
     public void exportPayments(HttpServletResponse response, String startDate, String endDate) throws IOException {
@@ -323,8 +329,12 @@ public class ExportService {
     public void exportStudents(HttpServletResponse response, String keyword, Integer status,
                                Long classId, Long teacherId) throws IOException {
         // 复用列表 Service 的筛选与统计回填（剩余课时/欠费/最近上课/合同状态），避免两套口径
-        List<Student> records = studentService.pageStudents(1, EXPORT_MAX_ROWS, keyword,
-                status, classId, teacherId, null, null).getRecords();
+        var studentPage = studentService.pageStudents(1, EXPORT_MAX_ROWS, keyword,
+                status, classId, teacherId, null, null);
+        // INC-95：原先直接取第 1 页硬上限条数就导出，命中上限时静默少导一批数据且不告知，
+        // 用户以为拿到全量台账。改为与 assertExportRows 同口径——超限直接 400 提示缩小范围。
+        assertExportRows((int) studentPage.getTotal(), "学员名单");
+        List<Student> records = studentPage.getRecords();
         List<Column<Student>> columns = List.of(
                 col("学号", null, Student::getId),
                 col("姓名", null, Student::getName),
@@ -346,8 +356,11 @@ public class ExportService {
         LocalDate from = parseDate(dateFrom, "dateFrom");
         LocalDate to = parseDate(dateTo, "dateTo");
         // 复用列表查询（含教师/班级/教室/课程名回填与关键字 OR 匹配）
-        List<ScheduleLesson> records = scheduleService.pageScheduleLessons(1, EXPORT_MAX_ROWS,
-                keyword, null, null, null, classId, teacherId, null, status, from, to).getRecords();
+        var lessonPage = scheduleService.pageScheduleLessons(1, EXPORT_MAX_ROWS,
+                keyword, null, null, null, classId, teacherId, null, status, from, to);
+        // INC-95：命中分页上限时不再静默少导，与 assertExportRows 同口径直接 400
+        assertExportRows((int) lessonPage.getTotal(), "课表明细");
+        List<ScheduleLesson> records = lessonPage.getRecords();
         List<Column<ScheduleLesson>> columns = List.of(
                 col("日期", null, l -> l.getLessonDate() != null ? l.getLessonDate().toString() : ""),
                 col("时间", null, ExportService::timeRange),
@@ -363,8 +376,10 @@ public class ExportService {
     /** 班级列表导出：支持关键字/课程/教师/状态筛选，列含班型与容量 */
     public void exportClasses(HttpServletResponse response, String keyword, Long courseId,
                               Long teacherId, Integer status) throws IOException {
-        List<ClassGroup> records = courseService.pageClassGroups(1, EXPORT_MAX_ROWS,
-                keyword, courseId, teacherId, status).getRecords();
+        var classPage = courseService.pageClassGroups(1, EXPORT_MAX_ROWS,
+                keyword, courseId, teacherId, status);
+        assertExportRows((int) classPage.getTotal(), "班级名单");
+        List<ClassGroup> records = classPage.getRecords();
         List<Column<ClassGroup>> columns = List.of(
                 col("班级", null, ClassGroup::getClassName),
                 col("课程", null, ClassGroup::getCourseName),
@@ -385,14 +400,21 @@ public class ExportService {
 
     public void exportEnrollments(HttpServletResponse response, Integer status, String keyword,
                                   Long courseId, Long classId, String dateFrom, String dateTo) throws IOException {
+        // INC-94：原先直接把 dateFrom 字符串拼进 ge()，只对 dateTo 调 LocalDate.parse()，
+        // 传 `2026-13-45` / `abc` 这类值会抛 DateTimeParseException 冒到全局兜底变成 500，
+        // 而不是像其余导出那样返回 400 参数错误。改走统一的 parseDate 校验。
+        LocalDate from = parseExportDate(dateFrom, "dateFrom");
+        LocalDate to = parseExportDate(dateTo, "dateTo");
         LambdaQueryWrapper<Enrollment> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(status != null, Enrollment::getStatus, status);
         wrapper.eq(courseId != null, Enrollment::getCourseId, courseId);
         wrapper.eq(classId != null, Enrollment::getClassId, classId);
-        wrapper.ge(dateFrom != null && !dateFrom.isBlank(), Enrollment::getCreateTime,
-                dateFrom != null && !dateFrom.isBlank() ? dateFrom + " 00:00:00" : null);
-        wrapper.lt(dateTo != null && !dateTo.isBlank(), Enrollment::getCreateTime,
-                dateTo != null && !dateTo.isBlank() ? java.time.LocalDate.parse(dateTo).plusDays(1) + " 00:00:00" : null);
+        if (from != null) {
+            wrapper.ge(Enrollment::getCreateTime, from.atStartOfDay());
+        }
+        if (to != null) {
+            wrapper.lt(Enrollment::getCreateTime, to.plusDays(1).atStartOfDay());
+        }
         applyEnrollmentKeyword(wrapper, keyword);
         wrapper.orderByDesc(Enrollment::getCreateTime);
         List<Enrollment> records = enrollmentMapper.selectList(wrapper);
@@ -417,8 +439,10 @@ public class ExportService {
 
     /** 退费列表导出：支持状态/关键字筛选，列含退费课时与退费金额（两位小数） */
     public void exportRefunds(HttpServletResponse response, Integer status, String keyword) throws IOException {
-        List<RefundRecord> records = financeService.pageRefundRecords(1, EXPORT_MAX_ROWS,
-                null, null, keyword, status).getRecords();
+        var refundPage = financeService.pageRefundRecords(1, EXPORT_MAX_ROWS,
+                null, null, keyword, status);
+        assertExportRows((int) refundPage.getTotal(), "退款台账");
+        List<RefundRecord> records = refundPage.getRecords();
         Map<Long, String> courseNames = resolveRefundCourseNames(records);
         List<RefundRow> rows = new ArrayList<>(records.size());
         for (RefundRecord r : records) {
@@ -871,8 +895,27 @@ public class ExportService {
      * （内容其实是完整的）。改后顺序固定为：设头 → 设长度 → 取流写出，
      * 一旦开始写流响应即提交，之后设 header 全部被丢弃。</p>
      */
-    /** 单次导出最大行数（INC-10）：超过直接拒绝，避免全量 selectList + 内存行对象把堆撑爆。 */
-    private static final int MAX_EXPORT_ROWS = 50000;
+    /**
+     * INC-10 / INC-95：单次导出最大行数，两处口径统一为同一个常量。
+     *
+     * <p>此前本类用 {@code EXPORT_MAX_ROWS = 100_000} 作为分页 page size（静默截断：
+     * 第 100001 行之后的数据既不导出也不告知），而 {@code assertExportRows} 又用
+     * {@code MAX_EXPORT_ROWS = 50000} 拒绝，两个数字互相矛盾——真正生效的是「先按 10 万行拉数据、
+     * 再由 5 万行的闸门拒绝」，既白拉一遍库又给出误导性的错误文案。统一为超限直接 400。</p>
+     */
+    private static final int MAX_EXPORT_ROWS = EXPORT_MAX_ROWS;
+
+    /** INC-94：导出日期参数统一校验，非法值返回 400 而不是抛 DateTimeParseException 变 500。 */
+    private LocalDate parseExportDate(String value, String paramName) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(value.trim());
+        } catch (Exception e) {
+            throw new BusinessException(400, paramName + " 日期格式不正确，应为 yyyy-MM-dd，当前为「" + value + "」");
+        }
+    }
 
     /** 导出规模闸门：请求方需缩小时间范围/加筛选条件后再导。 */
     private void assertExportRows(int size, String what) {

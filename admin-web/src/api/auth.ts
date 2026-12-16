@@ -80,7 +80,12 @@ export const menuApi = {
   getById: (id: number) => request.get<MenuItem>(`/admin/menus/${id}`),
   create: (data: Partial<MenuItem>) => request.post<MenuItem>('/admin/menus', data),
   update: (id: number, data: Partial<MenuItem>) => request.put<MenuItem>(`/admin/menus/${id}`, data),
-  delete: (id: number) => request.delete<void>(`/admin/menus/${id}`),
+  /** 删除菜单（含子节点），返回回收的孤儿权限码与「删菜单 ≠ 收回接口权限」提示 */
+  delete: (id: number) => request.delete<{
+    menuName?: string
+    revokedPermissionCodes?: string[]
+    warning?: string
+  }>(`/admin/menus/${id}`),
   /** 同级菜单拖拽排序：{ items: [{ id, sortOrder }] } */
   reorder: (items: Array<{ id: number; sortOrder: number }>) =>
     request.put<void>('/admin/menus/reorder', { items }),

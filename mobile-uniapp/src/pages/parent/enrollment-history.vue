@@ -73,6 +73,14 @@
         </button>
       </view>
 
+      <!-- INC-71：待审核的报名允许家长自行撤回。撤回前这条记录一直占着班级名额，
+           并且系统按「不可重复报名」把该学员锁在这门课之外，填错也只能等教务拒绝。 -->
+      <view v-if="e.status === 1" class="withdraw-bar">
+        <button class="btn-withdraw" :disabled="withdrawingId === e.id" @click="handleWithdraw(e)">
+          {{ withdrawingId === e.id ? '撤回中...' : '撤回报名' }}
+        </button>
+      </view>
+
       <!-- Audit remark -->
       <view v-if="e.auditRemark" class="audit-remark">
         <text class="remark-label">审核备注</text>
@@ -140,8 +148,39 @@ import StudentSwitcher from '@/components/StudentSwitcher.vue'
 const PAGE_SIZE = 20
 const activeTab = ref(0)
 const tabs = ['全部', '待审核', '待缴费', '已完成', '已拒绝']
-const statusMap = { 1: '待审核', 2: '待缴费', 3: '已完成', 4: '已拒绝', 5: '已失效', 6: '已退费' }
+const statusMap = { 1: '待审核', 2: '待缴费', 3: '已完成', 4: '已拒绝', 5: '已失效', 6: '已退费', 7: '已撤回' }
 const payingId = ref(null)
+// INC-71：撤回待审核报名的进行中标记
+const withdrawingId = ref(null)
+
+/**
+ * INC-71：家长撤回自己提交的待审核报名。
+ * 后端为 PUT /api/parent/enrollments/{id}/withdraw，只允许撤回本人提交且仍待审核的记录。
+ */
+async function handleWithdraw(e) {
+  const res = await new Promise((resolve) => {
+    uni.showModal({
+      title: '撤回报名',
+      content: '撤回后该报名将关闭并释放名额，如仍需报名可重新提交。',
+      confirmText: '确认撤回',
+      success: resolve,
+      fail: () => resolve({ confirm: false }),
+    })
+  })
+  if (!res.confirm) return
+  withdrawingId.value = e.id
+  try {
+    await api({ url: `/api/parent/enrollments/${e.id}/withdraw`, method: 'PUT', data: {} })
+    uni.showToast({ title: '已撤回', icon: 'success' })
+    e.status = 7
+    e.auditRemark = e.auditRemark || '家长主动撤回'
+    await resetList()
+  } catch (err) {
+    if (!err || !err._handled) uni.showToast({ title: getErrorMessage(err, '撤回失败'), icon: 'none' })
+  } finally {
+    withdrawingId.value = null
+  }
+}
 const studentId = ref(getCurrentStudentId())
 const contracts = ref([])
 // ---- 课程 / 日期区间筛选（父端接口无对应查询参数，本地过滤）----
@@ -243,7 +282,8 @@ const statusColors = {
   3: { bg: '#ECFDF5', color: '#10B981' },
   4: { bg: '#FEF2F2', color: '#E11D48' },
   5: { bg: '#F5F0ED', color: '#8C7E74' },
-  6: { bg: '#FFEBEE', color: '#C62828' }
+  6: { bg: '#FFEBEE', color: '#C62828' },
+  7: { bg: '#F5F0ED', color: '#8C7E74' }
 }
 
 function statusStyle(status) {
@@ -518,6 +558,26 @@ onReachBottom(loadMoreData)
 .btn-pay[disabled] {
   background: #A0C4D0;
   color: #FFF;
+}
+
+/* INC-71：撤回待审核报名 */
+.withdraw-bar {
+  margin-top: 16rpx;
+  display: flex;
+  justify-content: flex-end;
+}
+.btn-withdraw {
+  background: transparent;
+  color: #8C7E74;
+  font-size: 26rpx;
+  border: 1rpx solid #D8D0C8;
+  border-radius: 40rpx;
+  padding: 10rpx 32rpx;
+  line-height: 1.4;
+}
+.btn-withdraw[disabled] {
+  color: #C4BDB6;
+  border-color: #E8E4DF;
 }
 
 .audit-remark {

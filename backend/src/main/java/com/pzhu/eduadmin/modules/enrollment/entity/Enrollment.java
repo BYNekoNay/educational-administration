@@ -24,7 +24,11 @@ public class Enrollment {
 
     private Long classId;
 
-    /** 1=待审核, 2=待缴费, 3=已完成, 4=已拒绝, 5=已失效(超时), 6=已退费 */
+    /**
+     * 1=待审核, 2=待缴费, 3=已完成, 4=已拒绝, 5=已失效(超时/超期未审核自动关闭), 6=已退费,
+     * 7=已撤回(家长主动撤回，INC-71)。
+     * 4/5/6/7 为终态：不占班级名额，也不挡住同一学员重新报名。
+     */
     private Integer status;
 
     private Long auditorId;

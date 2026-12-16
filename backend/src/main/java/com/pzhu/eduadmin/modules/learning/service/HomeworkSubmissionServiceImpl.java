@@ -245,6 +245,12 @@ public class HomeworkSubmissionServiceImpl implements HomeworkSubmissionService 
                 && !StringUtils.hasText(request.getTeacherComment()))) {
             throw new BusinessException(400, "评分与评语至少填写一项");
         }
+        // INC-90：score 列是自由文本，前端既可能传分数也可能传「优秀/良好」等等级。
+        // 之前完全不校验，`999`、`-5`、`101`、乱码都能入库，家长端「查看作业」原样显示，
+        // 批量统计里还会把脏值当成有效评分混进均值。这里按「数字分数 或 白名单等级」二选一收紧。
+        if (StringUtils.hasText(request.getScore())) {
+            request.setScore(normalizeScore(request.getScore().trim()));
+        }
 
         HomeworkSubmission submission = submissionMapper.selectOne(
                 new LambdaQueryWrapper<HomeworkSubmission>()
@@ -306,6 +312,35 @@ public class HomeworkSubmissionServiceImpl implements HomeworkSubmissionService 
     }
 
     // ==================== 内部工具 ====================
+
+    /** INC-90：允许的等级型评分白名单（数字分数之外的另一类合法值）。 */
+    private static final java.util.Set<String> SCORE_GRADES = java.util.Set.of(
+            "优秀", "良好", "合格", "待改进", "不合格", "A", "B", "C", "D");
+
+    /**
+     * INC-90：作业评分入参归一化。
+     *
+     * <p>{@code homework_submission.score} 是自由文本列，前端既可能传分数也可能传等级文案，
+     * 此前完全不校验：{@code 999}、{@code -5}、{@code 101}、任意乱码都能入库，
+     * 家长端「查看作业」原样显示，批量统计还会把脏值当作有效评分混入均值。
+     * 这里收紧为「0-100 数字 或 等级白名单」二选一。</p>
+     */
+    private String normalizeScore(String raw) {
+        if (SCORE_GRADES.contains(raw)) {
+            return raw;
+        }
+        try {
+            java.math.BigDecimal v = new java.math.BigDecimal(raw);
+            if (v.compareTo(java.math.BigDecimal.ZERO) < 0
+                    || v.compareTo(new java.math.BigDecimal("100")) > 0) {
+                throw new BusinessException(400, "评分需在 0-100 之间，当前为 " + raw);
+            }
+            return v.stripTrailingZeros().toPlainString();
+        } catch (NumberFormatException e) {
+            throw new BusinessException(400, "评分只能是 0-100 的数字，或 "
+                    + String.join("/", SCORE_GRADES) + "；当前为「" + raw + "」");
+        }
+    }
 
     private void checkStudentInClass(Long studentId, Long classId) {
         // A5：统一走「学员是否在班」公共件（class_student.status=1），与考勤/补课同口径

@@ -341,6 +341,17 @@ async function handleSave() {
   try {
     const payload = { ...form }
     if (!payload.startDate) payload.startDate = null
+    // INC-81：停用班级会同时取消该班未上课程，属于不可逆的连带动作，必须让教务显式确认
+    if (isEdit.value && payload.status === 0) {
+      try {
+        await ElMessageBox.confirm(
+          '停用后该班级「今天及以后」的未上课程会被一并取消（教师与家长都会收到通知），历史已上课程不受影响。是否继续？',
+          '停用班级',
+          { type: 'warning', confirmButtonText: '停用并取消未上课次', cancelButtonText: '返回' }
+        )
+      } catch { saving.value = false; return /* canceled */ }
+      payload.cancelFutureLessons = true
+    }
     if (isEdit.value) {
       // 编辑态必然有 id
       await classApi.update(form.id!, payload)

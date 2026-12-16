@@ -27,6 +27,21 @@ public class SysConfigServiceImpl implements SysConfigService {
     private final SysConfigMapper sysConfigMapper;
     private final OperationLogService operationLogService;
 
+    /**
+     * INC-120：缓存带 TTL 重载。
+     *
+     * <p>原先 {@code loaded} 一旦置真就永久为真，只有重启或有人点开「系统参数」页触发
+     * {@link #listAll()} 才会刷新。于是 DBA 直改库、或另一个实例改了参数以后，
+     * 本进程的 {@code getInt/getString/getBoolean} 仍读旧值——页面显示的是数据库新值、
+     * 业务判断用的却是内存旧值，两边对不上，表现为「改了阈值不生效」这类难以定位的问题。</p>
+     *
+     * <p>取 60 秒：既让改参数在一分钟内自然生效，又不至于每次业务调用都打一次库
+     * （参数读取分布在点名、提醒、风险评分等高频路径上）。</p>
+     */
+    private static final long CACHE_TTL_MILLIS = 60_000L;
+
+    private volatile long loadedAt = 0L;
+
     private final Map<String, String> cache = new ConcurrentHashMap<>();
     private volatile boolean loaded = false;
 
@@ -41,6 +56,8 @@ public class SysConfigServiceImpl implements SysConfigService {
             }
         }
         loaded = true;
+        // INC-120：listAll 是强制刷新入口（参数页保存后也会回读），刷新时间戳避免紧接着又重载一次
+        loadedAt = System.currentTimeMillis();
         return list;
     }
 
@@ -117,6 +134,8 @@ public class SysConfigServiceImpl implements SysConfigService {
         sysConfigMapper.updateById(existing);
         cache.put(key, value.trim());
         loaded = true;
+        // INC-120：本实例改的值立刻可见，刷新时间戳；其它实例最迟一个 TTL 后自动跟上
+        loadedAt = System.currentTimeMillis();
 
         try {
             operationLogService.logAs(operatorId, null, "系统参数",
@@ -133,9 +152,14 @@ public class SysConfigServiceImpl implements SysConfigService {
     }
 
     private void ensureLoaded() {
-        if (loaded) return;
+        // INC-120：超时视为过期，重新查库（double-check 避免并发下同 TTL 内重复打库）
+        if (loaded && System.currentTimeMillis() - loadedAt < CACHE_TTL_MILLIS) {
+            return;
+        }
         synchronized (this) {
-            if (loaded) return;
+            if (loaded && System.currentTimeMillis() - loadedAt < CACHE_TTL_MILLIS) {
+                return;
+            }
             try {
                 List<SysConfig> list = sysConfigMapper.selectList(new LambdaQueryWrapper<>());
                 cache.clear();
@@ -145,8 +169,11 @@ public class SysConfigServiceImpl implements SysConfigService {
                     }
                 }
                 loaded = true;
+                loadedAt = System.currentTimeMillis();
             } catch (Exception e) {
                 log.warn("系统参数加载失败，本次使用默认值: {}", e.getMessage());
+                // 加载失败不要紧接着每个请求都重试打库：把过期时间前移，等下一个 TTL 周期再试
+                loadedAt = System.currentTimeMillis();
             }
         }
     }

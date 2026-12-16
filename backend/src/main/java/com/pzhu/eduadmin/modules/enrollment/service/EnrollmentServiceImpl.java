@@ -373,7 +373,9 @@ public class EnrollmentServiceImpl implements EnrollmentService {
         Long existCount = enrollmentMapper.selectCount(new LambdaQueryWrapper<Enrollment>()
                 .eq(Enrollment::getStudentId, enrollment.getStudentId())
                 .eq(Enrollment::getCourseId, enrollment.getCourseId())
-                .notIn(Enrollment::getStatus, List.of(4, 5, 6)));  // 排除终态（已拒绝、已失效、已退费），其余均不可重复报名
+                // 排除终态（已拒绝、已失效、已退费、已撤回），其余均不可重复报名。
+                // INC-71：新增的 7-已撤回必须一并排除，否则家长撤回后反而永远报不上这门课。
+                .notIn(Enrollment::getStatus, List.of(4, 5, 6, 7)));
         if (existCount > 0) {
             throw new BusinessException(409, "该学员已有此课程的报名记录（含待审核），不可重复报名");
         }
@@ -670,6 +672,117 @@ public class EnrollmentServiceImpl implements EnrollmentService {
         }
     }
 
+    /**
+     * INC-71：超时未审核的报名自动回收。
+     *
+     * <p>此前的定时任务只扫 {@code status=2}（待缴费）且依赖 {@code hold_expire_time}，
+     * 而 {@code status=1}（待审核）的报名一旦被家长提交就永远停在那里：
+     * 它既按 {@link #occupiedStudentCount} 占着班级名额（status in (1,2) 计入 occupied），
+     * 又因「不可重复报名」校验（{@code notIn(4,5,6)}）把该学员锁死在这门课之外——
+     * 教务漏审一条，就等于同时吃掉一个名额并屏蔽一位真实意向学员，且没有任何超时兜底。</p>
+     *
+     * <p>阈值取 sys_config 的 {@code enrollment.pending_expire_days}（默认 7 天）；
+     * 置为 5-已失效后名额与重复报名限制同时释放。</p>
+     */
+    @Scheduled(fixedRate = 600000)
+    public void expireStalePendingEnrollments() {
+        try {
+            int days = sysConfigService == null ? DEFAULT_PENDING_EXPIRE_DAYS
+                    : sysConfigService.getInt(PENDING_EXPIRE_KEY, DEFAULT_PENDING_EXPIRE_DAYS);
+            if (days <= 0) {
+                return; // 配 0 或负数视为关闭该回收
+            }
+            LocalDateTime cutoff = LocalDateTime.now().minusDays(days);
+            List<Enrollment> stale = enrollmentMapper.selectList(new LambdaQueryWrapper<Enrollment>()
+                    .eq(Enrollment::getStatus, 1)
+                    .lt(Enrollment::getCreateTime, cutoff)
+                    .last("LIMIT 200"));
+            if (stale.isEmpty()) {
+                return;
+            }
+            int updated = 0;
+            for (Enrollment e : stale) {
+                // 逐条 CAS：查询与更新之间教务刚好审核完的，不能被超时回收盖掉
+                int rows = enrollmentMapper.update(null, new LambdaUpdateWrapper<Enrollment>()
+                        .eq(Enrollment::getId, e.getId())
+                        .eq(Enrollment::getStatus, 1)
+                        .set(Enrollment::getStatus, 5)
+                        .set(Enrollment::getAuditRemark, "超过 " + days + " 天未审核，系统自动关闭"));
+                if (rows == 0) {
+                    continue;
+                }
+                updated++;
+                e.setStatus(5);
+                try {
+                    parentNotifyService.notifyEnrollmentExpired(e);
+                } catch (Exception ex) {
+                    log.warn("超时关闭报名的家长通知失败, enrollmentId={}", e.getId(), ex);
+                }
+                try {
+                    operationLogService.log("报名管理", "系统自动关闭超时未审核报名（学员="
+                            + nameResolver.getStudentName(e.getStudentId()) + "，报名id=" + e.getId() + "）");
+                } catch (Exception ex) {
+                    log.warn("超时报名审计日志写入失败, enrollmentId={}", e.getId(), ex);
+                }
+            }
+            if (updated > 0) {
+                log.info("定时任务：超时未审核报名 {} 条已自动关闭并释放名额", updated);
+            }
+        } catch (Exception e) {
+            log.error("定时任务 expireStalePendingEnrollments 执行异常", e);
+        }
+    }
+
+    /** INC-71：待审核报名超时天数配置键（默认 7 天）。 */
+    static final String PENDING_EXPIRE_KEY = "enrollment.pending_expire_days";
+    static final int DEFAULT_PENDING_EXPIRE_DAYS = 7;
+
+    /**
+     * INC-71：家长撤回自己提交的待审核报名。
+     *
+     * <p>此前家长提交报名后无法撤销，只能等教务去拒绝；而报名在待审核期间一直占着班级名额，
+     * 报错了课程也退不掉，等于把名额锁在一条谁都不打算继续的流程上。</p>
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Enrollment withdrawEnrollment(Long id, Long parentUserId) {
+        Enrollment enrollment = enrollmentMapper.selectById(id);
+        if (enrollment == null) {
+            throw new BusinessException(404, "报名记录不存在");
+        }
+        if (!Objects.equals(enrollment.getParentUserId(), parentUserId)) {
+            throw new BusinessException(403, "无权撤回他人的报名申请");
+        }
+        if (Integer.valueOf(7).equals(enrollment.getStatus())) {
+            return enrollment; // 幂等：已撤回直接返回
+        }
+        if (!Integer.valueOf(1).equals(enrollment.getStatus())) {
+            throw new BusinessException(409, "仅待审核的报名可以撤回；已进入待缴费或已完成的，请走退费流程");
+        }
+        int updated = enrollmentMapper.update(null, new LambdaUpdateWrapper<Enrollment>()
+                .eq(Enrollment::getId, id)
+                .eq(Enrollment::getStatus, 1)
+                .set(Enrollment::getStatus, 7)
+                .set(Enrollment::getAuditRemark, "家长主动撤回"));
+        if (updated == 0) {
+            Enrollment latest = enrollmentMapper.selectById(id);
+            if (latest != null && Integer.valueOf(7).equals(latest.getStatus())) {
+                return latest;
+            }
+            throw new BusinessException(409, "报名状态已变更（可能刚被审核），请刷新后重试");
+        }
+        enrollment.setStatus(7);
+        enrollment.setAuditRemark("家长主动撤回");
+        try {
+            operationLogService.log("报名管理", "家长撤回待审核报名（学员="
+                    + nameResolver.getStudentName(enrollment.getStudentId())
+                    + "，报名id=" + enrollment.getId() + "）");
+        } catch (Exception e) {
+            log.warn("撤回报名审计日志写入失败, enrollmentId={}", enrollment.getId(), e);
+        }
+        return enrollment;
+    }
+
     // ======================== 时间冲突检测 ========================
 
     /**
@@ -875,7 +988,7 @@ public class EnrollmentServiceImpl implements EnrollmentService {
         Map<Long, Enrollment> activeEnrollmentByCourse = enrollmentMapper.selectList(
                         new LambdaQueryWrapper<Enrollment>()
                                 .eq(Enrollment::getStudentId, studentId)
-                                .notIn(Enrollment::getStatus, List.of(4, 5, 6))
+                                .notIn(Enrollment::getStatus, List.of(4, 5, 6, 7)) // INC-71：7-已撤回同为终态
                                 .orderByDesc(Enrollment::getCreateTime))
                 .stream()
                 .filter(enrollment -> enrollment.getCourseId() != null)

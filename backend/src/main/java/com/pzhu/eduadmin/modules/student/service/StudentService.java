@@ -69,6 +69,14 @@ public interface StudentService {
      */
     Map<String, Object> withdrawStudent(Long studentId);
 
+    /**
+     * INC-78/79：退班收尾——撤回该学员在途补课与待审批请假。
+     * 供手动退班、作废最后一笔缴费、全额退费三条退班路径统一复用。
+     *
+     * @param courseId 只退某一份课程时传该课程 id（仅收该课程的在途申请）；null 表示整人退班
+     */
+    void closePendingRequestsAfterWithdraw(Long studentId, Long courseId, String reason);
+
     // ==================== 学员生命周期（V18） ====================
 
     /** 停课：仅在读学员可停课；写异动日志并返回（通知由调用方在事务提交后发送） */

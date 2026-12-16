@@ -77,6 +77,8 @@ export interface ClassGroup {
   courseName?: string
   teacherName?: string
   currentStudentCount?: number
+  /** INC-81：停用班级时同时取消其未上课程（仅请求参数） */
+  cancelFutureLessons?: boolean
 }
 
 export interface ClassStudent {
@@ -97,7 +99,7 @@ export interface Enrollment {
   parentUserId?: number | null
   courseId: number | null
   classId?: number | null
-  /** 1=待审核，2=待缴费，3=已完成，4=已拒绝，5=已失效，6=已退费 */
+  /** 1=待审核，2=待缴费，3=已完成，4=已拒绝，5=已失效，6=已退费，7=已撤回(家长主动撤回) */
   status?: number
   /** 合同状态（非持久化，列表查询填充）：SIGNED/PENDING/TERMINATED/NONE，未知值前端兜底 */
   contractStatus?: string | null

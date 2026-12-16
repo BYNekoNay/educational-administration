@@ -679,7 +679,9 @@ class StudentServiceMockTest {
         Map<String, Object> result = studentService.withdrawStudent(1L);
 
         assertThat(result).containsEntry("studentId", 1L);
-        assertThat(result).containsEntry("message", "退班申请已提交，共生成 1 笔退费单待财务审核");
+        // INC-72：退班是直接生效的（学员已置退班），提示语不再写成「申请已提交」，
+        // 否则教务会以为还需要谁再审批一次，而实际上班级与报名已经全部终止。
+        assertThat(result).containsEntry("message", "退班完成，共生成 1 笔退费单待财务审核");
         assertThat(result.get("refundRecordIds")).isEqualTo(List.of(100L));
 
         // 在班记录应被标记为已退出(3)
