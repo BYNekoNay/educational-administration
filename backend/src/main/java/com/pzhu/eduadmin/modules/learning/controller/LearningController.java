@@ -142,7 +142,7 @@ public class LearningController {
     @PostMapping({"/teacher/lessons/{lessonId}/homeworks", "/teacher/lessons/{lessonId}/homework"})
     @RequireRole({"TEACHER", "SUPER_ADMIN", "EDU_ADMIN"})
     public Result<Homework> createLessonHomework(@PathVariable Long lessonId,
-                                                  @RequestBody Homework homework) {
+                                                  @Valid @RequestBody Homework homework) {
         // 教师角色校验课次归属
         checkTeacherLessonAccess(lessonId);
         // Mass assignment protection: 剥离服务端控制字段（与 createHomework 一致）

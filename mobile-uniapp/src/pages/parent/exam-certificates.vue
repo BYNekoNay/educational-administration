@@ -39,12 +39,16 @@
           <view class="cell-body">
             <view class="exam-head">
               <text class="exam-name">{{ s.examName || ('考级项目' + s.examId) }}</text>
-              <text class="tag" :class="statusTagClass(s.status)">{{ statusText(s.status) }}</text>
+              <text class="tag" :class="isRevoked(s) ? 'tag-revoked' : statusTagClass(s.status)">{{ isRevoked(s) ? '已撤销' : statusText(s.status) }}</text>
             </view>
             <text class="exam-meta">报名时间：{{ fmtTime(s.createTime) }}</text>
             <text v-if="s.score" class="exam-score">成绩：{{ s.score }}</text>
-            <!-- 已发证：证书信息 + 预览/下载 -->
-            <view v-if="Number(s.status) === 3" class="cert-box">
+            <!-- 已发证：证书信息 + 预览/下载；撤销后明确展示已撤销并禁止继续使用 -->
+            <view v-if="Number(s.status) === 3" class="cert-box" :class="{ revoked: isRevoked(s) }">
+              <view v-if="isRevoked(s)" class="cert-row">
+                <text class="cert-label">证书状态</text>
+                <text class="cert-value cert-revoked">已撤销</text>
+              </view>
               <view class="cert-row">
                 <text class="cert-label">证书编号</text>
                 <text class="cert-value">{{ s.certificateNo || '—' }}</text>
@@ -53,11 +57,12 @@
                 <text class="cert-label">发证时间</text>
                 <text class="cert-value">{{ fmtTime(s.certificateIssuedAt) || '—' }}</text>
               </view>
-              <view class="cert-actions">
+              <view v-if="!isRevoked(s)" class="cert-actions">
                 <button v-if="s.certificateFileUrl" class="btn-secondary cert-btn" @click="previewCert(s)">在线预览</button>
                 <button v-if="s.certificateFileUrl" class="btn-secondary cert-btn" @click="downloadCert(s)">下载证书</button>
                 <button v-if="s.certificateNo" class="btn-secondary cert-btn" @click="verifySignup(s)">校验此证书</button>
               </view>
+              <text v-else class="exam-hint cert-revoked">该证书已被机构撤销，原证书不再有效，如有疑问请联系机构。</text>
             </view>
             <text v-else-if="Number(s.status) === 2" class="exam-hint">成绩已录入，证书颁发后将在此展示</text>
           </view>
@@ -88,6 +93,9 @@ function onStudentChange(id) {
 
 function statusText(s) {
   return { 1: '已报名', 2: '已考试', 3: '已发证' }[Number(s) || 1] || '已报名'
+}
+function isRevoked(s) {
+  return Number(s && s.status) === 3 && Number(s && s.certificateStatus) === 2
 }
 function statusTagClass(s) {
   return { 1: 'tag-info', 2: 'tag-warning', 3: 'tag-success' }[Number(s) || 1] || 'tag-info'
@@ -251,4 +259,8 @@ onMounted(loadData)
 .cert-value { font-size: 26rpx; color: #2D2A26; font-weight: 600; }
 .cert-actions { display: flex; flex-wrap: wrap; gap: 16rpx; margin-top: 16rpx; }
 .cert-btn { font-size: 26rpx; }
+.tag-revoked { background: #FEE2E2; color: #B91C1C; }
+.cert-box.revoked { background: #FEF2F2; border-left-color: #DC2626; }
+.cert-box.revoked .cert-label { color: #7F1D1D; }
+.cert-revoked { color: #B91C1C; font-weight: 700; }
 </style>

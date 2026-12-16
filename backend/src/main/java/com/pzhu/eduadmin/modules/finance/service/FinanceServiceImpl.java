@@ -257,6 +257,12 @@ public class FinanceServiceImpl implements FinanceService {
         record.setStudentId(enrollment.getStudentId());
         record.setCourseId(enrollment.getCourseId());
 
+        // 停用课程不得继续收费（课程本身已软删时 enrollmentMapper 侧仍可能保留历史报名，这里按存在性校验状态）
+        Course payingCourse = courseMapper.selectById(record.getCourseId());
+        if (payingCourse != null && !Integer.valueOf(1).equals(payingCourse.getStatus())) {
+            throw new BusinessException(409, "课程已停用，无法继续缴费，请先恢复课程或调整报名");
+        }
+
         // INC-15：报名挂靠的班级必须仍在开班状态，否则不允许缴费
         // （原实现只校验报名状态，班级已结课/已关闭仍可收钱，进来就欠着课上不完）
         if (enrollment.getClassId() != null) {
@@ -311,6 +317,10 @@ public class FinanceServiceImpl implements FinanceService {
         }
         if (record.getAmount() == null || record.getAmount().signum() <= 0) {
             throw new BusinessException(400, "缴费金额必须大于零");
+        }
+        if (!priced) {
+            // 手动非定价收款也必须固化折后单价，避免后续欠费/退费估价回退到课程目录原价
+            record.setUnitPrice(record.getAmount().divide(record.getLessonCount(), 2, RoundingMode.HALF_UP));
         }
 
         // CAS 原子更新报名状态作为第一个写操作，防止并发重复缴费。
@@ -391,10 +401,11 @@ public class FinanceServiceImpl implements FinanceService {
                     new LambdaQueryWrapper<ClassStudent>()
                             .eq(ClassStudent::getClassId, enrollment.getClassId())
                             .eq(ClassStudent::getStatus, 1));
-            int maxCount = classGroup.getMaxStudentCount() != null ? classGroup.getMaxStudentCount() : 0;
+            long reservedCount = countReservedSeats(enrollment.getClassId(), record.getStudentId());
+            int maxCount = effectiveCapacity(classGroup);
             // 仅当学员尚无活跃座位（新入班/恢复）时才做容量预检。
-            // currentCount 已含该学员自身的活跃行，满员时在班学员续费不占新座位，不应被拒。
-            if (activeRecord == null && maxCount > 0 && currentCount >= maxCount) {
+            // 占用名额 = 在班学员 + 待审核/待缴费留位；1对1班型有效容量恒为 1。
+            if (activeRecord == null && maxCount > 0 && currentCount + reservedCount >= maxCount) {
                 throw new BusinessException(409, "班级已满，无法入班");
             }
             // 检查是否存在退费后的记录（status=3），若有则恢复为活跃状态
@@ -426,7 +437,8 @@ public class FinanceServiceImpl implements FinanceService {
                         new LambdaQueryWrapper<ClassStudent>()
                                 .eq(ClassStudent::getClassId, enrollment.getClassId())
                                 .eq(ClassStudent::getStatus, 1));
-                if (newCount > maxCount) {
+                long newReserved = countReservedSeats(enrollment.getClassId(), record.getStudentId());
+                if (newCount + newReserved > maxCount) {
                     throw new BusinessException(409, "班级已满，无法入班");
                 }
             }
@@ -1181,6 +1193,37 @@ public class FinanceServiceImpl implements FinanceService {
         }
 
         List<String> restored = new ArrayList<>();
+        // 0. 恢复在班前校验原班级仍启用且未满（在班人数 + 待缴费留位），避免退费驳回把学员塞回已停/已满班级
+        Object csForCheck = snapshot.get("classStudentIds");
+        if (csForCheck instanceof List<?> csCheckList && !csCheckList.isEmpty()) {
+            List<Long> checkIds = new ArrayList<>();
+            for (Object o : csCheckList) {
+                Long id = snapshotLong(o);
+                if (id != null) checkIds.add(id);
+            }
+            List<ClassStudent> snapshotRows = checkIds.isEmpty() ? Collections.emptyList()
+                    : classStudentMapper.selectBatchIds(checkIds);
+            if (snapshotRows == null) snapshotRows = Collections.emptyList();
+            for (ClassStudent row : snapshotRows) {
+                Long classId = row.getClassId();
+                if (classId == null) continue;
+                ClassGroup group = classGroupMapper.selectByIdForUpdate(classId);
+                if (group == null) group = classGroupMapper.selectById(classId);
+                if (group == null || (group.getStatus() != null && !Integer.valueOf(1).equals(group.getStatus()))) {
+                    throw new BusinessException(409, "原班级已停用或不存在，无法恢复在班，请先调整班级状态后再驳回退费");
+                }
+                int max = effectiveCapacity(group);
+                if (max <= 0) continue;
+                Long active = classStudentMapper.selectCount(new LambdaQueryWrapper<ClassStudent>()
+                        .eq(ClassStudent::getClassId, classId)
+                        .eq(ClassStudent::getStatus, 1)
+                        .ne(ClassStudent::getStudentId, record.getStudentId()));
+                long occupied = (active == null ? 0L : active) + countReservedSeats(classId, record.getStudentId());
+                if (occupied >= max) {
+                    throw new BusinessException(409, "原班级已满（容量" + max + "），无法恢复在班，请先调整班级容量或转班后再驳回退费");
+                }
+            }
+        }
         // 1. 报名按原状态恢复
         Object enrollmentObj = snapshot.get("enrollments");
         if (enrollmentObj instanceof List<?> list) {
@@ -1243,6 +1286,25 @@ public class FinanceServiceImpl implements FinanceService {
 
     private static Long snapshotLong(Object v) {
         return v instanceof Number n ? n.longValue() : null;
+    }
+
+    /** 班级有效容量：1对1班型恒为 1，其余取配置上限（0/空表示不限）。 */
+    private int effectiveCapacity(ClassGroup classGroup) {
+        if (classGroup == null) return 0;
+        if (Integer.valueOf(1).equals(classGroup.getClassType())) return 1;
+        return classGroup.getMaxStudentCount() != null ? classGroup.getMaxStudentCount() : 0;
+    }
+
+    /** 班级待审核/待缴费留位名额：排除已占在班席位的学员与当前学员本人。 */
+    private long countReservedSeats(Long classId, Long excludeStudentId) {
+        if (classId == null) return 0L;
+        Long count = enrollmentMapper.selectCount(new LambdaQueryWrapper<Enrollment>()
+                .eq(Enrollment::getClassId, classId)
+                .in(Enrollment::getStatus, List.of(1, 2))
+                .ne(excludeStudentId != null, Enrollment::getStudentId, excludeStudentId)
+                .notInSql(Enrollment::getStudentId,
+                        "SELECT student_id FROM class_student WHERE class_id = " + classId + " AND status = 1"));
+        return count == null ? 0L : count;
     }
 
     private static Integer snapshotInt(Object v) {
@@ -2317,10 +2379,11 @@ public class FinanceServiceImpl implements FinanceService {
         if (record.getLessonCount() != null && record.getLessonCount().signum() > 0) {
             unitPrice = record.getAmount().divide(record.getLessonCount(), 2, RoundingMode.HALF_UP);
         }
-        // 作废口径：存在已审核通过(status=2)且关联本笔缴费的退费记录（课时已扣回）
-        boolean voided = refundRecordMapper.selectCount(new LambdaQueryWrapper<RefundRecord>()
-                .eq(RefundRecord::getPaymentRecordId, record.getId())
-                .eq(RefundRecord::getStatus, 2)) > 0;
+        // 作废口径：缴费已作废(status=2)，或存在已审核通过(status=2)且关联本笔缴费的退费记录（课时已扣回）
+        boolean voided = Integer.valueOf(2).equals(record.getStatus())
+                || refundRecordMapper.selectCount(new LambdaQueryWrapper<RefundRecord>()
+                        .eq(RefundRecord::getPaymentRecordId, record.getId())
+                        .eq(RefundRecord::getStatus, 2)) > 0;
         String payTypeText = switch (record.getPayType() == null ? 0 : record.getPayType()) {
             case 1 -> "现金";
             case 2 -> "模拟支付";
@@ -2330,7 +2393,11 @@ public class FinanceServiceImpl implements FinanceService {
         // V23：套餐/优惠券名称（历史缴费未使用则为 null）
         String packageName = null;
         if (record.getPackageId() != null) {
-            CoursePackage pkg = coursePackageMapper.selectById(record.getPackageId());
+            CoursePackage pkg = coursePackageMapper.selectByIdIncludeDeleted(record.getPackageId());
+            if (pkg == null) {
+                // 兼容历史/单测桩仅实现 selectById 的场景
+                pkg = coursePackageMapper.selectById(record.getPackageId());
+            }
             if (pkg != null) {
                 packageName = pkg.getName() != null && !pkg.getName().isBlank()
                         ? pkg.getName() : "课时包";

@@ -132,6 +132,7 @@ public class TeacherStatisticsServiceImpl implements TeacherStatisticsService {
         return attendanceMapper.selectList(
                 new LambdaQueryWrapper<com.pzhu.eduadmin.modules.attendance.entity.Attendance>()
                         .in(com.pzhu.eduadmin.modules.attendance.entity.Attendance::getLessonId, (Collection<Long>) lessonIds)
+                        .in(com.pzhu.eduadmin.modules.attendance.entity.Attendance::getStatus, 1, 2)
                         .select(com.pzhu.eduadmin.modules.attendance.entity.Attendance::getStudentId))
                 .stream().map(com.pzhu.eduadmin.modules.attendance.entity.Attendance::getStudentId).distinct().count();
     }

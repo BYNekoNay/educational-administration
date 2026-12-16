@@ -151,7 +151,7 @@ public class GrowthReportServiceImpl implements GrowthReportService {
         // 且总评与统计被覆盖、没有任何提示与留痕。撤回必须走显式 revokePublish。
         assertNotPublishedForRegenerate(existing);
         int expectedVersion = existing.getVersion() != null ? existing.getVersion() : 1;
-        if (!casUpdateStats(existing.getId(), expectedVersion, statsJson)) {
+        if (!casUpdateStats(existing.getId(), expectedVersion, statsJson, request.getPeriodEnd())) {
             throw new BusinessException(409, "报告统计已被其他人更新，请刷新后重试");
         }
         StudentGrowthReport saved = reportMapper.selectById(existing.getId());
@@ -169,7 +169,7 @@ public class GrowthReportServiceImpl implements GrowthReportService {
         assertNotPublishedForRegenerate(report);
         String statsJson = serializeStats(computeStats(report.getStudentId(),
                 report.getPeriodStart(), report.getPeriodEnd()));
-        if (!casUpdateStats(id, expectedVersion, statsJson)) {
+        if (!casUpdateStats(id, expectedVersion, statsJson, report.getPeriodEnd())) {
             throw new BusinessException(409, "报告统计已被其他人更新，请刷新后重试");
         }
         StudentGrowthReport saved = reportMapper.selectById(id);
@@ -227,17 +227,21 @@ public class GrowthReportServiceImpl implements GrowthReportService {
         return saved;
     }
 
-    /** 只更新统计快照、版本、状态与发布时间；teacher_comment / teacher_id 绝不参与 SET */
-    private boolean casUpdateStats(Long id, int expectedVersion, String statsJson) {
+    /** 只更新统计快照、周期结束日、版本、状态与发布时间；teacher_comment / teacher_id 绝不参与 SET */
+    private boolean casUpdateStats(Long id, int expectedVersion, String statsJson, LocalDate periodEnd) {
         // INC-135：条件里锁死 status=DRAFT，已发布行不可能被重算动作改写（调用方另有前置 409）
-        return reportMapper.update(null, new LambdaUpdateWrapper<StudentGrowthReport>()
+        LambdaUpdateWrapper<StudentGrowthReport> update = new LambdaUpdateWrapper<StudentGrowthReport>()
                 .eq(StudentGrowthReport::getId, id)
                 .eq(StudentGrowthReport::getVersion, expectedVersion)
                 .eq(StudentGrowthReport::getStatus, STATUS_DRAFT)
                 .set(StudentGrowthReport::getStatsJson, statsJson)
                 .set(StudentGrowthReport::getStatus, STATUS_DRAFT)
                 .set(StudentGrowthReport::getPublishedAt, null)
-                .setSql("version = version + 1")) > 0;
+                .setSql("version = version + 1");
+        if (periodEnd != null) {
+            update.set(StudentGrowthReport::getPeriodEnd, periodEnd);
+        }
+        return reportMapper.update(null, update) > 0;
     }
 
     // ==================== 总评 / 发布 ====================

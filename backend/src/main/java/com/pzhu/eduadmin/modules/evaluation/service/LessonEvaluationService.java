@@ -3,6 +3,8 @@ package com.pzhu.eduadmin.modules.evaluation.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.pzhu.eduadmin.common.BusinessException;
+import com.pzhu.eduadmin.modules.attendance.entity.Attendance;
+import com.pzhu.eduadmin.modules.attendance.mapper.AttendanceMapper;
 import com.pzhu.eduadmin.modules.course.entity.ClassGroup;
 import com.pzhu.eduadmin.modules.course.entity.ClassStudent;
 import com.pzhu.eduadmin.modules.course.entity.Course;
@@ -49,6 +51,10 @@ public class LessonEvaluationService {
     private final CourseMapper courseMapper;
     private final UserMapper userMapper;
     private final OperationLogService operationLogService;
+
+    /** 考勤校验依赖（缺勤/请假不可评价）；可选以兼容既有单测构造。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AttendanceMapper attendanceMapper;
 
     /** 家长评价列表。 */
     public List<LessonEvaluation> listMine(Long parentUserId, Long studentId) {
@@ -204,6 +210,24 @@ public class LessonEvaluationService {
                 throw new BusinessException(409, "仅已结课课次可评价");
             }
             assertStudentInLesson(request.getStudentId(), lesson);
+            // 后端复核 90 天评价窗口：与 evaluableLessons 查询口径保持一致
+            LocalDate lessonDate = lesson.getLessonDate();
+            if (lessonDate == null
+                    || lessonDate.isBefore(LocalDate.now().minusDays(90))
+                    || lessonDate.isAfter(LocalDate.now())) {
+                throw new BusinessException(409, "仅近 90 天内已结课课次可评价");
+            }
+            // 仅实际到课（1-到课 / 2-迟到）可评价；缺勤(4)、请假(3)、未考勤均拦截
+            if (attendanceMapper != null) {
+                Attendance attendance = attendanceMapper.selectOne(new LambdaQueryWrapper<Attendance>()
+                        .eq(Attendance::getLessonId, lesson.getId())
+                        .eq(Attendance::getStudentId, request.getStudentId())
+                        .last("LIMIT 1"));
+                if (attendance == null || attendance.getStatus() == null
+                        || (attendance.getStatus() != 1 && attendance.getStatus() != 2)) {
+                    throw new BusinessException(409, "仅实际到课（到课/迟到）的学员可评价该课次");
+                }
+            }
             Long dup = evaluationMapper.selectCount(new LambdaQueryWrapper<LessonEvaluation>()
                     .eq(LessonEvaluation::getParentUserId, parentUserId)
                     .eq(LessonEvaluation::getStudentId, request.getStudentId())
@@ -268,6 +292,9 @@ public class LessonEvaluationService {
         }
         if (!Objects.equals(evaluation.getParentUserId(), parentUserId)) {
             throw new BusinessException(403, "无权修改他人评价");
+        }
+        if (Integer.valueOf(0).equals(evaluation.getStatus())) {
+            throw new BusinessException(409, "该评价已被机构隐藏，不能修改");
         }
         if (StringUtils.hasText(evaluation.getReply())) {
             throw new BusinessException(409, "机构已回复该评价，不能再修改");

@@ -226,6 +226,11 @@ public class FileAssetService {
         if (isAdmin(user.getRoleCode())) {
             return true;
         }
+        // 财务角色需在缴费/合同核验场景查看已归档报名合同
+        if ("FINANCE".equals(user.getRoleCode())
+                && BIZ_ENROLLMENT_CONTRACT.equals(asset.getBizType())) {
+            return true;
+        }
         if (Objects.equals(asset.getOwnerUserId(), user.getUserId())) {
             return true;
         }
@@ -357,7 +362,8 @@ public class FileAssetService {
     }
 
     private boolean isAdmin(String roleCode) {
-        return "SUPER_ADMIN".equals(roleCode) || "EDU_ADMIN".equals(roleCode);
+        // V39 新增只读管理员 ADMIN，与超管/教务主管同享受保护文件的只读预览能力
+        return "SUPER_ADMIN".equals(roleCode) || "EDU_ADMIN".equals(roleCode) || "ADMIN".equals(roleCode);
     }
 
     /** 从 /api/files/xxx 或 /files/xxx 中提取 storedName */

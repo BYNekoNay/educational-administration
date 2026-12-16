@@ -1117,6 +1117,12 @@ public class AttendanceServiceImpl implements AttendanceService {
         }
     }
 
+    @Override
+    public void notifySalaryReviewOnAttendanceChange(ScheduleLesson lesson, Long attendanceId,
+                                                     Integer oldStatus, Integer newStatus, Long studentId) {
+        notifySalaryReview(lesson, attendanceId, oldStatus, newStatus, studentId);
+    }
+
     /**
      * 考勤改判影响已确认(2)/已发放(3)薪资月份时，向财务/超管生成「薪资待复核」待办。
      * 仅在状态真正变化时触发，通知在事务提交后发送。

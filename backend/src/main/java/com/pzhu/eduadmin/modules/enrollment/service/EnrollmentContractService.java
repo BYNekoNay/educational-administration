@@ -351,6 +351,12 @@ public class EnrollmentContractService {
         if (Integer.valueOf(4).equals(contract.getStatus())) {
             return getWithDisplay(contract);
         }
+        // 与 updateStatus 状态机保持一致：仅已签署(2)可终止；
+        // 待签署(1)需走驳回/失效自动收尾，已归档(3)不可再终止
+        if (!Integer.valueOf(2).equals(contract.getStatus())) {
+            throw new BusinessException(409,
+                    "合同当前状态不允许终止（仅已签署合同可终止，待签署合同请通过驳回报名或失效收尾处理）");
+        }
         contract.setStatus(4);
         String suffix = "合同终止" + (StringUtils.hasText(reason) ? "：" + reason.trim() : "");
         contract.setRemark(StringUtils.hasText(contract.getRemark())

@@ -519,25 +519,24 @@ public class CourseServiceImpl implements CourseService {
         if (classType < 1 || classType > 3) {
             throw new BusinessException(400, "班型仅支持 1-1对1、2-小班、3-大班");
         }
+        Long activeCount = classStudentMapper.selectCount(new LambdaQueryWrapper<ClassStudent>()
+                .eq(ClassStudent::getClassId, classGroup.getId())
+                .eq(ClassStudent::getStatus, 1));
+        long occupiedCount = (activeCount == null ? 0L : activeCount)
+                + countReservedSeats(classGroup.getId(), null);
         if (classType == 1) {
-            Long activeCount = classStudentMapper.selectCount(new LambdaQueryWrapper<ClassStudent>()
-                    .eq(ClassStudent::getClassId, classGroup.getId())
-                    .eq(ClassStudent::getStatus, 1));
-            if (activeCount != null && activeCount > 1) {
-                throw new BusinessException(409, "1对1班型仅允许1名在班学员，当前已有 " + activeCount + " 名");
+            if (occupiedCount > 1) {
+                throw new BusinessException(409, "1对1班型仅允许1名在班学员（含待缴费留位），当前已占用 " + occupiedCount + " 名");
             }
             existing.setMaxStudentCount(1);
         } else if (classGroup.getMaxStudentCount() != null) {
             existing.setMaxStudentCount(classGroup.getMaxStudentCount());
         }
         existing.setClassType(classType);
-        // 删除在读学员的班级、或把容量改到低于在班人数，都会产生“容量 5 人、实际 8 人”的矛盾数据
-        Long activeCount = classStudentMapper.selectCount(new LambdaQueryWrapper<ClassStudent>()
-                .eq(ClassStudent::getClassId, classGroup.getId())
-                .eq(ClassStudent::getStatus, 1));
-        if (classGroup.getMaxStudentCount() != null && activeCount != null
-                && classGroup.getMaxStudentCount() < activeCount) {
-            throw new BusinessException(409, "班级容量不能小于当前在班人数（" + activeCount + " 人）");
+        // 容量不得低于当前已占用名额（在班 + 待审核/待缴费留位），避免容量 5 人、实际占位 8 人的矛盾数据
+        int effectiveMax = effectiveCapacity(existing);
+        if (effectiveMax > 0 && occupiedCount > effectiveMax) {
+            throw new BusinessException(409, "班级容量不能小于当前占用名额（在班+待缴费留位 " + occupiedCount + " 名）");
         }
         if (classGroup.getStatus() != null && Integer.valueOf(0).equals(classGroup.getStatus())
                 && activeCount != null && activeCount > 0) {
@@ -687,6 +686,18 @@ public class CourseServiceImpl implements CourseService {
         return classGroup.getMaxStudentCount() != null ? classGroup.getMaxStudentCount() : 0;
     }
 
+    /** 班级待审核/待缴费留位名额，排除已占在班席位的学员与指定学员本人。 */
+    private long countReservedSeats(Long classId, Long excludeStudentId) {
+        if (classId == null) return 0L;
+        Long count = enrollmentMapper.selectCount(new LambdaQueryWrapper<Enrollment>()
+                .eq(Enrollment::getClassId, classId)
+                .in(Enrollment::getStatus, List.of(1, 2))
+                .ne(excludeStudentId != null, Enrollment::getStudentId, excludeStudentId)
+                .notInSql(Enrollment::getStudentId,
+                        "SELECT student_id FROM class_student WHERE class_id = " + classId + " AND status = 1"));
+        return count == null ? 0L : count;
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
@@ -776,13 +787,15 @@ public class CourseServiceImpl implements CourseService {
                 }
             }
         }
-        // 校验班级容量上限（仅统计活跃学员）
+        // 校验班级容量上限（在班人数 + 待审核/待缴费留位）
         Long currentCount = classStudentMapper.selectCount(
                 new LambdaQueryWrapper<ClassStudent>()
                         .eq(ClassStudent::getClassId, classStudent.getClassId())
                         .eq(ClassStudent::getStatus, 1));
+        long reservedCount = countReservedSeats(classStudent.getClassId(), classStudent.getStudentId());
+        long occupiedCount = (currentCount == null ? 0L : currentCount) + reservedCount;
         int maxCount = effectiveCapacity(classGroup);
-        if (maxCount > 0 && currentCount >= maxCount) {
+        if (maxCount > 0 && occupiedCount >= maxCount) {
             throw new BusinessException(409, Integer.valueOf(1).equals(classGroup.getClassType())
                     ? "1对1班型仅允许1名在班学员，班级已满"
                     : "班级已满（容量" + maxCount + "），无法加入更多学员");
@@ -817,7 +830,8 @@ public class CourseServiceImpl implements CourseService {
                     new LambdaQueryWrapper<ClassStudent>()
                             .eq(ClassStudent::getClassId, classStudent.getClassId())
                             .eq(ClassStudent::getStatus, 1));
-            if (postCount > maxCount) {
+            long postReserved = countReservedSeats(classStudent.getClassId(), classStudent.getStudentId());
+            if ((postCount == null ? 0L : postCount) + postReserved > maxCount) {
                 throw new BusinessException(409, Integer.valueOf(1).equals(classGroup.getClassType())
                         ? "1对1班型仅允许1名在班学员，班级已满"
                         : "班级已满（容量" + maxCount + "），无法加入更多学员");

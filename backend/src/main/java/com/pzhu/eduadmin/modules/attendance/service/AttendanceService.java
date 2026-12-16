@@ -51,4 +51,8 @@ public interface AttendanceService {
 
     /** 教师今日课表（含勤状态标记） */
     List<ScheduleLesson> getTodayLessons(Long teacherId);
+
+    /** 补课完成/撤销等直接改写考勤的场景，复用薪资待复核通知口径。 */
+    void notifySalaryReviewOnAttendanceChange(ScheduleLesson lesson, Long attendanceId,
+                                              Integer oldStatus, Integer newStatus, Long studentId);
 }

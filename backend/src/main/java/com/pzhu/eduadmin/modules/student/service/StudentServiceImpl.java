@@ -670,15 +670,17 @@ public class StudentServiceImpl implements StudentService {
             throw new BusinessException(409, "目标班级非开班状态，无法转入");
         }
 
-        // 4. 校验目标班级容量
+        // 4. 校验目标班级容量（在班人数 + 待审核/待缴费留位）
         Long targetStudentCount = classStudentMapper.selectCount(
                 new LambdaQueryWrapper<ClassStudent>()
                         .eq(ClassStudent::getClassId, targetClassId)
                         .eq(ClassStudent::getStatus, 1));
+        long reservedSeats = countReservedSeats(targetClassId, studentId);
+        long occupiedSeats = (targetStudentCount == null ? 0L : targetStudentCount) + reservedSeats;
         int maxCount = Integer.valueOf(1).equals(targetClass.getClassType())
                 ? 1
                 : (targetClass.getMaxStudentCount() != null ? targetClass.getMaxStudentCount() : 0);
-        if (maxCount > 0 && targetStudentCount >= maxCount) {
+        if (maxCount > 0 && occupiedSeats >= maxCount) {
             throw new BusinessException(409, Integer.valueOf(1).equals(targetClass.getClassType())
                     ? "目标班级为1对1班型，仅允许1名在班学员，无法转入"
                     : "目标班级已满，无法转入");
@@ -747,13 +749,14 @@ public class StudentServiceImpl implements StudentService {
             }
         }
 
-        // 插入后再次校验容量，防止并发转班超出上限
+        // 插入后再次校验容量，防止并发转班超出上限（含待缴费留位）
         if (maxCount > 0) {
             Long newCount = classStudentMapper.selectCount(
                     new LambdaQueryWrapper<ClassStudent>()
                             .eq(ClassStudent::getClassId, targetClassId)
                             .eq(ClassStudent::getStatus, 1));
-            if (newCount > maxCount) {
+            long newReserved = countReservedSeats(targetClassId, studentId);
+            if ((newCount == null ? 0L : newCount) + newReserved > maxCount) {
                 throw new BusinessException(409, Integer.valueOf(1).equals(targetClass.getClassType())
                         ? "目标班级为1对1班型，仅允许1名在班学员，无法转入"
                         : "目标班级已满，无法转入");
@@ -794,6 +797,18 @@ public class StudentServiceImpl implements StudentService {
         result.put("targetClassId", targetClassId);
         result.put("message", "转班成功");
         return result;
+    }
+
+    /** 目标班待审核/待缴费留位名额，排除已占在班席位的学员与转班学员本人。 */
+    private long countReservedSeats(Long classId, Long excludeStudentId) {
+        if (classId == null) return 0L;
+        Long count = enrollmentMapper.selectCount(new LambdaQueryWrapper<Enrollment>()
+                .eq(Enrollment::getClassId, classId)
+                .in(Enrollment::getStatus, List.of(1, 2))
+                .ne(excludeStudentId != null, Enrollment::getStudentId, excludeStudentId)
+                .notInSql(Enrollment::getStudentId,
+                        "SELECT student_id FROM class_student WHERE class_id = " + classId + " AND status = 1"));
+        return count == null ? 0L : count;
     }
 
     @Override

@@ -3,6 +3,9 @@ package com.pzhu.eduadmin.modules.enrollment.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.pzhu.eduadmin.common.BusinessException;
 import com.pzhu.eduadmin.common.EntityNameResolver;
+import com.pzhu.eduadmin.common.QueryConditions;
+import com.pzhu.eduadmin.modules.finance.entity.PaymentRecord;
+import com.pzhu.eduadmin.modules.finance.mapper.PaymentRecordMapper;
 import com.pzhu.eduadmin.modules.course.entity.ClassGroup;
 import com.pzhu.eduadmin.modules.course.entity.Course;
 import com.pzhu.eduadmin.modules.course.mapper.ClassGroupMapper;
@@ -55,6 +58,10 @@ public class ContractPdfService {
     private final OrganizationMapper organizationMapper;
     private final EntityNameResolver nameResolver;
 
+    /** 实付套餐金额/课时来源；可选以兼容既有单测构造。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private PaymentRecordMapper paymentRecordMapper;
+
     /** 生成合同签署归档 PDF 字节。 */
     public byte[] generate(EnrollmentContract contract) {
         Enrollment enrollment = enrollmentMapper.selectById(contract.getEnrollmentId());
@@ -71,10 +78,43 @@ public class ContractPdfService {
         String studentName = student != null ? student.getName() : nameResolver.getStudentName(enrollment.getStudentId());
         String courseName = course != null ? course.getName() : nameResolver.getCourseName(enrollment.getCourseId());
         String className = classGroup != null ? classGroup.getClassName() : "-";
-        String lessonCount = course != null && course.getTotalLessons() != null
-                ? String.valueOf(course.getTotalLessons()) : "-";
-        String amount = course != null && course.getPrice() != null
-                ? "￥" + course.getPrice().setScale(2, RoundingMode.HALF_UP) : "-";
+        // 优先使用本报名有效缴费记录的实付金额与实购课时；无缴费记录时回落到课程目录价/标准课时
+        BigDecimal paidAmount = null;
+        BigDecimal paidLessons = null;
+        if (paymentRecordMapper != null) {
+            try {
+                List<PaymentRecord> payments = paymentRecordMapper.selectList(
+                        new LambdaQueryWrapper<PaymentRecord>()
+                                .eq(PaymentRecord::getEnrollmentId, enrollment.getId())
+                                .and(QueryConditions.validPayment()));
+                if (payments != null) {
+                    for (PaymentRecord p : payments) {
+                        if (p.getAmount() != null) {
+                            paidAmount = (paidAmount == null ? BigDecimal.ZERO : paidAmount).add(p.getAmount());
+                        }
+                        if (p.getLessonCount() != null) {
+                            paidLessons = (paidLessons == null ? BigDecimal.ZERO : paidLessons).add(p.getLessonCount());
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+                // 缴费查询异常时回落到课程目录口径，不阻断合同归档
+            }
+        }
+        String lessonCount;
+        if (paidLessons != null && paidLessons.signum() > 0) {
+            lessonCount = paidLessons.stripTrailingZeros().toPlainString();
+        } else {
+            lessonCount = course != null && course.getTotalLessons() != null
+                    ? String.valueOf(course.getTotalLessons()) : "-";
+        }
+        String amount;
+        if (paidAmount != null && paidAmount.signum() > 0) {
+            amount = "￥" + paidAmount.setScale(2, RoundingMode.HALF_UP);
+        } else {
+            amount = course != null && course.getPrice() != null
+                    ? "￥" + course.getPrice().setScale(2, RoundingMode.HALF_UP) : "-";
+        }
 
         List<String> lines = new ArrayList<>();
         lines.add("机构名称：" + orgName);
@@ -83,8 +123,8 @@ public class ContractPdfService {
         lines.add("学员姓名：" + safe(studentName, "-"));
         lines.add("课程名称：" + safe(courseName, "-"));
         lines.add("所属班级：" + safe(className, "-"));
-        lines.add("课程课时：" + lessonCount + " 课时");
-        lines.add("课程金额：" + amount);
+        lines.add("实付课时：" + lessonCount + " 课时");
+        lines.add("实付金额：" + amount);
         lines.add("");
         lines.add("一、服务条款");
         lines.add("1. 家长确认已完整阅读并同意本机构课程服务协议、退费规则及课堂管理制度。");

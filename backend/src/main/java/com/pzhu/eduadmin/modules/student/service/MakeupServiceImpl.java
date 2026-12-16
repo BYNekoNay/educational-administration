@@ -10,6 +10,7 @@ import com.pzhu.eduadmin.modules.attendance.entity.Attendance;
 import com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest;
 import com.pzhu.eduadmin.modules.attendance.mapper.AttendanceMapper;
 import com.pzhu.eduadmin.modules.attendance.mapper.LeaveRequestMapper;
+import com.pzhu.eduadmin.modules.attendance.service.AttendanceService;
 import com.pzhu.eduadmin.modules.course.entity.ClassGroup;
 import com.pzhu.eduadmin.modules.course.entity.ClassStudent;
 import com.pzhu.eduadmin.modules.course.mapper.ClassGroupMapper;
@@ -72,6 +73,10 @@ public class MakeupServiceImpl implements MakeupService {
     /** 补课完成后写入到课记录（不扣课时），纳入家长考勤/出勤率/画像；测试环境可缺省。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AttendanceMapper attendanceMapper;
+
+    /** 补课改写考勤影响薪资时复用考勤服务的薪资复核通知；测试环境可缺省。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AttendanceService attendanceService;
 
     private static final int STATUS_PENDING = 0;
     private static final int STATUS_COMPLETED = 1;
@@ -383,8 +388,12 @@ public class MakeupServiceImpl implements MakeupService {
                             .set(Attendance::getArrearLessons, BigDecimal.ZERO)
                             .set(Attendance::getCheckTime, null)
                             .set(Attendance::getRemark, original));
+                    notifyAttendanceSalaryReview(makeup.getTargetScheduleId(), makeupAttendance.getId(),
+                            1, 3, makeup.getStudentId());
                 } else {
                     attendanceMapper.deleteById(makeupAttendance.getId());
+                    notifyAttendanceSalaryReview(makeup.getTargetScheduleId(), makeupAttendance.getId(),
+                            1, null, makeup.getStudentId());
                 }
             }
         }
@@ -419,6 +428,8 @@ public class MakeupServiceImpl implements MakeupService {
                 existing.setCheckTime(LocalDateTime.now());
                 existing.setRemark(MAKEUP_ATTEND_REMARK + MAKEUP_LEAVE_MARK + original);
                 attendanceMapper.updateById(existing);
+                notifyAttendanceSalaryReview(makeup.getTargetScheduleId(), existing.getId(),
+                        3, 1, makeup.getStudentId());
             }
             return;
         }
@@ -433,8 +444,25 @@ public class MakeupServiceImpl implements MakeupService {
         record.setRemark(MAKEUP_ATTEND_REMARK);
         try {
             attendanceMapper.insert(record);
+            notifyAttendanceSalaryReview(makeup.getTargetScheduleId(), record.getId(),
+                    null, 1, makeup.getStudentId());
         } catch (DuplicateKeyException ignored) {
             // 并发下已由其他请求写入同课次考勤，忽略
+        }
+    }
+
+    /** 补课改写考勤后，如果对应月份薪资已确认/已发放，生成「薪资待复核」待办。 */
+    private void notifyAttendanceSalaryReview(Long lessonId, Long attendanceId, Integer oldStatus,
+                                               Integer newStatus, Long studentId) {
+        if (attendanceService == null || lessonId == null) return;
+        try {
+            ScheduleLesson lesson = scheduleLessonMapper.selectById(lessonId);
+            if (lesson != null) {
+                attendanceService.notifySalaryReviewOnAttendanceChange(
+                        lesson, attendanceId, oldStatus, newStatus, studentId);
+            }
+        } catch (Exception e) {
+            log.warn("补课改写考勤后通知薪资复核失败: lessonId={}, {}", lessonId, e.getMessage());
         }
     }
 

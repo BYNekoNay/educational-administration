@@ -1,6 +1,8 @@
 package com.pzhu.eduadmin.integration;
 
 import com.pzhu.eduadmin.common.BusinessException;
+import com.pzhu.eduadmin.modules.attendance.entity.Attendance;
+import com.pzhu.eduadmin.modules.attendance.mapper.AttendanceMapper;
 import com.pzhu.eduadmin.modules.course.entity.ClassGroup;
 import com.pzhu.eduadmin.modules.course.entity.ClassStudent;
 import com.pzhu.eduadmin.modules.course.entity.Course;
@@ -56,6 +58,10 @@ class NewFeaturesIntegrationTest extends IntegrationTestSupport {
     private ScheduleShareService scheduleShareService;
     @Autowired
     private ScheduleShareMapper scheduleShareMapper;
+    @Autowired
+    private AttendanceMapper attendanceMapper;
+    @Autowired
+    private com.pzhu.eduadmin.modules.evaluation.mapper.LessonEvaluationMapper evaluationMapper;
 
     // ==================== 1. 电子合同签署 + PDF ====================
 
@@ -276,6 +282,17 @@ class NewFeaturesIntegrationTest extends IntegrationTestSupport {
         lesson.setStatus(2);
         scheduleLessonMapper.insert(lesson);
 
+        // 新口径：仅实际到课（到课/迟到）可评价，家长评价前需有对应考勤记录
+        Attendance attendance = new Attendance();
+        attendance.setLessonId(lesson.getId());
+        attendance.setStudentId(studentId);
+        attendance.setStatus(1);
+        attendance.setDeductLessons(java.math.BigDecimal.ONE);
+        attendance.setRequiredLessons(java.math.BigDecimal.ONE);
+        attendance.setArrearLessons(java.math.BigDecimal.ZERO);
+        attendance.setCheckTime(LocalDateTime.now());
+        attendanceMapper.insert(attendance);
+
         // 可评价列表能查到该课次
         List<EvaluableLessonVO> evaluable = evaluationService.evaluableLessons(parentUserId, studentId);
         assertThat(evaluable).anyMatch(v -> v.getLessonId().equals(lesson.getId()));
@@ -297,6 +314,20 @@ class NewFeaturesIntegrationTest extends IntegrationTestSupport {
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("已评价");
 
+        // 管理员隐藏后，家长 updateMine 应被 409 拦截
+        LessonEvaluation hidden = new LessonEvaluation();
+        hidden.setId(evaluation.getId());
+        hidden.setStatus(0);
+        evaluationMapper.updateById(hidden);
+        assertThatThrownBy(() -> evaluationService.updateMine(parentUserId, evaluation.getId(), request))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("隐藏");
+        // 恢复展示状态，继续验证管理端回复
+        LessonEvaluation restore = new LessonEvaluation();
+        restore.setId(evaluation.getId());
+        restore.setStatus(1);
+        evaluationMapper.updateById(restore);
+        evaluation.setStatus(1);
         // 管理端回复
         loginAs("EDU_ADMIN");
         LessonEvaluation replied = evaluationService.reply(evaluation.getId(), "感谢反馈，我们会继续努力", AUDITOR_ID);

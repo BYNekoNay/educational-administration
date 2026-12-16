@@ -290,7 +290,9 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
                         .eq(Attendance::getLessonId, lesson.getId())
                         .eq(Attendance::getStudentId, lr.getStudentId()));
         if (existing != null) {
-            if (existing.getStatus() == 1 || existing.getStatus() == 2) {
+            // 覆盖到课/迟到/缺勤：事后补请假通过后考勤必须转为请假，避免"请假已批但仍记缺勤"
+            if (existing.getStatus() != null
+                    && (existing.getStatus() == 1 || existing.getStatus() == 2 || existing.getStatus() == 4)) {
                 if (existing.getDeductLessons() != null
                         && existing.getDeductLessons().compareTo(BigDecimal.ZERO) > 0) {
                     reverseAttendanceDeduction(existing, lesson);
@@ -321,7 +323,8 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
                     new LambdaQueryWrapper<Attendance>()
                             .eq(Attendance::getLessonId, lesson.getId())
                             .eq(Attendance::getStudentId, lr.getStudentId()));
-            if (conflicted != null && (conflicted.getStatus() == 1 || conflicted.getStatus() == 2)) {
+            if (conflicted != null && conflicted.getStatus() != null
+                    && (conflicted.getStatus() == 1 || conflicted.getStatus() == 2 || conflicted.getStatus() == 4)) {
                 if (conflicted.getDeductLessons() != null
                         && conflicted.getDeductLessons().compareTo(BigDecimal.ZERO) > 0) {
                     reverseAttendanceDeduction(conflicted, lesson);

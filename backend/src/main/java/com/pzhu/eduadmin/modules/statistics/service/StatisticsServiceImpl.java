@@ -62,6 +62,10 @@ public class StatisticsServiceImpl implements StatisticsService {
     private final CourseMapper courseMapper;
     private final com.pzhu.eduadmin.modules.lead.mapper.LeadInfoMapper leadInfoMapper;
 
+    /** 试听预约用于还原已关闭线索的历史漏斗阶段（可选依赖，兼容既有单测构造）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.lead.mapper.TrialBookingMapper trialBookingMapper;
+
     /** 课消流水统计为可选依赖，兼容既有单测构造；生产由 Spring 注入。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private LessonFlowMapper lessonFlowMapper;
@@ -501,16 +505,19 @@ public class StatisticsServiceImpl implements StatisticsService {
                         .eq(ClassStudent::getStatus, 1))
                 .stream().collect(Collectors.groupingBy(ClassStudent::getClassId, Collectors.counting()));
 
-        // 课次统计
+        // 课次统计：只统计有效课次（1-待上课、2-已完成），排除已取消(3)/已调课(4)
         List<ScheduleLesson> lessons = scheduleLessonMapper.selectList(
                 new LambdaQueryWrapper<ScheduleLesson>()
                         .in(ScheduleLesson::getClassId, classIds)
+                        .in(ScheduleLesson::getStatus, 1, 2)
                         .select(ScheduleLesson::getId, ScheduleLesson::getClassId, ScheduleLesson::getStatus, ScheduleLesson::getLessonDate));
 
         Map<Long, List<ScheduleLesson>> lessonByClass = lessons.stream()
+                .filter(l -> l.getStatus() != null && (l.getStatus() == 1 || l.getStatus() == 2))
                 .collect(Collectors.groupingBy(ScheduleLesson::getClassId));
 
-        Set<Long> allLessonIds = lessons.stream().map(ScheduleLesson::getId).collect(Collectors.toSet());
+        Set<Long> allLessonIds = lessonByClass.values().stream().flatMap(List::stream)
+                .map(ScheduleLesson::getId).collect(Collectors.toSet());
 
         // 出勤率
         Map<Long, Long> attendancePresent = new HashMap<>();
@@ -518,7 +525,7 @@ public class StatisticsServiceImpl implements StatisticsService {
         Set<Long> attendedLessonIds = new HashSet<>();
         if (!allLessonIds.isEmpty()) {
             // 构建 Map 替代 O(n×m) 线性扫描
-            Map<Long, ScheduleLesson> lessonMap = lessons.stream()
+            Map<Long, ScheduleLesson> lessonMap = lessonByClass.values().stream().flatMap(List::stream)
                     .collect(Collectors.toMap(ScheduleLesson::getId, l -> l));
             List<Attendance> attendances = attendanceMapper.selectList(
                     new LambdaQueryWrapper<Attendance>().in(Attendance::getLessonId, allLessonIds));
@@ -678,7 +685,8 @@ public class StatisticsServiceImpl implements StatisticsService {
     @Override
     public Map<String, Object> getLeadFunnel() {
         // 漏斗口径（V19）：状态达到某阶段即计入该阶段（含其后阶段）——
-        // 已约试听 = status IN (2,3,4)；已到店 = status IN (3,4)；已转化 = status = 4；关闭(5)不计入漏斗推进
+        // 已约试听 = status IN (2,3,4)；已到店 = status IN (3,4)；已转化 = status = 4。
+        // 关闭(5)线索在关闭前若已产生试听/到店，仍计入对应阶段，避免关闭动作让漏斗计数倒退。
         long total = nullSafe(leadInfoMapper.selectCount(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.pzhu.eduadmin.modules.lead.entity.LeadInfo>()));
         long booked = nullSafe(leadInfoMapper.selectCount(
                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.pzhu.eduadmin.modules.lead.entity.LeadInfo>()
@@ -689,6 +697,41 @@ public class StatisticsServiceImpl implements StatisticsService {
         long converted = nullSafe(leadInfoMapper.selectCount(
                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.pzhu.eduadmin.modules.lead.entity.LeadInfo>()
                         .eq(com.pzhu.eduadmin.modules.lead.entity.LeadInfo::getStatus, 4)));
+
+        if (trialBookingMapper != null) {
+            try {
+                List<com.pzhu.eduadmin.modules.lead.entity.TrialBooking> bookings = trialBookingMapper.selectList(
+                        new LambdaQueryWrapper<com.pzhu.eduadmin.modules.lead.entity.TrialBooking>()
+                                .select(com.pzhu.eduadmin.modules.lead.entity.TrialBooking::getLeadId,
+                                        com.pzhu.eduadmin.modules.lead.entity.TrialBooking::getStatus,
+                                        com.pzhu.eduadmin.modules.lead.entity.TrialBooking::getCheckedInAt));
+                Set<Long> closedBooked = new HashSet<>();
+                Set<Long> closedVisited = new HashSet<>();
+                if (bookings != null) {
+                    for (com.pzhu.eduadmin.modules.lead.entity.TrialBooking b : bookings) {
+                        if (b.getLeadId() == null) continue;
+                        closedBooked.add(b.getLeadId());
+                        if (Integer.valueOf(2).equals(b.getStatus()) || b.getCheckedInAt() != null) {
+                            closedVisited.add(b.getLeadId());
+                        }
+                    }
+                }
+                if (!closedBooked.isEmpty() || !closedVisited.isEmpty()) {
+                    List<com.pzhu.eduadmin.modules.lead.entity.LeadInfo> closedLeads = leadInfoMapper.selectList(
+                            new LambdaQueryWrapper<com.pzhu.eduadmin.modules.lead.entity.LeadInfo>()
+                                    .eq(com.pzhu.eduadmin.modules.lead.entity.LeadInfo::getStatus, 5)
+                                    .select(com.pzhu.eduadmin.modules.lead.entity.LeadInfo::getId));
+                    if (closedLeads != null) {
+                        for (com.pzhu.eduadmin.modules.lead.entity.LeadInfo lead : closedLeads) {
+                            if (closedBooked.contains(lead.getId())) booked++;
+                            if (closedVisited.contains(lead.getId())) visited++;
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+                // 试听表查询异常时退回原口径，不影响漏斗主查询
+            }
+        }
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("totalLeads", total);

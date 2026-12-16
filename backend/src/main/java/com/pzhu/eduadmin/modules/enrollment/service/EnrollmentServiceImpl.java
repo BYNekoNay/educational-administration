@@ -612,13 +612,11 @@ public class EnrollmentServiceImpl implements EnrollmentService {
             if (target.getStatus() != null && !Integer.valueOf(1).equals(target.getStatus())) {
                 throw new BusinessException(409, "目标班级已关闭，无法审核通过");
             }
-            Long active = classStudentMapper.selectCount(new LambdaQueryWrapper<ClassStudent>()
-                    .eq(ClassStudent::getClassId, enrollment.getClassId())
-                    .eq(ClassStudent::getStatus, 1));
+            long active = countOccupiedSeats(enrollment.getClassId(), enrollment.getStudentId());
             int max = Integer.valueOf(1).equals(target.getClassType()) ? 1
                     : (target.getMaxStudentCount() != null ? target.getMaxStudentCount() : 0);
-            if (max > 0 && active != null && active >= max) {
-                throw new BusinessException(409, "目标班级已满（容量" + max + "），请驳回或换班");
+            if (max > 0 && active >= max) {
+                throw new BusinessException(409, "目标班级已满（容量" + max + "，含待缴费留位），请驳回或换班");
             }
         }
         // CAS 原子更新：防止并发审核
