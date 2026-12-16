@@ -773,6 +773,7 @@ VALUES
   ('enrollment.hold_hours', '24', 'INT', 'BUSINESS', '报名审核通过后的留位时长（小时）', 1),
   ('enrollment.pending_expire_days', '7', 'INT', 'BUSINESS', '待审核报名超过多少天自动关闭并释放名额（0=不自动关闭）', 1),
   ('exam.backfill_allowed', 'false', 'BOOLEAN', 'BUSINESS', '是否允许对考试日期已过期的考级项目补录报名/成绩/发证（默认关闭）', 1),
+  ('exam.result_backfill_days', '90', 'INT', 'BUSINESS', '考级考试日期之后仍允许录分/发证的天数（0=只允许考试当天，超出仍需开启 exam.backfill_allowed）', 1),
   ('lesson_account.default_valid_years', '1', 'INT', 'BUSINESS', '新课时账户默认有效期（年）', 1),
   ('reminder.low_lesson_threshold', '3', 'DECIMAL', 'BUSINESS', '低课时预警阈值（节）', 1),
   ('reminder.expiry_warning_days', '7', 'INT', 'BUSINESS', '课时到期提醒提前天数（天）', 1),

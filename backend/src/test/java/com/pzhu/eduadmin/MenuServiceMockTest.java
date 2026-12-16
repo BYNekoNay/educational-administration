@@ -247,10 +247,43 @@ class MenuServiceMockTest {
         assertThat(String.valueOf(result.get("warning"))).contains("接口鉴权");
     }
 
+    /**
+     * INC-147：回收孤儿权限是绕过 updateRolePermissions 直接 DELETE role_permission 的，
+     * 若不通知角色服务失效缓存，JwtInterceptor 会在缓存命中期间继续放行已回收的接口。
+     */
+    @Test
+    @DisplayName("INC-147：回收孤儿权限后失效角色权限缓存")
+    void delete_reclaimedPermission_invalidatesRoleCache() {
+        Menu m = new Menu();
+        m.setId(7L);
+        m.setMenuName("排课模板");
+        m.setPermissionCode("menu:schedule-template");
+        when(menuMapper.selectById(7L)).thenReturn(m);
+        when(menuMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(Collections.emptyList());
+        when(menuMapper.deleteById(anyLong())).thenReturn(1);
+        // 权限表存在该码（第 1 次查询），已无其它菜单引用（第 2 次查询）
+        when(permissionMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(1L, 0L);
+        when(permissionMapper.selectRoleCodesByPermissionCode("menu:schedule-template"))
+                .thenReturn(List.of("EDU_ADMIN", "TEACHER"));
+
+        com.pzhu.eduadmin.modules.user.service.RoleService roleService =
+                mock(com.pzhu.eduadmin.modules.user.service.RoleService.class);
+        when(roleService.invalidatePermissions(any())).thenReturn(2);
+        org.springframework.test.util.ReflectionTestUtils.setField(menuService, "roleService", roleService);
+
+        java.util.Map<String, Object> result = menuService.delete(7L);
+
+        org.mockito.ArgumentCaptor<java.util.Collection<String>> captor =
+                org.mockito.ArgumentCaptor.forClass(java.util.Collection.class);
+        verify(roleService).invalidatePermissions(captor.capture());
+        assertThat(captor.getValue()).containsExactlyInAnyOrder("EDU_ADMIN", "TEACHER");
+        assertThat(result.get("revokedRoles")).isEqualTo(List.of("EDU_ADMIN", "TEACHER"));
+        assertThat(String.valueOf(result.get("warning"))).contains("已回收");
+    }
+
     @Test
     @DisplayName("创建菜单无权限码 — 跳过校验")
-    void create_NoPermissionCode() {
-        Menu m = new Menu();
+    void create_NoPermissionCode() {        Menu m = new Menu();
         m.setMenuName("无权限菜单");
         doAnswer(inv -> { inv.getArgument(0, Menu.class).setId(100L); return 1; })
                 .when(menuMapper).insert(any(Menu.class));

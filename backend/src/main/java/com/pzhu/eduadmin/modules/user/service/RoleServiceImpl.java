@@ -195,4 +195,27 @@ public class RoleServiceImpl implements RoleService {
         // 操作日志：修改角色权限
         operationLogService.log("权限管理", "修改角色" + roleCode + "权限，权限数量：" + permissionCodes.size());
     }
+
+    /**
+     * INC-147：与 {@link #updateRolePermissions} 共用同一套失效语义（清缓存 + bump token version），
+     * 供「删除菜单回收孤儿权限」等绕过本服务直接改 {@code role_permission} 的入口调用。
+     */
+    @Override
+    public int invalidatePermissions(java.util.Collection<String> roleCodes) {
+        if (roleCodes == null || roleCodes.isEmpty()) {
+            return 0;
+        }
+        int count = 0;
+        for (String roleCode : roleCodes) {
+            if (roleCode == null || roleCode.isBlank()) {
+                continue;
+            }
+            permissionCache.remove(roleCode);
+            userMapper.update(null, new LambdaUpdateWrapper<User>()
+                    .eq(User::getRoleCode, roleCode)
+                    .setSql("version = version + 1"));
+            count++;
+        }
+        return count;
+    }
 }

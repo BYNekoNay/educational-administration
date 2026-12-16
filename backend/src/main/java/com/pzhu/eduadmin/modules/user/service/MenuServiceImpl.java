@@ -24,6 +24,13 @@ public class MenuServiceImpl implements MenuService {
     private final PermissionMapper permissionMapper;
     private final OperationLogService operationLogService;
 
+    /**
+     * INC-147：回收角色授权后需要失效 {@code RoleServiceImpl} 的权限缓存，
+     * 这里用可选注入（既有单测以 {@code @InjectMocks} 构造本类，缺该 bean 时跳过失效）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private RoleService roleService;
+
     @Override
     public List<Menu> treeList() {
         // 一次查全表
@@ -148,18 +155,30 @@ public class MenuServiceImpl implements MenuService {
         // INC-132：回收「只被本次删除的菜单引用、且没有其它菜单在用」的权限行与其角色授权。
         // create 强制权限码必须先在 permission 表存在，delete 却只删 sys_menu ——
         // 于是每删一个菜单就留下一批孤儿码（V13 做过一次性清理，但代码缺陷原样保留，仍在持续堆积）。
-        List<String> revokedCodes = reclaimOrphanPermissions(touchedCodes);
+        Set<String> affectedRoles = new LinkedHashSet<>();
+        List<String> revokedCodes = reclaimOrphanPermissions(touchedCodes, affectedRoles);
+
+        // INC-147：role_permission 是在本类里直接 DELETE 的，绕过了 updateRolePermissions 的收口，
+        // 而 JwtInterceptor 读的是 RoleServiceImpl 的进程内权限缓存（无 TTL）。不显式失效就会出现
+        // 「菜单已删、权限码已回收，接口在缓存命中期间仍放行」的越权窗口，且 token version 不变，
+        // 旧 token 继续可用。这里复用角色权限页同一套失效语义（清缓存 + bump version）。
+        int invalidatedRoles = 0;
+        if (roleService != null && !affectedRoles.isEmpty()) {
+            invalidatedRoles = roleService.invalidatePermissions(affectedRoles);
+        }
 
         operationLogService.log("菜单管理", "删除菜单：" + menu.getMenuName()
                 + "（含子节点；回收孤儿权限码 " + revokedCodes.size() + " 个"
-                + (revokedCodes.isEmpty() ? "" : "：" + String.join(",", revokedCodes)) + "）");
-
+                + (revokedCodes.isEmpty() ? "" : "：" + String.join(",", revokedCodes))
+                + (affectedRoles.isEmpty() ? "" : "，失效角色 " + invalidatedRoles + " 个：" + String.join(",", affectedRoles))
+                + "）");
         // INC-133：把「删菜单 ≠ 收回接口权限」这一事实回传给前端展示。
         // 接口鉴权读的是 role_permission，与 sys_menu 完全解耦；本方法只回收「不再被任何菜单引用」的孤儿码，
         // 一个权限码若还被其它菜单挂着（或本来就没菜单挂），对应角色的后端接口依然全通。
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("menuName", menu.getMenuName());
         result.put("revokedPermissionCodes", revokedCodes);
+        result.put("revokedRoles", new ArrayList<>(affectedRoles));
         result.put("warning", revokedCodes.isEmpty()
                 ? "接口鉴权读的是角色权限表，删菜单只隐藏了入口；该权限码仍被其它菜单引用，对应角色的接口依然可调用，"
                         + "如需收权请到「角色权限」页取消勾选。"
@@ -172,7 +191,7 @@ public class MenuServiceImpl implements MenuService {
      * INC-132：回收孤儿权限。只处理本次删除后不再被任何菜单引用的码，
      * 且跳过目录型/接口型之外的共用码，避免误伤其它功能。
      */
-    private List<String> reclaimOrphanPermissions(Set<String> candidateCodes) {
+    private List<String> reclaimOrphanPermissions(Set<String> candidateCodes, Set<String> affectedRoles) {
         List<String> revoked = new ArrayList<>();
         if (candidateCodes == null || candidateCodes.isEmpty()) {
             return revoked;
@@ -190,15 +209,22 @@ public class MenuServiceImpl implements MenuService {
             }
             permissionMapper.delete(new LambdaQueryWrapper<Permission>()
                     .eq(Permission::getPermissionCode, code));
-            revokeRoleGrants(code);
+            revokeRoleGrants(code, affectedRoles);
             revoked.add(code);
         }
         return revoked;
     }
 
     /** 删除该权限码在各角色上的授权行（role_permission 无实体时按表名直删）。 */
-    private void revokeRoleGrants(String permissionCode) {
+    private void revokeRoleGrants(String permissionCode, Set<String> affectedRoles) {
         try {
+            // INC-147：删除前先记下受影响角色，供调用方统一失效鉴权缓存
+            if (affectedRoles != null) {
+                List<String> roles = permissionMapper.selectRoleCodesByPermissionCode(permissionCode);
+                if (roles != null) {
+                    roles.stream().filter(java.util.Objects::nonNull).forEach(affectedRoles::add);
+                }
+            }
             permissionMapper.deleteRolePermissionByCode(permissionCode);
         } catch (Exception e) {
             throw new BusinessException(500, "回收角色授权失败：" + e.getMessage());

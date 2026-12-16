@@ -5,6 +5,7 @@ import com.pzhu.eduadmin.modules.user.entity.Permission;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 @Mapper
 public interface PermissionMapper extends BaseMapper<Permission> {
@@ -16,4 +17,11 @@ public interface PermissionMapper extends BaseMapper<Permission> {
      */
     @Delete("DELETE FROM role_permission WHERE permission_code = #{permissionCode}")
     int deleteRolePermissionByCode(@Param("permissionCode") String permissionCode);
+
+    /**
+     * INC-147：删除授权行**之前**先取受影响角色，供回收后失效鉴权缓存使用
+     * （{@code RoleServiceImpl.getRolePermissions} 有进程内缓存，不收口就会出现越权窗口）。
+     */
+    @Select("SELECT DISTINCT role_code FROM role_permission WHERE permission_code = #{permissionCode}")
+    java.util.List<String> selectRoleCodesByPermissionCode(@Param("permissionCode") String permissionCode);
 }

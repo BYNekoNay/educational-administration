@@ -313,6 +313,83 @@ class ExamServiceMockTest {
         assertThat(result.getScore()).isEqualByComparingTo("85");
     }
 
+    /**
+     * INC-148：考试日期已过只应拦住「新报名」。机构真实流程是考完再录分/发证，
+     * 原实现把三类动作一起拦死，默认配置（backfill=false）下过期场次的成绩根本录不进去。
+     */
+    @Test
+    @DisplayName("INC-148：考后 5 天仍可录分")
+    void updateExamSignup_allowsScoreWithinResultWindow() {
+        ExamLevel level = new ExamLevel();
+        level.setId(3L);
+        level.setLevelName("钢琴三级");
+        level.setExamDate(java.time.LocalDate.now().minusDays(5));
+        when(examLevelMapper.selectById(3L)).thenReturn(level);
+        ExamSignup existing = new ExamSignup();
+        existing.setId(10L);
+        existing.setExamId(3L);
+        existing.setScore(new BigDecimal("88")); // 服务层返回的是重查库的结果
+        when(examSignupMapper.selectById(10L)).thenReturn(existing);
+        when(examSignupMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
+
+        ExamSignup patch = new ExamSignup();
+        patch.setId(10L);
+        patch.setScore(new BigDecimal("88"));
+
+        assertThat(examService.updateExamSignup(patch).getScore()).isEqualByComparingTo("88");
+    }
+
+    @Test
+    @DisplayName("INC-148：过期报名仍被拒绝（不受录分窗口影响）")
+    void createExamSignup_rejectsExpiredProjectEvenWithinResultWindow() {
+        ExamLevel level = new ExamLevel();
+        level.setId(3L);
+        level.setLevelName("钢琴三级");
+        level.setExamDate(java.time.LocalDate.now().minusDays(5));
+        when(examLevelMapper.selectById(3L)).thenReturn(level);
+
+        ExamSignup signup = new ExamSignup();
+        signup.setStudentId(1L);
+        signup.setExamId(3L);
+
+        assertThatThrownBy(() -> examService.createExamSignup(signup))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("报名");
+    }
+
+    @Test
+    @DisplayName("INC-148：超出录分窗口默认拒绝，开启补录开关后放行")
+    void updateExamSignup_beyondWindowRequiresBackfillSwitch() {
+        ExamLevel level = new ExamLevel();
+        level.setId(4L);
+        level.setLevelName("声乐五级");
+        level.setExamDate(java.time.LocalDate.now().minusDays(200));
+        when(examLevelMapper.selectById(4L)).thenReturn(level);
+        ExamSignup existing = new ExamSignup();
+        existing.setId(11L);
+        existing.setExamId(4L);
+        existing.setScore(new BigDecimal("70"));
+        when(examSignupMapper.selectById(11L)).thenReturn(existing);
+
+        ExamSignup patch = new ExamSignup();
+        patch.setId(11L);
+        patch.setScore(new BigDecimal("70"));
+
+        // 无 SysConfigService → 默认窗口 90 天，200 天前考试应被拒
+        assertThatThrownBy(() -> examService.updateExamSignup(patch))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("已超出录入成绩允许的时间范围");
+
+        com.pzhu.eduadmin.modules.system.service.SysConfigService sysConfigService =
+                mock(com.pzhu.eduadmin.modules.system.service.SysConfigService.class);
+        when(sysConfigService.getInt("exam.result_backfill_days", 90)).thenReturn(90);
+        when(sysConfigService.getBoolean("exam.backfill_allowed", false)).thenReturn(true);
+        org.springframework.test.util.ReflectionTestUtils.setField(examService, "sysConfigService", sysConfigService);
+        when(examSignupMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
+
+        assertThat(examService.updateExamSignup(patch).getScore()).isEqualByComparingTo("70");
+    }
+
     @Test
     @DisplayName("分页查询考级 — 按关键词搜索")
     void pageExamLevels_WithKeyword() {

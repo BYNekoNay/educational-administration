@@ -2,6 +2,7 @@ package com.pzhu.eduadmin;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.pzhu.eduadmin.common.BusinessException;
 import com.pzhu.eduadmin.common.IpUtil;
@@ -256,10 +257,43 @@ class RoleServiceMockTest {
         verify(rolePermissionMapper, times(2)).selectList(any(LambdaQueryWrapper.class));
     }
 
+    /**
+     * INC-147：菜单删除等入口绕过 updateRolePermissions 直接改 role_permission，
+     * 必须能显式失效缓存并递增 token version，否则鉴权拦截器在缓存命中期间继续放行。
+     */
+    @Test
+    @DisplayName("INC-147：invalidatePermissions 清缓存 + bump version")
+    void invalidatePermissions_evictsCacheAndBumpsVersion() {
+        RolePermission rp = new RolePermission();
+        rp.setRoleCode("EDU_ADMIN");
+        rp.setPermissionCode("menu:evaluation");
+        when(rolePermissionMapper.selectList(any(LambdaQueryWrapper.class)))
+                .thenReturn(List.of(rp))    // 第一次：写入缓存
+                .thenReturn(List.of());     // 失效后：库里已回收
+        when(userMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(3);
+
+        assertThat(roleService.getRolePermissions("EDU_ADMIN")).containsExactly("menu:evaluation");
+
+        int affected = roleService.invalidatePermissions(
+                java.util.Arrays.asList("EDU_ADMIN", " ", null));
+
+        assertThat(affected).isEqualTo(1);
+        assertThat(roleService.getRolePermissions("EDU_ADMIN")).isEmpty();
+        verify(rolePermissionMapper, times(2)).selectList(any(LambdaQueryWrapper.class));
+        verify(userMapper, times(1)).update(any(), any(LambdaUpdateWrapper.class));
+    }
+
+    @Test
+    @DisplayName("INC-147：空角色集合不触发任何库操作")
+    void invalidatePermissions_emptyNoop() {
+        assertThat(roleService.invalidatePermissions(java.util.Collections.emptyList())).isZero();
+        assertThat(roleService.invalidatePermissions(null)).isZero();
+        verify(userMapper, never()).update(any(), any(LambdaUpdateWrapper.class));
+    }
+
     @Test
     @DisplayName("更新角色权限 — 先清后建")
-    void updateRolePermissions_Success() {
-        // mock 角色存在性校验
+    void updateRolePermissions_Success() {        // mock 角色存在性校验
         when(roleMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(1L);
         // mock 权限码存在性校验（2个权限码）
         when(permissionMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(2L);

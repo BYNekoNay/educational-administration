@@ -1532,6 +1532,7 @@ VALUES
   ('reminder.lesson_ahead_max_minutes', '120', 'INT', 'BUSINESS', '上课提醒最远提前分钟数', 1),
   ('reminder.lesson_ahead_min_minutes', '30', 'INT', 'BUSINESS', '上课提醒最近提前分钟数', 1),
   ('notification.outbound_channel', 'SMS', 'STRING', 'BUSINESS', '通知外发通道：NONE/SMS/WECHAT（未配置真实凭据时以 [模拟] 标注）', 1),
+  ('exam.result_backfill_days', '90', 'INT', 'BUSINESS', '考级考试日期之后仍允许录分/发证的天数（0=只允许考试当天，超出仍需开启 exam.backfill_allowed）', 1),
   ('enrollment.contract_required', 'false', 'BOOLEAN', 'BUSINESS', '开启后未签署报名合同禁止排课与上课', 1);
 
 -- 40.2 风险跟进历史流水（学员 1/2/3 各一条，覆盖续费/观察/转班归因）

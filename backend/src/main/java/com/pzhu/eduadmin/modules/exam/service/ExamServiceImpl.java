@@ -43,6 +43,13 @@ public class ExamServiceImpl implements ExamService {
     static final String BACKFILL_KEY = "exam.backfill_allowed";
 
     /**
+     * INC-148：考后录分/发证窗口（天）。考试日期已过但仍在该窗口内时，
+     * 成绩与证书类操作默认放行；超出窗口才需要 {@link #BACKFILL_KEY} 开关。
+     */
+    static final String RESULT_WINDOW_KEY = "exam.result_backfill_days";
+    static final int DEFAULT_RESULT_WINDOW_DAYS = 90;
+
+    /**
      * INC-80：校验考级项目的考试日期是否仍开放操作。
      *
      * <p>默认拒绝三类越界动作：考试日期已过去的报名、录分、发证。
@@ -53,9 +60,27 @@ public class ExamServiceImpl implements ExamService {
      */
     private void assertExamDateOpen(ExamLevel level, String action) {
         if (level == null || level.getExamDate() == null) {
+            return;
+        }
+        assertExamDateOpen(level, action, level.getExamDate());
+    }
+
+    /**
+     * INC-148：按动作分口径 —— 报名严格到考试当天，成绩/证书给一个考后录分窗口。
+     *
+     * <p>原实现把「考试日期已过」同时压在报名、录分、发证上，而 {@code exam.backfill_allowed}
+     * 是全局开关：一旦为了让晚到的成绩能录而打开它，过期项目的<b>报名</b>也一并放行，
+     * 两个诉求互相牵制。更致命的是现实流程就是「考完再录分/发证」，只要当天没录完，
+     * 第二天起录分/发证就被 409 拦死（线上种子考试日期普遍早于当天），默认配置下
+     * 成绩与证书根本录不进去。这里拆开：过期只拦新报名，录分/发证在考后窗口内默认放行。</p>
+     *
+     * @param effectiveDeadline 该动作允许的最晚操作日期（含当日）；超过它才走补录开关
+     */
+    private void assertExamDateOpen(ExamLevel level, String action, java.time.LocalDate effectiveDeadline) {
+        if (level == null || effectiveDeadline == null) {
             return; // 未填考试日期的项目视为长期有效，不做臆测拦截
         }
-        if (!level.getExamDate().isBefore(java.time.LocalDate.now())) {
+        if (!java.time.LocalDate.now().isAfter(effectiveDeadline)) {
             return;
         }
         boolean backfill = sysConfigService != null
@@ -70,8 +95,25 @@ public class ExamServiceImpl implements ExamService {
             return;
         }
         throw new BusinessException(409, "该考级项目的考试日期为 " + level.getExamDate()
-                + "，已过期，不能" + action + "。确需补录历史场次，请到「系统参数」开启 "
+                + "，已超出" + action + "允许的时间范围（最晚 " + effectiveDeadline
+                + "），不能" + action + "。确需补录历史场次，请到「系统参数」开启 "
                 + BACKFILL_KEY + " 后再操作");
+    }
+
+    /** INC-148：报名口径——考试日期一过即拒绝（除非开补录开关）。 */
+    private void assertSignupOpen(ExamLevel level) {
+        assertExamDateOpen(level, "报名");
+    }
+
+    /** INC-148：成绩/证书口径——考后 {@link #RESULT_WINDOW_KEY} 天内默认放行。 */
+    private void assertResultOpen(ExamLevel level, String action) {
+        if (level == null || level.getExamDate() == null) {
+            return;
+        }
+        int windowDays = sysConfigService == null
+                ? DEFAULT_RESULT_WINDOW_DAYS
+                : Math.max(0, sysConfigService.getInt(RESULT_WINDOW_KEY, DEFAULT_RESULT_WINDOW_DAYS));
+        assertExamDateOpen(level, action, level.getExamDate().plusDays(windowDays));
     }
 
     private static final Map<String, SFunction<ExamLevel, ?>> LEVEL_SORT_MAP = Map.of(
@@ -199,7 +241,7 @@ public class ExamServiceImpl implements ExamService {
         // INC-80：项目考试日期已经过去的，默认不能再报名。
         // 此前完全不校验 exam_date，可以给一场三个月前就结束的考级新建报名，
         // 随后录分、发证，家长端出现「未来才考、却已拿到证书」的记录，年度考级统计也被一起带偏。
-        assertExamDateOpen(examLevelMapper.selectById(signup.getExamId()), "报名");
+        assertSignupOpen(examLevelMapper.selectById(signup.getExamId()));
         Student student = studentMapper.selectById(signup.getStudentId());
         if (student == null) {
             throw new BusinessException(404, "学员不存在");
@@ -256,7 +298,7 @@ public class ExamServiceImpl implements ExamService {
         }
         // INC-80：录分（含标记已考试）同样受考试日期约束——过期项目默认不能继续写入结果
         if (signup.getScore() != null || Integer.valueOf(2).equals(signup.getStatus())) {
-            assertExamDateOpen(examLevelMapper.selectById(existing.getExamId()), "录入成绩");
+            assertResultOpen(examLevelMapper.selectById(existing.getExamId()), "录入成绩");
         }
         // 剥离服务端控制的审计字段，防止客户端覆盖报名时间
         signup.setCreateTime(null);
@@ -427,7 +469,7 @@ public class ExamServiceImpl implements ExamService {
             throw new BusinessException(409, "该报名尚未录入考试成绩，不能发证（请先在报名列表录入成绩）");
         }
         // INC-80：发证也必须落在考试日期尚未过期的项目上（补录开关打开时放行并留痕）
-        assertExamDateOpen(examLevelMapper.selectById(existing.getExamId()), "颁发证书");
+        assertResultOpen(examLevelMapper.selectById(existing.getExamId()), "颁发证书");
         LambdaUpdateWrapper<ExamSignup> wrapper = new LambdaUpdateWrapper<ExamSignup>()
                 .eq(ExamSignup::getId, signupId)
                 .eq(ExamSignup::getStatus, current)
