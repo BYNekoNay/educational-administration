@@ -60,7 +60,7 @@ class NewFeaturesIntegrationTest extends IntegrationTestSupport {
     // ==================== 1. 电子合同签署 + PDF ====================
 
     @Test
-    @DisplayName("家长签署合同：记录签署人/时间/IP/版本，生成归档 PDF，重复签署幂等")
+    @DisplayName("家长签署合同：记录签署人/时间/IP，版本号不采信上报，生成归档 PDF，重复签署幂等")
     void signContract_generatesPdfAndIsIdempotent() throws Exception {
         Long parentUserId = givenParentUser("sign-parent");
         Long studentId = givenStudent("合同学员", "13800001111");
@@ -89,7 +89,12 @@ class NewFeaturesIntegrationTest extends IntegrationTestSupport {
         assertThat(signed.getSignerId()).isEqualTo(parentUserId);
         assertThat(signed.getSignerName()).isEqualTo("张家长");
         assertThat(signed.getSignIp()).isEqualTo("203.0.113.9");
-        assertThat(signed.getContractVersion()).isEqualTo("v2.0");
+        // INC-110 口径变更：版本号不再采信家长上报。
+        // 原实现直接把 request.contractVersion 落库，家长（或被劫持的移动端）可以传任意字符串，
+        // 事后无法证明他签的是哪一版模板，合同证据链形同虚设。
+        // 现在版本只取「教务创建合同时写入的版本」，缺失才回落到系统参数 contract.version。
+        // 本用例故意上报 v2.0（合同实际是 v1.0），断言落库仍为 v1.0 —— 即上报被忽略。
+        assertThat(signed.getContractVersion()).isEqualTo("v1.0");
         assertThat(signed.getSignedTime()).isNotNull();
         assertThat(signed.getSignedPdfUrl()).startsWith("/api/files/").endsWith(".pdf");
 

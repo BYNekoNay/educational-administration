@@ -381,6 +381,36 @@ class ReversalActionsIntegrationTest extends IntegrationTestSupport {
     }
 
     @Test
+    @DisplayName("A9 撤销发证：带真实证书文件 + 长原因仍可撤销（operation_log.operation ≤ 100）")
+    void revokeCertificateWithFileUrlAndLongReasonSucceeds() {
+        Long studentId = givenStudent("证书文件学员");
+        ExamSignup signup = new ExamSignup();
+        signup.setExamId(1L);
+        signup.setStudentId(studentId);
+        signup.setStatus(3);
+        signup.setCertificateNo("CERT-2026-FILE-001");
+        signup.setCertificateFileUrl("/api/files/54d8121319a74612b7d6aa642c0db9a3.pdf");
+        signup.setCertificateStatus(1);
+        signup.setCertificateIssuedAt(LocalDateTime.now());
+        examSignupMapper.insert(signup);
+
+        loginAs("EDU_ADMIN");
+        // 控制器允许原因最长 200 字；operation_log.operation 只有 VARCHAR(100)，
+        // 原实现拼上文件地址后必超长 → Data too long → 撤销事务整体回滚（V41 线上实测）
+        String longReason = "证书信息有误，需要重新制作并换发新证，".repeat(6);
+        ExamSignup revoked = examService.revokeCertificate(signup.getId(), longReason);
+
+        assertThat(revoked.getCertificateStatus()).isEqualTo(2);
+        assertThat(revoked.getCertificateFileUrl()).isNull();
+        assertThat(auditCount("撤销发证")).isEqualTo(1);
+        String operation = jdbcTemplate.queryForObject(
+                "SELECT operation FROM operation_log WHERE operation LIKE '%撤销发证%' ORDER BY id DESC LIMIT 1",
+                String.class);
+        assertThat(operation).isNotNull();
+        assertThat(operation.length()).isLessThanOrEqualTo(100);
+    }
+
+    @Test
     @DisplayName("A9 非法状态：未发证记录不可撤销")
     void revokeCertificateRejectsNotIssued() {
         Long studentId = givenStudent("未发证学员");

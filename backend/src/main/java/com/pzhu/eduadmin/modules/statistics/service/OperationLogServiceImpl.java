@@ -47,12 +47,29 @@ public class OperationLogServiceImpl implements OperationLogService {
         record.setOperatorId(operatorId != null ? operatorId : 0L);
         record.setOperatorName(truncate(resolveOperatorName(operatorId, operatorName), 64));
         record.setModule(module);
-        record.setOperation(operation);
+        record.setOperation(fitOperation(operation));
         record.setTargetType(truncate(targetType, 30));
         record.setTargetId(targetId);
         record.setHitCount(1);
         record.setIp(IpUtil.getCurrentIp());
         operationLogMapper.insert(record);
+    }
+
+    /** operation_log.operation 为 VARCHAR(100)；超长会在 MySQL 严格模式抛 Data too long， */
+    private static final int OPERATION_MAX_LEN = 100;
+
+    /**
+     * 线上验证（V41）发现：多个 logStrict 调用点把用户输入的 reason（最长 200 字）
+     * 或文件地址拼进 operation，超过 100 字符即抛 Data too long → 被全局异常处理器
+     * 转成 400，且 logStrict 所在业务事务整体回滚（撤销/作废根本落不了库）。
+     * 审计事件本身比尾部细节更重要，统一截断保留前半段（module/动作/对象 id 都在前面）。
+     */
+    private String fitOperation(String operation) {
+        if (operation == null) return null;
+        if (operation.length() <= OPERATION_MAX_LEN) return operation;
+        int[] cp = operation.codePoints().toArray();
+        if (cp.length <= OPERATION_MAX_LEN) return operation;
+        return new String(cp, 0, OPERATION_MAX_LEN - 1) + "…";
     }
 
     private void write(Long operatorId, String operatorName, String module, String operation,
@@ -62,7 +79,7 @@ public class OperationLogServiceImpl implements OperationLogService {
             record.setOperatorId(operatorId != null ? operatorId : 0L);
             record.setOperatorName(truncate(operatorName, 64));
             record.setModule(module);
-            record.setOperation(operation);
+            record.setOperation(fitOperation(operation));
             record.setTargetType(truncate(targetType, 30));
             record.setTargetId(targetId);
             record.setHitCount(1);
