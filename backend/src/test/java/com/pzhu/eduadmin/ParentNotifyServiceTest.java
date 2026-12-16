@@ -40,6 +40,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -114,12 +115,14 @@ class ParentNotifyServiceTest {
 
         service.notifyAttendance(a);
 
+        // INC-104：去重键在 lesson/student/status 之后追加「本次扣减 + 剩余课时 + 打卡时间」，
+        // 保证同一课次「改判→改回」的第二次扣减不会再被 sendOnce 吞掉
         verify(notificationService, times(2)).sendOnce(anyLong(), any(Notification.class),
-                contains("ATTEND:1:5:1:"));
+                contains("ATTEND:1:5:1:1:"));
         verify(notificationService).sendOnce(eq(7L), any(Notification.class),
-                eq("ATTEND:1:5:1:7"));
+                startsWith("ATTEND:1:5:1:1:"));
         verify(notificationService).sendOnce(eq(9L), any(Notification.class),
-                eq("ATTEND:1:5:1:9"));
+                startsWith("ATTEND:1:5:1:1:"));
     }
 
     @Test
@@ -284,10 +287,11 @@ class ParentNotifyServiceTest {
 
         service.notifyExamCertIssued(signup);
 
+        // INC-141：去重键加入发证批次（无发证时间时退回证书编号），换证/撤销后重发不再被吞
         verify(notificationService, times(2)).sendOnce(anyLong(), any(Notification.class),
-                contains("EXAM_CERT:202:"));
+                contains("EXAM_CERT:202:MZ2026-YJ-001:"));
         verify(notificationService).sendOnce(eq(9L), any(Notification.class),
-                eq("EXAM_CERT:202:9"));
+                eq("EXAM_CERT:202:MZ2026-YJ-001:9"));
     }
 
     @Test
@@ -301,10 +305,12 @@ class ParentNotifyServiceTest {
 
         service.notifyExamCertIssued(signup);
 
+        // INC-143：未携带证书文件时不得再承诺「可查看或下载」，改为「电子文件待上传」
         verify(notificationService).sendOnce(eq(9L), argThat(n ->
-                n.getContent().contains("「钢琴考级」证书已颁发")
-                        && !n.getContent().contains("考级考级")),
-                eq("EXAM_CERT:203:9"));
+                        n.getContent().contains("「钢琴考级」证书已颁发")
+                                && !n.getContent().contains("考级考级")
+                                && n.getContent().contains("电子文件待机构上传")),
+                eq("EXAM_CERT:203:MZ2026-YJ-002:9"));
     }
 
     // ==================== 退费审核 ====================

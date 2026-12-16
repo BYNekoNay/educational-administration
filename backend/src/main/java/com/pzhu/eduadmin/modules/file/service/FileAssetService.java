@@ -24,6 +24,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -74,8 +75,12 @@ public class FileAssetService {
         if (ownerUserId == null || quotaPerUserBytes <= 0) {
             return;
         }
+        // INC-111：FileAsset 未配 @TableLogic，selectList 不会自动过滤 is_deleted，
+        // 所以必须显式只统计未释放的登记行。否则业务对象删除、归属已释放的文件
+        // 仍然永久占用配额，家长反复上传作业后被「空间不足」卡死，而磁盘上其实全是孤儿。
         java.util.List<FileAsset> assets = fileAssetMapper.selectList(new LambdaQueryWrapper<FileAsset>()
                 .eq(FileAsset::getOwnerUserId, ownerUserId)
+                .and(w -> w.ne(FileAsset::getIsDeleted, 1).or().isNull(FileAsset::getIsDeleted))
                 .select(FileAsset::getFileSize));
         long used = assets.stream().map(FileAsset::getFileSize)
                 .filter(Objects::nonNull).mapToLong(Long::longValue).sum();
@@ -125,12 +130,79 @@ public class FileAssetService {
                 .set(FileAsset::getBizId, bizId));
     }
 
-    public FileAsset findByStoredName(String storedName) {
-        if (storedName == null || storedName.isBlank()) {
+    /**
+     * 解绑业务归属（INC-102）：业务记录换附件或删除后，把旧文件从该业务上摘下来。
+     *
+     * <p>不解绑的话，旧附件永远记着 {@code biz_type/biz_id}：文件鉴权仍按「该作业的家长可读」放行，
+     * 布置人已换掉的新附件却因未 bind 而无归属（家长读不到），同时存储清理也永远回收不了旧文件。</p>
+     *
+     * <p>只清除指向 {@code (bizType, bizId)} 的归属，避免误摘同一文件挂到其他业务上的关系。</p>
+     */
+    public void unbind(String fileUrl, String bizType, Long bizId) {
+        String storedName = storedNameOf(fileUrl);
+        if (storedName == null || bizType == null || bizId == null) {
+            return;
+        }
+        FileAsset asset = findByStoredName(storedName);
+        if (asset == null) {
+            return;
+        }
+        if (!bizType.equals(asset.getBizType()) || !bizId.equals(asset.getBizId())) {
+            return;
+        }
+        fileAssetMapper.update(null, new LambdaUpdateWrapper<FileAsset>()
+                .eq(FileAsset::getId, asset.getId())
+                .eq(FileAsset::getBizType, bizType)
+                .eq(FileAsset::getBizId, bizId)
+                .set(FileAsset::getBizType, null)
+                .set(FileAsset::getBizId, null));
+    }
+
+    /**
+     * INC-111：业务对象消失时整体释放它名下的文件归属（删除学员/删除课程/退班/撤销证书等）。
+     *
+     * <p>{@code unbind(fileUrl,...)} 需要调用方手里还留着旧 URL；业务记录被删掉后往往再也查不到，
+     * 所以这里按 {@code (bizType, bizId)} 批量摘归属。</p>
+     *
+     * <p>配额本身不需要单独扣减：{@link #assertQuota} 是实时 {@code SUM(file_asset.file_size)} 算出来的，
+     * 因此这里对登记行做软删（{@code is_deleted=1}）即可自然把额度还给上传者；
+     * 保留行本身（而不是物理删）是为了让存储清理任务还能按 {@code stored_name} 找到磁盘文件。</p>
+     *
+     * @return 释放的登记行数
+     */
+    public int releaseBiz(String bizType, Long bizId) {
+        if (bizType == null || bizId == null) {
+            return 0;
+        }
+        List<FileAsset> assets = fileAssetMapper.selectList(new LambdaQueryWrapper<FileAsset>()
+                .eq(FileAsset::getBizType, bizType)
+                .eq(FileAsset::getBizId, bizId));
+        if (assets == null || assets.isEmpty()) {
+            return 0;
+        }
+        for (FileAsset asset : assets) {
+            // 摘掉业务归属并软删登记行：归属没了意味着没有任何业务还能授权别人读它，
+            // 软删后 assertQuota 的实时求和自动把额度还给上传者。
+            fileAssetMapper.update(null, new LambdaUpdateWrapper<FileAsset>()
+                    .eq(FileAsset::getId, asset.getId())
+                    .eq(FileAsset::getBizType, bizType)
+                    .eq(FileAsset::getBizId, bizId)
+                    .set(FileAsset::getBizType, null)
+                    .set(FileAsset::getBizId, null)
+                    .set(FileAsset::getIsDeleted, 1));
+        }
+        return assets.size();
+    }
+
+    public FileAsset findByStoredName(String storedName) {        if (storedName == null || storedName.isBlank()) {
             return null;
         }
+        // INC-111：已释放归属（is_deleted=1）的登记行不再参与鉴权——
+        // 业务对象都没了，任何角色都不应还能通过这条归属关系读到文件；
+        // 管理端仍可按 register 的兜底逻辑（查不到记录 → 仅管理员放行）访问历史文件。
         return fileAssetMapper.selectOne(new LambdaQueryWrapper<FileAsset>()
                 .eq(FileAsset::getStoredName, storedName)
+                .and(w -> w.ne(FileAsset::getIsDeleted, 1).or().isNull(FileAsset::getIsDeleted))
                 .last("LIMIT 1"));
     }
 

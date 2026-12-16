@@ -36,7 +36,10 @@
             <el-form-item label="考级名称" prop="name"><el-input v-model="levelForm.name" /></el-form-item>
             <el-form-item label="级别" prop="levelName"><el-input v-model="levelForm.levelName" /></el-form-item>
             <el-form-item label="考试日期"><el-date-picker v-model="levelForm.examDate" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
-            <!-- 本期考级不收费，费用字段隐藏 -->
+            <!-- INC-142：本期考级不收费，费用字段不在界面展示/编辑。
+                 注意 exam_level.fee 是「仅登记参考」字段：系统不会据它生成应收、不进财务报表，
+                 也不参与欠费计算。将来若要真收费，必须另接财务模块（应收/缴费/退费），
+                 不能只把这个输入框放出来，否则会出现「收了钱但系统账上没有」的漏单。 -->
           </el-form>
           <template #footer>
             <el-button @click="levelVisible = false">取消</el-button>
@@ -186,6 +189,24 @@
           <template #footer>
             <el-button @click="scoreDialogVisible = false">取消</el-button>
             <el-button type="primary" :loading="batchScoring" @click="submitBatchScore">提交成绩</el-button>
+          </template>
+        </el-dialog>
+
+        <!-- INC-143：批量发证可选传入统一的证书电子文件。
+             不传文件时后端只生成编号，家长通知会写明「电子文件待上传」，不再承诺可下载 -->
+        <el-dialog v-model="batchCertVisible" title="批量发证" width="480px">
+          <el-alert type="info" :closable="false" show-icon style="margin-bottom: 12px"
+                    :title="`已选中 ${batchCertIds.length} 条「已考试」的报名记录，证书编号将自动生成`" />
+          <el-form label-width="90px">
+            <el-form-item label="证书文件">
+              <UploadFile v-model="batchCertFiles" action="/files/upload"
+                          accept=".jpg,.jpeg,.png,.pdf" :limit="1"
+                          tip="可选。填写后所有证书共用同一个电子文件；留空则稍后逐条补传" />
+            </el-form-item>
+          </el-form>
+          <template #footer>
+            <el-button @click="batchCertVisible = false">取消</el-button>
+            <el-button type="warning" :loading="batchCertIssuing" @click="submitBatchCertificate">确认发证</el-button>
           </template>
         </el-dialog>
 
@@ -375,23 +396,30 @@ async function submitBatchScore() {
   } catch (e) { showError(e, '批量录成绩失败') } finally { batchScoring.value = false }
 }
 
-async function handleBatchCertificate() {
+/** INC-143：批量发证改为弹窗，可附带统一的证书电子文件（留空=只发编号，通知文案自动降级） */
+const batchCertVisible = ref(false)
+const batchCertIds = ref<number[]>([])
+const batchCertFiles = ref<string[]>([])
+
+function handleBatchCertificate() {
   const rows = selectedSignups.value.filter(r => r.status === 2 && r.id != null)
   const ids = rows.map(r => r.id as number)
   if (!ids.length) { ElMessage.warning('请勾选状态为「已考试」的报名记录'); return }
   if (ids.length < selectedSignups.value.length) {
     ElMessage.info(`已忽略 ${selectedSignups.value.length - ids.length} 条状态不符记录`)
   }
-  try {
-    await ElMessageBox.confirm(
-      `确认为 ${ids.length} 条考级报名批量颁发证书？发证后将通知家长。`,
-      '批量发证',
-      { confirmButtonText: '确认发证', cancelButtonText: '取消', type: 'warning' }
-    )
-  } catch { return /* canceled */ }
+  batchCertIds.value = ids
+  batchCertFiles.value = []
+  batchCertVisible.value = true
+}
+
+async function submitBatchCertificate() {
+  const ids = batchCertIds.value
+  if (!ids.length) { batchCertVisible.value = false; return }
   batchCertIssuing.value = true
   try {
-    const res = await examApi.batchCertificate(ids)
+    const res = await examApi.batchCertificate(ids, batchCertFiles.value[0] || null)
+    batchCertVisible.value = false
     batchResultTitle.value = '批量发证结果'
     batchResult.value = res.data || null
     batchResultVisible.value = true

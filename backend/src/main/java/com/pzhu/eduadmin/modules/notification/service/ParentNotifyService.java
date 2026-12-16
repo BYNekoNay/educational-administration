@@ -71,6 +71,19 @@ public class ParentNotifyService {
     /** A4：排课调整通知需要教室名（构造顺序追加在末尾，兼容既有手工构造的单测）。 */
     private final ClassroomMapper classroomMapper;
 
+    /**
+     * INC-116：排课变更需要把「约到这节课的试听家庭」也算进收件人。
+     *
+     * <p>试听预约通过 {@code trial_booking.schedule_id} 绑到具体课次上，但调课/取消/代课三类变更
+     * 通知原来只发给班级在读学员的家长——试听家庭压根不在 {@code class_student} 里。
+     * 结果课次被调走或取消后，正式学员收到了通知，专门跑来试听的家庭却按老时间到校，
+     * 是转化率最高的一批客户最差的体验。</p>
+     *
+     * <p>可选注入：单测里不装配该 mapper 时自动退化为「仅班级家长」，不影响既有断言。</p>
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.lead.mapper.TrialBookingMapper trialBookingMapper;
+
     // ==================== 1. 考勤提交（扣课时） ====================
 
     /**
@@ -100,16 +113,63 @@ public class ParentNotifyService {
             BigDecimal deduct = attendance.getDeductLessons() != null
                     ? attendance.getDeductLessons() : BigDecimal.ZERO;
             String studentName = nameResolver.getStudentName(attendance.getStudentId());
+            String remainingText = remainingLessonsText(attendance.getStudentId(), courseId);
             String content = "学员「" + studentName + "」在课程「" + courseName + "」的考勤已记录为「"
                     + statusText + "」，本次扣减 " + plain(deduct) + " 课时，"
-                    + "剩余 " + remainingLessonsText(attendance.getStudentId(), courseId) + "。";
+                    + "剩余 " + remainingText + "。";
+            // INC-104：去重键必须带上「本次扣减 + 当前余额 + 打卡时间」这类会变动的维度。
+            // 原键只有 lessonId+studentId+status：同一次考勤被改判后又改回同一状态时，
+            // 通知被 sendOnce 静默吞掉——家长看不到「已经又扣了一次」的最新余额，
+            // 而扣减本身是真实发生的（回冲再扣）。
             notifyParents(boundParentIds(attendance.getStudentId()), "ATTENDANCE_NOTICE",
                     "考勤与课时提醒", content, attendance.getId(),
                     "ATTEND:" + attendance.getLessonId() + ":" + attendance.getStudentId()
-                            + ":" + attendance.getStatus() + ":");
+                            + ":" + attendance.getStatus() + ":" + plain(deduct)
+                            + ":" + remainingText + ":"
+                            + (attendance.getCheckTime() != null ? attendance.getCheckTime() : "NA") + ":");
         } catch (Exception e) {
             log.warn("考勤站内通知发送失败, attendanceId={}, lessonId={}, studentId={}",
                     attendance.getId(), attendance.getLessonId(), attendance.getStudentId(), e);
+        }
+    }
+
+    /**
+     * INC-104：到课/迟到被改判为请假或缺勤、或课次回冲作废时，向家长发送「课时已返还」通知。
+     *
+     * <p>此前只有「扣课时」方向有通知，返还方向完全静默：家长看到扣了 2 课时，
+     * 教师改判缺勤后课时退回，家长端却仍以为已经消耗，续费判断被系统性提前。</p>
+     *
+     * @param reasonText 返还原因文案（如「考勤改判为缺勤」「调课，原考勤作废」）
+     */
+    public void notifyAttendanceRefunded(Long studentId, Long lessonId, Long attendanceId,
+                                         BigDecimal refundedLessons, String reasonText) {
+        if (studentId == null || lessonId == null) {
+            return;
+        }
+        if (refundedLessons == null || refundedLessons.compareTo(BigDecimal.ZERO) <= 0) {
+            return; // 原本就没扣课时（如请假改缺勤），无返还事实
+        }
+        try {
+            List<ScheduleLesson> lessons = scheduleLessonMapper
+                    .selectByIdsIncludeDeleted(Collections.singleton(lessonId));
+            if (lessons.isEmpty()) {
+                return;
+            }
+            ScheduleLesson lesson = lessons.get(0);
+            Long courseId = classGroupMapper.selectCourseIdByIdIncludeDeleted(lesson.getClassId());
+            String courseName = courseId != null ? nameResolver.getCourseName(courseId) : "未知课程";
+            String studentName = nameResolver.getStudentName(studentId);
+            String remainingText = remainingLessonsText(studentId, courseId);
+            String content = "学员「" + studentName + "」在课程「" + courseName + "」的考勤已变更（"
+                    + (reasonText == null || reasonText.isBlank() ? "考勤改判" : reasonText) + "），"
+                    + "本次返还 " + plain(refundedLessons) + " 课时，当前剩余 " + remainingText + "。";
+            notifyParents(boundParentIds(studentId), "ATTENDANCE_NOTICE",
+                    "课时已返还", content, attendanceId != null ? attendanceId : lessonId,
+                    "ATTEND_REFUND:" + lessonId + ":" + studentId + ":" + plain(refundedLessons)
+                            + ":" + remainingText + ":"
+                            + java.time.LocalDateTime.now().withNano(0) + ":");
+        } catch (Exception e) {
+            log.warn("课时返还通知发送失败, studentId={}, lessonId={}", studentId, lessonId, e);
         }
     }
 
@@ -314,12 +374,58 @@ public class ParentNotifyService {
             if (signup.getCertificateNo() != null && !signup.getCertificateNo().isBlank()) {
                 content.append("，证书编号：").append(signup.getCertificateNo());
             }
-            content.append("，可在「考级与证书」中查看或下载电子证书。");
+            // INC-143：批量发证默认只生成证书编号、不带电子文件，而家长端下载接口按
+            // 「certificateFileUrl 非空」判定，无文件时必然 404。文案必须与真实交付形态一致，
+            // 否则家长收到「可下载」的通知点进去却是报错。
+            boolean hasFile = signup.getCertificateFileUrl() != null
+                    && !signup.getCertificateFileUrl().isBlank();
+            if (hasFile) {
+                content.append("，可在「考级与证书」中查看或下载电子证书。");
+            } else {
+                content.append("，证书编号已生成，电子文件待机构上传，"
+                        + "上传后即可在「考级与证书」中查看下载。");
+            }
+            // INC-141：去重键必须带上发证批次（发证时间，缺省退回证书编号），
+            // 原键只有 signupId，撤销后重新发证 / 换证补发都命中同一条 dedupe，
+            // 家长永远只收到第一次的通知，第二次发证静默无感。
             notifyParents(boundParentIds(signup.getStudentId()), "EXAM_CERT",
                     "考级证书颁发通知", content.toString(), signup.getId(),
-                    "EXAM_CERT:" + signup.getId() + ":");
+                    "EXAM_CERT:" + signup.getId() + ":" + certIssueStamp(signup) + ":");
         } catch (Exception e) {
             log.warn("考级发证通知发送失败, signupId={}", signup == null ? null : signup.getId(), e);
+        }
+    }
+
+    /** INC-141：发证批次标识。 */
+    private String certIssueStamp(ExamSignup signup) {
+        if (signup.getCertificateIssuedAt() != null) {
+            return signup.getCertificateIssuedAt().toString();
+        }
+        return signup.getCertificateNo() != null && !signup.getCertificateNo().isBlank()
+                ? signup.getCertificateNo() : "NA";
+    }
+
+    /**
+     * INC-140：撤销发证后通知家长。证书文件已被清空、家长端下载返回 410，
+     * 必须让家长知道手上那张电子证书已不再有效，而不是自己发现下载不了。
+     */
+    public void notifyExamCertRevoked(ExamSignup signup, String reason) {
+        if (signup == null || signup.getId() == null || signup.getStudentId() == null) {
+            return;
+        }
+        try {
+            String studentName = nameResolver.getStudentName(signup.getStudentId());
+            String examName = signup.getExamName() != null ? signup.getExamName() : "考级项目";
+            String content = "学员「" + studentName + "」的「" + examName + "」电子证书已被撤销"
+                    + (signup.getCertificateNo() != null && !signup.getCertificateNo().isBlank()
+                        ? "（编号 " + signup.getCertificateNo() + "）" : "")
+                    + "，不再有效，" + (reason != null && !reason.isBlank() ? "原因：" + reason.trim() + "。" : "")
+                    + "如有异议请联系教务。";
+            notifyParents(boundParentIds(signup.getStudentId()), "EXAM_CERT",
+                    "考级证书已撤销", content, signup.getId(),
+                    "EXAM_CERT_REVOKE:" + signup.getId() + ":" + certIssueStamp(signup) + ":");
+        } catch (Exception e) {
+            log.warn("考级撤证通知发送失败, signupId={}", signup.getId(), e);
         }
     }
 
@@ -592,6 +698,61 @@ public class ParentNotifyService {
         }
     }
 
+    /** 成长报告周期文案（月度/自定义区间）。 */
+    private String growthPeriodText(StudentGrowthReport report) {
+        if (Integer.valueOf(2).equals(report.getPeriodType())) {
+            return report.getPeriodStart() + " 至 " + report.getPeriodEnd();
+        }
+        if (report.getPeriodStart() != null) {
+            return report.getPeriodStart().getYear() + "年"
+                    + report.getPeriodStart().getMonthValue() + "月";
+        }
+        return "本周期";
+    }
+
+    /**
+     * INC-135：成长报告被撤回发布时通知家长。
+     * 撤回必须是显式动作（见 GrowthReportServiceImpl#revokePublish），
+     * 家长看到提示后知道报告暂时不可查，而不是页面静默变空。
+     */
+    public void notifyGrowthReportRevoked(StudentGrowthReport report, String reason) {
+        if (report == null || report.getId() == null || report.getStudentId() == null) {
+            return;
+        }
+        try {
+            int version = report.getVersion() != null ? report.getVersion() : 1;
+            String content = "学员「" + nameResolver.getStudentName(report.getStudentId()) + "」的 "
+                    + growthPeriodText(report) + " 成长报告已被教务撤回，暂时无法查看"
+                    + (reason != null && !reason.isBlank() ? "（原因：" + reason.trim() + "）" : "")
+                    + "，修订后会重新发布。";
+            notifyParents(boundParentIds(report.getStudentId()), "GROWTH_REPORT",
+                    "成长报告已撤回", content, report.getId(),
+                    "GROWTH_REPORT_REVOKE:" + report.getId() + ":V" + version + ":");
+        } catch (Exception e) {
+            log.warn("成长报告撤回通知发送失败, reportId={}", report.getId(), e);
+        }
+    }
+
+    /**
+     * INC-136：已发布报告的教师总评被修订后通知家长「内容已更新」。
+     * dedupeKey 含 version，同版本重复保存不重复打扰。
+     */
+    public void notifyGrowthReportUpdated(StudentGrowthReport report) {
+        if (report == null || report.getId() == null || report.getStudentId() == null) {
+            return;
+        }
+        try {
+            int version = report.getVersion() != null ? report.getVersion() : 1;
+            String content = "学员「" + nameResolver.getStudentName(report.getStudentId()) + "」的 "
+                    + growthPeriodText(report) + " 成长报告教师总评已更新，可重新查看。";
+            notifyParents(boundParentIds(report.getStudentId()), "GROWTH_REPORT",
+                    "成长报告已更新", content, report.getId(),
+                    "GROWTH_REPORT_UPDATE:" + report.getId() + ":V" + version + ":");
+        } catch (Exception e) {
+            log.warn("成长报告更新通知发送失败, reportId={}", report.getId(), e);
+        }
+    }
+
     // ==================== 4h. 代课教师变更（V22） ====================
 
     /**
@@ -626,7 +787,11 @@ public class ParentNotifyService {
                 content = "「" + className + "」" + time + " 的课程教师由「" + oldTeacherName
                         + "」变更为「" + newTeacherName + "」，课程时间不变，请提醒孩子按时到课。";
             }
-            notifyParents(boundParentIdsOfClass(newLesson.getClassId()), "LESSON_SUBSTITUTE",
+            // INC-116：原课次上约了试听的家庭同样要收到教师/时间变更
+            Set<Long> recipients = new LinkedHashSet<>(boundParentIdsOfClass(newLesson.getClassId()));
+            recipients.addAll(trialParentIdsOfLesson(oldLesson.getId()));
+            recipients.addAll(trialParentIdsOfLesson(newLesson.getId()));
+            notifyParents(new ArrayList<>(recipients), "LESSON_SUBSTITUTE",
                     "课程教师变更通知", content, newLesson.getId(),
                     "SUBSTITUTE:" + newLesson.getId() + ":L" + (leaveId != null ? leaveId : 0) + ":");
         } catch (Exception e) {
@@ -726,10 +891,16 @@ public class ParentNotifyService {
             Set<Long> recipients = new LinkedHashSet<>();
             recipients.addAll(boundParentIdsOfClass(before.getClassId()));
             recipients.addAll(boundParentIdsOfClass(after.getClassId()));
+            // INC-116：约到原课次的试听家庭同样受本次调整影响，必须一并通知
+            recipients.addAll(trialParentIdsOfLesson(before.getId()));
             notifyParents(new ArrayList<>(recipients), "SCHEDULE_CHANGE", "课程调整通知",
                     content, after.getId(),
+                    // INC-103：去重键必须覆盖 changes 里判定过的每一个要素。
+                    // 原键缺 endTime：把 90 分钟课改成 60 分钟（只动结束时间）时，
+                    // changes 判定为「时间变更」要通知，但键与上一次完全相同 → 通知被 sendOnce 吞掉。
                     "LESSON_UPDATE:" + after.getId() + ":" + after.getLessonDate() + ":"
-                            + after.getStartTime() + ":" + after.getTeacherId() + ":"
+                            + after.getStartTime() + ":" + after.getEndTime() + ":"
+                            + after.getTeacherId() + ":"
                             + after.getClassroomId() + ":" + after.getClassId() + ":");
         } catch (Exception e) {
             log.warn("排课调整家长通知发送失败, lessonId={}",
@@ -745,7 +916,10 @@ public class ParentNotifyService {
         try {
             String content = "「" + safeClassName(lesson.getClassId()) + "」" + timeText(lesson)
                     + " 的课次已取消，请留意后续安排。";
-            notifyParents(boundParentIdsOfClass(lesson.getClassId()), "LESSON_CANCELLED",
+            // INC-116：被取消课次上的试听家庭也要收到，否则仍会按原时间到校
+            Set<Long> recipients = new LinkedHashSet<>(boundParentIdsOfClass(lesson.getClassId()));
+            recipients.addAll(trialParentIdsOfLesson(lesson.getId()));
+            notifyParents(new ArrayList<>(recipients), "LESSON_CANCELLED",
                     "课次取消通知", content, lesson.getId(),
                     "LESSON_CANCEL:" + lesson.getId() + ":");
         } catch (Exception e) {
@@ -984,6 +1158,32 @@ public class ParentNotifyService {
                 .toList();
     }
 
+    /**
+     * INC-116：约到指定课次的试听家庭 userId（去重）。
+     *
+     * <p>只取「待确认(0)/已确认(1)」的预约——已取消、已爽约、已到场的家庭不需要再被告知课次变动。</p>
+     */
+    private List<Long> trialParentIdsOfLesson(Long lessonId) {
+        if (lessonId == null || trialBookingMapper == null) {
+            return Collections.emptyList();
+        }
+        try {
+            return trialBookingMapper.selectList(
+                            new LambdaQueryWrapper<com.pzhu.eduadmin.modules.lead.entity.TrialBooking>()
+                                    .eq(com.pzhu.eduadmin.modules.lead.entity.TrialBooking::getScheduleId, lessonId)
+                                    .in(com.pzhu.eduadmin.modules.lead.entity.TrialBooking::getStatus,
+                                            List.of(0, 1)))
+                    .stream()
+                    .map(com.pzhu.eduadmin.modules.lead.entity.TrialBooking::getParentUserId)
+                    .filter(java.util.Objects::nonNull)
+                    .distinct()
+                    .toList();
+        } catch (Exception e) {
+            log.warn("试听得听家庭查询失败, lessonId={}", lessonId, e);
+            return Collections.emptyList();
+        }
+    }
+
     /** 学员绑定的全部家长 userId（去重）。 */
     private List<Long> boundParentIds(Long studentId) {
         if (studentId == null) {
@@ -1013,6 +1213,87 @@ public class ParentNotifyService {
                     "ENROLLMENT_CREATED:" + enrollment.getId() + ":");
         } catch (Exception e) {
             log.warn("报名创建家长通知失败: enrollmentId={}", enrollment.getId(), e);
+        }
+    }
+
+    /**
+     * INC-96：班级变更任课教师的对外通知。
+     * 此前改派只写操作日志，原教师不知道自己课被移走、新教师不知道要接手、家长更无从得知，
+     * 而课表页与移动端课表都已变成新教师，形成「系统改了但没人知道」的断链。
+     * 教师侧各发一条、家长侧按班发一条汇总（不是每节课一条，避免刷屏）。
+     */
+    public void notifyClassTeacherChanged(Long classId, Long oldTeacherId, Long newTeacherId,
+                                          int changedLessonCount) {
+        if (classId == null) {
+            return;
+        }
+        String className = safeClassName(classId);
+        String dayKey = java.time.LocalDate.now().toString();
+        try {
+            if (oldTeacherId != null && !oldTeacherId.equals(newTeacherId)) {
+                Notification n = new Notification();
+                n.setType("TEACHER_CHANGED");
+                n.setTitle("任课教师变更");
+                n.setContent("「" + className + "」的任课教师已变更为 " + userText(newTeacherId)
+                        + (changedLessonCount > 0 ? "，你名下 " + changedLessonCount + " 节未上课次已一并改派" : "")
+                        + "。如有疑问请联系教务。");
+                n.setRelatedId(classId);
+                notificationService.sendOnce(oldTeacherId, n,
+                        "CLASS_TEACHER:" + classId + ":" + dayKey + ":" + oldTeacherId + ":FROM");
+            }
+            if (newTeacherId != null) {
+                Notification n = new Notification();
+                n.setType("TEACHER_CHANGED");
+                n.setTitle("新增任课安排");
+                n.setContent("你已接任「" + className + "」"
+                        + (changedLessonCount > 0 ? "，共 " + changedLessonCount + " 节未上课次" : "")
+                        + "，请在课表中确认上课时间。");
+                n.setRelatedId(classId);
+                notificationService.sendOnce(newTeacherId, n,
+                        "CLASS_TEACHER:" + classId + ":" + dayKey + ":" + newTeacherId + ":TO");
+            }
+        } catch (Exception e) {
+            log.warn("教师改派通知发送失败: classId={}", classId, e);
+        }
+        try {
+            String content = "「" + className + "」的任课老师已调整为 " + userText(newTeacherId)
+                    + (changedLessonCount > 0 ? "，后续 " + changedLessonCount + " 节课均由新老师授课" : "")
+                    + "，上课时间不变。";
+            notifyParents(boundParentIdsOfClass(classId), "SCHEDULE_CHANGE", "任课教师变更",
+                    content, classId, "CLASS_TEACHER_PARENT:" + classId + ":" + dayKey + ":");
+        } catch (Exception e) {
+            log.warn("教师改派家长通知发送失败: classId={}", classId, e);
+        }
+    }
+
+    /**
+     * INC-81：班级停用（同时取消其未上课程）后通知教师与班级家长。
+     * 此前停用只改一个状态位，家长端的课表里课次照样存在，上课前一天还会照常收到上课提醒。
+     */
+    public void notifyClassDisabled(Long classId, int cancelledLessonCount) {
+        if (classId == null) {
+            return;
+        }
+        String className = safeClassName(classId);
+        String dayKey = java.time.LocalDate.now().toString();
+        try {
+            com.pzhu.eduadmin.modules.course.entity.ClassGroup clazz = classGroupMapper.selectById(classId);
+            Long teacherId = clazz != null ? clazz.getTeacherId() : null;
+            String content = "「" + className + "」已停用"
+                    + (cancelledLessonCount > 0 ? "，其 " + cancelledLessonCount + " 节未上课程已一并取消" : "")
+                    + "。该班级后续不再排课，剩余课时可在「我的课时」中查看。";
+            if (teacherId != null) {
+                Notification n = new Notification();
+                n.setType("CLASS_DISABLED");
+                n.setTitle("班级已停用");
+                n.setContent(content);
+                n.setRelatedId(classId);
+                notificationService.sendOnce(teacherId, n, "CLASS_DISABLED:" + classId + ":" + dayKey + ":TEACHER");
+            }
+            notifyParents(boundParentIdsOfClass(classId), "CLASS_DISABLED", "班级已停用",
+                    content, classId, "CLASS_DISABLED:" + classId + ":" + dayKey + ":P:");
+        } catch (Exception e) {
+            log.warn("班级停用通知发送失败: classId={}", classId, e);
         }
     }
 

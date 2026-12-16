@@ -94,6 +94,30 @@ public class LearningServiceImpl implements LearningService {
         if (homeworkMapper.update(null, wrapper) == 0) {
             throw new BusinessException(404, "作业不存在");
         }
+        // INC-102：换附件后必须把新文件绑到作业上、把旧文件的归属摘掉。
+        // 布置作业的附件家长不是上传人，可读性完全依赖 file_asset 的 biz_type/biz_id（E2）——
+        // 原实现只在 createHomework 里 bind，更新时既不 bind 新文件也不解绑旧文件，
+        // 结果是家长打不开换上去的新附件（无归属 → 鉴权 403），旧附件还一直被挂着不放。
+        String oldUrl = existing.getAttachmentUrl();
+        String newUrl = homework.getAttachmentUrl();
+        if (newUrl != null && !newUrl.isBlank() && !newUrl.equals(oldUrl)) {
+            try {
+                fileAssetService.bind(newUrl,
+                        com.pzhu.eduadmin.modules.file.service.FileAssetService.BIZ_HOMEWORK_ASSIGN,
+                        homework.getId());
+            } catch (Exception ignored) {
+                // 归属回填失败不阻断作业更新
+            }
+        }
+        if (oldUrl != null && !oldUrl.isBlank() && !oldUrl.equals(newUrl)) {
+            try {
+                fileAssetService.unbind(oldUrl,
+                        com.pzhu.eduadmin.modules.file.service.FileAssetService.BIZ_HOMEWORK_ASSIGN,
+                        homework.getId());
+            } catch (Exception ignored) {
+                // 解绑失败同样不阻断，最差是旧文件多留一段时间等人工清理
+            }
+        }
         return homeworkMapper.selectById(homework.getId());
     }
 

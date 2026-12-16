@@ -177,7 +177,7 @@ async function fetchLessons() {
 }
 
 function statusText(s) {
-  return { 1: '待审核', 2: '已通过', 3: '已拒绝', 4: '已撤回' }[s] || '未知'
+  return { 1: '待审核', 2: '已通过', 3: '已拒绝', 4: '已撤回', 5: '已失效' }[s] || '未知'
 }
 
 function statusClass(s) {

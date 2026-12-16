@@ -46,8 +46,12 @@ public class FileOrphanCleaner {
         }
         Set<String> registered;
         try {
+            // INC-111：只把「仍有效的登记行」算作在用。FileAsset 没有配 @TableLogic，
+            // 原先 selectList 会把已释放归属（is_deleted=1）的行也当成注册，
+            // 于是业务对象删除后这些物理文件永远不会被清理，越积越多。
             registered = fileAssetMapper.selectList(new LambdaQueryWrapper<FileAsset>()
-                            .select(FileAsset::getStoredName))
+                            .select(FileAsset::getStoredName)
+                            .and(w -> w.ne(FileAsset::getIsDeleted, 1).or().isNull(FileAsset::getIsDeleted)))
                     .stream().map(FileAsset::getStoredName).filter(Objects::nonNull)
                     .collect(Collectors.toSet());
         } catch (Exception e) {

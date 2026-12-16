@@ -22,6 +22,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -67,6 +68,21 @@ public class GrowthReportController {
         int periodType = request.getPeriodType() != null ? request.getPeriodType() : 1;
         BatchResult result = new BatchResult();
         Set<Long> studentIds = new LinkedHashSet<>(request.getStudentIds());
+        // INC-135：批量生成前先数出「本周期报告已发布」的学员数。
+        // 已发布行不再被静默重算覆盖，而是单独计数跳过，由前端拿这个数量做二次确认
+        // （教师一次点 20 个学员，其中 5 个已发布时必须知道自己要动的是已发布内容）。
+        List<Long> publishedStudents = new ArrayList<>();
+        for (Long studentId : studentIds) {
+            if (studentId == null) {
+                continue;
+            }
+            StudentGrowthReport existing = growthReportService.findReport(
+                    studentId, periodType, request.getPeriodStart());
+            if (existing != null && Integer.valueOf(2).equals(existing.getStatus())) {
+                publishedStudents.add(studentId);
+            }
+        }
+        result.setPublishedCount(publishedStudents.size());
         for (Long studentId : studentIds) {
             if (studentId == null) {
                 result.fail(null, "学员ID不能为空");
@@ -162,6 +178,21 @@ public class GrowthReportController {
         // 服务事务已提交；dedupeKey 含 reportId + version，重算后二次发布可再次提醒、同版本不重复
         parentNotifyService.notifyGrowthReportPublished(published);
         return Result.success(published);
+    }
+
+    /**
+     * INC-135：显式撤回发布。已发布报告只能经此入口回到草稿态，
+     * 生成/重算动作不再具备静默撤回能力（会直接 409 并引导到这里）。
+     * 撤回会通知绑定家长，并写入含原因的严格审计日志。
+     */
+    @PutMapping("/teacher/growth-reports/{id}/revoke-publish")
+    @RequireRole({"TEACHER", "SUPER_ADMIN", "EDU_ADMIN"})
+    public Result<StudentGrowthReport> revokePublish(@PathVariable Long id,
+                                                     @RequestBody(required = false) java.util.Map<String, String> body) {
+        StudentGrowthReport report = growthReportService.getById(id);
+        requireTeacherAccess(CurrentUserHolder.get(), report.getStudentId());
+        String reason = body != null ? body.get("reason") : null;
+        return Result.success(growthReportService.revokePublish(id, reason));
     }
 
     @GetMapping("/parent/students/{studentId}/growth-reports")

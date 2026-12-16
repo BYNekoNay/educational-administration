@@ -226,7 +226,10 @@ public class ExamController {
                 String certificateNo = existing.getCertificateNo() != null
                         && !existing.getCertificateNo().isBlank()
                         ? existing.getCertificateNo() : "CERT" + datePart + "-" + signupId;
-                ExamSignup issued = examService.issueCertificate(signupId, certificateNo, null);
+                ExamSignup issued = examService.issueCertificate(signupId, certificateNo,
+                        // INC-143：批量入口支持传入统一的证书电子文件；不传则只发编号，
+                        // 家长通知文案会相应用「电子文件待上传」，不再承诺可下载
+                        request.getCertificateFileUrl());
                 try {
                     parentNotifyService.notifyExamCertIssued(issued);
                 } catch (Exception ignored) {
@@ -272,6 +275,9 @@ public class ExamController {
         if (reason.trim().length() > 200) {
             throw new com.pzhu.eduadmin.common.BusinessException(400, "撤销原因不能超过200字");
         }
-        return Result.success(examService.revokeCertificate(id, reason.trim()));
+        ExamSignup revoked = examService.revokeCertificate(id, reason.trim());
+        // INC-140：撤证等于证书作废（文件已清空、家长端下载 410），必须告知家长
+        parentNotifyService.notifyExamCertRevoked(revoked, reason.trim());
+        return Result.success(revoked);
     }
 }

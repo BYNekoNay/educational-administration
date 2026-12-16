@@ -94,8 +94,77 @@ public class TrialServiceImpl implements TrialService {
         if (!StringUtils.hasText(booking.getParentPhone())) {
             throw new BusinessException(400, "联系电话不能为空");
         }
+        // INC-117：管理端代录试听也必须建/挂线索，与家长 H5 入口保持一致。
+        // 原实现只插 trial_booking，lead_id 恒为空 → 顾问的线索漏斗里看不到这条预约，
+        // 试听做完线索状态也不动，「预约→到访→转化」的转化率统计对管理端录入的那部分完全失真
+        // （管理端录的恰恰是电话邀约进来的主力来源）。
+        if (booking.getLeadId() == null) {
+            LeadInfo lead = resolveOrCreateLead(booking.getParentPhone(), booking.getStudentName(),
+                    booking.getParentName(), booking.getCourseId(), 2);
+            booking.setLeadId(lead.getId());
+        }
         trialBookingMapper.insert(booking);
+        // 预约成功即推进线索到「已预约」，与 confirmTrial 的推进口径一致（幂等，只在 0/1 时生效）
+        advanceLead(booking.getLeadId(), 2);
         return booking;
+    }
+
+    /**
+     * INC-117：按「手机号 + 学员姓名」复用仍在跟进的线索，没有则新建。
+     *
+     * @param sourceChannel 1-线上H5，2-管理端录入
+     */
+    private LeadInfo resolveOrCreateLead(String phone, String studentName, String parentName,
+                                         Long courseId, int sourceChannel) {
+        LeadInfo lead = leadInfoMapper.selectList(new LambdaQueryWrapper<LeadInfo>()
+                        .eq(LeadInfo::getParentPhone, phone)
+                        .eq(LeadInfo::getStudentName, studentName)
+                        .in(LeadInfo::getStatus, List.of(0, 1, 2, 3))
+                        .orderByDesc(LeadInfo::getId))
+                .stream().findFirst().orElse(null);
+        if (lead == null) {
+            lead = new LeadInfo();
+            lead.setStudentName(studentName);
+            lead.setParentName(parentName);
+            lead.setParentPhone(phone);
+            lead.setInterestedCourseId(courseId);
+            lead.setSourceChannel(sourceChannel);
+            lead.setStatus(0);
+            leadInfoMapper.insert(lead);
+        }
+        return lead;
+    }
+
+    /**
+     * INC-118：试听取消/爽约后把关联线索退回「跟进中」。
+     *
+     * <p>原实现只有 {@code advanceLead} 单向推进：线索一旦因试听进入 2-已预约，
+     * 取消或爽约后仍停在 2，顾问的待办里挂着一堆永远不会到访的「已预约」，
+     * 而且 {@code resolveOrCreateLead} 只认 0/1/2/3，长期会让漏斗数据彻底失真。</p>
+     *
+     * <p>只回退仍停在 2-已预约 的线索；已到访(3)/已转化(4)/已关闭(5) 属于后续事实，不因一次取消倒退。</p>
+     */
+    private void revertLeadOnTrialFailed(TrialBooking booking, String reasonText) {
+        if (booking == null || booking.getLeadId() == null) {
+            return;
+        }
+        try {
+            int updated = leadInfoMapper.update(null, new LambdaUpdateWrapper<LeadInfo>()
+                    .eq(LeadInfo::getId, booking.getLeadId())
+                    .eq(LeadInfo::getStatus, 2)
+                    .set(LeadInfo::getStatus, 1));
+            if (updated > 0) {
+                LeadInfo lead = leadInfoMapper.selectById(booking.getLeadId());
+                String merged = lead != null && StringUtils.hasText(lead.getRemark())
+                        ? lead.getRemark() + "；" + reasonText : reasonText;
+                leadInfoMapper.update(null, new LambdaUpdateWrapper<LeadInfo>()
+                        .eq(LeadInfo::getId, booking.getLeadId())
+                        .set(LeadInfo::getRemark, merged));
+            }
+        } catch (Exception e) {
+            // 线索回退失败不阻塞试听主流程
+            log.warn("试听取消/爽约回退线索失败, leadId={}", booking.getLeadId(), e);
+        }
     }
 
     @Override
@@ -223,6 +292,8 @@ public class TrialServiceImpl implements TrialService {
             throw new BusinessException(409, "预约状态已变更，请刷新后重试");
         }
         booking.setStatus(STATUS_NO_SHOW);
+        // INC-118：爽约后线索退回「跟进中」，让顾问有机会重新邀约而不是挂在已预约
+        revertLeadOnTrialFailed(booking, "试听到课爽约（" + LocalDate.now() + "），线索退回跟进中，建议重新邀约");
         return booking;
     }
 
@@ -243,6 +314,8 @@ public class TrialServiceImpl implements TrialService {
             throw new BusinessException(409, "预约状态已变更，请刷新后重试");
         }
         booking.setStatus(STATUS_CANCELLED);
+        // INC-118：取消后线索退回「跟进中」，与爽约分开标注原因便于顾问区分处置方式
+        revertLeadOnTrialFailed(booking, "试听预约已取消（" + LocalDate.now() + "），线索退回跟进中，可再次邀约");
         com.pzhu.eduadmin.common.AfterCommitNotifier.run(
                 () -> parentNotifyService.notifyTrialToUser(booking.getParentUserId(), booking, "CANCELLED"));
         return booking;
@@ -264,26 +337,10 @@ public class TrialServiceImpl implements TrialService {
         }
         String parentName = StringUtils.hasText(request.getParentName())
                 ? request.getParentName() : parent.getRealName();
-        // 自动创建/关联线索（INC-26）：
-        // 同一手机号可能对应多个孩子（兄弟姐妹），只按手机号取「任意最新线索」会把二宝的试听
-        // 挂到大宝的线索上，甚至复用到已转化/已关闭线索。改为「手机号 + 学员姓名」且仅限
-        // 仍在跟进的线索（0新/1跟进中/2已预约/3已到访）。
-        LeadInfo lead = leadInfoMapper.selectList(new LambdaQueryWrapper<LeadInfo>()
-                        .eq(LeadInfo::getParentPhone, phone)
-                        .eq(LeadInfo::getStudentName, request.getStudentName())
-                        .in(LeadInfo::getStatus, java.util.List.of(0, 1, 2, 3))
-                        .orderByDesc(LeadInfo::getId))
-                .stream().findFirst().orElse(null);
-        if (lead == null) {
-            lead = new LeadInfo();
-            lead.setStudentName(request.getStudentName());
-            lead.setParentName(parentName);
-            lead.setParentPhone(phone);
-            lead.setInterestedCourseId(request.getCourseId());
-            lead.setSourceChannel(1); // 线上H5
-            lead.setStatus(0); // 新线索
-            leadInfoMapper.insert(lead);
-        }
+        // 自动创建/关联线索（INC-26 / INC-117）：与家长端复用同一套「手机号 + 学员姓名 + 仅跟进中线索」
+        // 判定，避免两个入口对同一家庭产生两条线索。sourceChannel=1 线上H5。
+        LeadInfo lead = resolveOrCreateLead(phone, request.getStudentName(), parentName,
+                request.getCourseId(), 1);
         TrialBooking booking = new TrialBooking();
         booking.setLeadId(lead.getId());
         booking.setParentUserId(parentUserId);
@@ -381,6 +438,8 @@ public class TrialServiceImpl implements TrialService {
             throw new BusinessException(409, "预约状态已变更，请刷新后重试");
         }
         booking.setStatus(STATUS_CANCELLED);
+        // INC-118：家长自行取消同样回退线索，两个取消入口口径必须一致
+        revertLeadOnTrialFailed(booking, "家长自行取消试听（" + LocalDate.now() + "），线索退回跟进中");
         com.pzhu.eduadmin.common.AfterCommitNotifier.run(
                 () -> parentNotifyService.notifyTrialToUser(parentUserId, booking, "CANCELLED"));
         return booking;

@@ -465,7 +465,7 @@ function leaveStatusType(s: number) {
   return s === 1 ? 'warning' : s === 2 ? 'success' : s === 4 ? 'info' : 'danger'
 }
 function leaveStatusText(s: number) {
-  return { 1: '待审核', 2: '已通过', 3: '已拒绝', 4: '已撤回' }[s] || s
+  return { 1: '待审核', 2: '已通过', 3: '已拒绝', 4: '已撤回', 5: '已失效' }[s] || s
 }
 
 async function loadLeaveData() {

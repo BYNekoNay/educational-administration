@@ -231,7 +231,7 @@ const filteredLessonLabels = computed(() =>
 )
 
 function statusText(s) {
-  return { 1: '待审核', 2: '已通过', 3: '已拒绝' }[s] || '未知'
+  return { 1: '待审核', 2: '已通过', 3: '已拒绝', 4: '已失效' }[s] || '未知'
 }
 function statusClass(s) {
   return { 1: 'status-pending', 2: 'status-approved', 3: 'status-rejected' }[s] || ''

@@ -65,6 +65,11 @@ public class ParentExamController {
                 .filter(s -> s.getId().equals(signupId))
                 .findFirst()
                 .orElseThrow(() -> new BusinessException(403, "该考级报名不属于该学员"));
+        // INC-140：撤销发证等于证书作废。必须在读取文件之前判定撤销态并返回 410，
+        // 否则（配合 revokeCertificate 已清空文件地址）家长只会看到一个语义模糊的 404。
+        if (Integer.valueOf(2).equals(signup.getCertificateStatus())) {
+            throw new BusinessException(410, "该证书已被撤销，不再有效");
+        }
         String url = signup.getCertificateFileUrl();
         if (url == null || url.isBlank()) {
             throw new BusinessException(404, "该考级尚未颁发证书");

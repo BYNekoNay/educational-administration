@@ -155,7 +155,8 @@ public class ReminderService {
                 remainingAfter.stripTrailingZeros().toPlainString(),
                 threshold.stripTrailingZeros().toPlainString());
         for (Long parentId : parentUserIds(Set.of(account.getStudentId()))) {
-            sendOnce(parentId, "LESSON_LOW", "课时不足提醒", content, account.getId());
+            // INC-144：relatedId 是课时账户 id，必须与欠费通知（relatedId=考勤 id）区分域，否则撞键
+            sendOnce(parentId, "LESSON_LOW", "课时不足提醒", content, account.getId(), "LESSON_LOW_ACCT");
         }
     }
 
@@ -170,7 +171,9 @@ public class ReminderService {
                 actual.stripTrailingZeros().toPlainString(),
                 arrear.stripTrailingZeros().toPlainString());
         for (Long parentId : parentUserIds(Set.of(studentId))) {
-            sendOnce(parentId, "LESSON_LOW", "课时不足提醒", content, attendanceId);
+            // INC-144：type 沿用 LESSON_LOW（前端按类型渲染），但去重键换成 LESSON_ARREAR 域，
+            // 不再与「余额不足」的账户 ID 撞键
+            sendOnce(parentId, "LESSON_LOW", "课时不足提醒", content, attendanceId, "LESSON_ARREAR");
         }
         // 生成续费任务：通知教务/财务角色，进入待办与通知中心
         List<User> admins = userMapper.selectList(
@@ -216,6 +219,15 @@ public class ReminderService {
     }
 
     private void sendOnce(Long userId, String type, String title, String content, Long relatedId) {
+        sendOnce(userId, type, title, content, relatedId, null);
+    }
+
+    /**
+     * @param keyPrefix INC-144：去重键的业务域前缀。{@code relatedId} 取自不同表的主键
+     *                  （课时账户 id 与考勤 id 都是各自自增的 BIGINT），裸 ID 会互相撞键——
+     *                  同一家长同一天既触发「余额不足」又触发「欠费」时，后者被 sendOnce 幂等直接丢弃。
+     */
+    private void sendOnce(Long userId, String type, String title, String content, Long relatedId, String keyPrefix) {
         Notification notification = new Notification();
         notification.setUserId(userId);
         notification.setType(type);
@@ -223,6 +235,8 @@ public class ReminderService {
         notification.setContent(content);
         notification.setRelatedId(relatedId);
         // 去重键含日期，到期提醒每天发送一次而非整个窗口仅一次
-        notificationService.sendOnce(userId, notification, type + ":" + userId + ":" + relatedId + ":" + LocalDate.now());
+        String prefix = keyPrefix != null ? keyPrefix : type;
+        notificationService.sendOnce(userId, notification,
+                prefix + ":" + userId + ":" + relatedId + ":" + LocalDate.now());
     }
 }

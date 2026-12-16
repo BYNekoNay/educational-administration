@@ -16,6 +16,12 @@ public class BatchResult {
 
     private int failCount;
 
+    /**
+     * INC-135（批量生成成长报告专用）：本周期内已处于「已发布」状态的报告条数。
+     * 已发布报告不会被批量生成静默撤回，前端据此数量做二次确认；其他批量接口不设置该字段（恒为 0）。
+     */
+    private int publishedCount;
+
     private List<BatchFailure> failures = new ArrayList<>();
 
     public void success() {

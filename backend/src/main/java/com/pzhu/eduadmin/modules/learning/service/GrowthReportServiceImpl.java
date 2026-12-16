@@ -93,6 +93,10 @@ public class GrowthReportServiceImpl implements GrowthReportService {
     private final ObjectMapper objectMapper;
     private final OperationLogService operationLogService;
 
+    /** INC-135/136：撤回发布与总评修订需通知家长（可选依赖，单测手工构造时为 null 则跳过）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.notification.service.ParentNotifyService parentNotifyService;
+
     // ==================== 生成 / 重算 ====================
 
     @Override
@@ -138,6 +142,11 @@ public class GrowthReportServiceImpl implements GrowthReportService {
             reportMapper.restoreDeleted(existing.getId());
             existing.setIsDeleted(0);
         }
+        // INC-135：已发布报告不能被「生成/重算」动作静默撤回。
+        // 原实现在 casUpdateStats 里无条件 set(status=DRAFT)+set(publishedAt=null)，
+        // 教师点一次「重新生成」就把家长已经在看的报告变回草稿（家长端列表直接消失），
+        // 且总评与统计被覆盖、没有任何提示与留痕。撤回必须走显式 revokePublish。
+        assertNotPublishedForRegenerate(existing);
         int expectedVersion = existing.getVersion() != null ? existing.getVersion() : 1;
         if (!casUpdateStats(existing.getId(), expectedVersion, statsJson)) {
             throw new BusinessException(409, "报告统计已被其他人更新，请刷新后重试");
@@ -154,6 +163,7 @@ public class GrowthReportServiceImpl implements GrowthReportService {
         if (expectedVersion == null) {
             throw new BusinessException(400, "版本号不能为空");
         }
+        assertNotPublishedForRegenerate(report);
         String statsJson = serializeStats(computeStats(report.getStudentId(),
                 report.getPeriodStart(), report.getPeriodEnd()));
         if (!casUpdateStats(id, expectedVersion, statsJson)) {
@@ -164,11 +174,63 @@ public class GrowthReportServiceImpl implements GrowthReportService {
         return saved;
     }
 
+    /** INC-135：已发布报告需先显式撤回发布，才允许重算统计。 */
+    private void assertNotPublishedForRegenerate(StudentGrowthReport report) {
+        if (report != null && Integer.valueOf(STATUS_PUBLISHED).equals(report.getStatus())) {
+            throw new BusinessException(409, "该报告已发布，重算会撤回家长可见版本；"
+                    + "请先在报告详情里执行「撤回发布」并填写原因，再重新生成");
+        }
+    }
+
+    /**
+     * INC-135：显式撤回发布。已发布(2) → 草稿(1)，version+1，必填原因并写严格审计日志。
+     * 家长端「成长报告」列表只查已发布，因此撤回后该报告即刻不可见，需同步通知家长。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public StudentGrowthReport revokePublish(Long id, String reason) {
+        if (reason == null || reason.isBlank()) {
+            throw new BusinessException(400, "撤回发布必须填写原因");
+        }
+        StudentGrowthReport report = requireReport(id);
+        if (Integer.valueOf(STATUS_DRAFT).equals(report.getStatus())) {
+            return report; // 幂等
+        }
+        int updated = reportMapper.update(null, new LambdaUpdateWrapper<StudentGrowthReport>()
+                .eq(StudentGrowthReport::getId, id)
+                .eq(StudentGrowthReport::getStatus, STATUS_PUBLISHED)
+                .set(StudentGrowthReport::getStatus, STATUS_DRAFT)
+                .set(StudentGrowthReport::getPublishedAt, null)
+                .setSql("version = version + 1"));
+        if (updated == 0) {
+            throw new BusinessException(409, "报告状态已变更，请刷新后重试");
+        }
+        StudentGrowthReport saved = reportMapper.selectById(id);
+        fillDisplayNames(List.of(saved));
+        try {
+            operationLogService.logStrict("成长报告", "撤回发布（报告id=" + id
+                    + "，学员=" + (saved != null ? saved.getStudentName() : "")
+                    + "，原因=" + reason.trim() + "）", "GROWTH_REPORT", id);
+        } catch (Exception e) {
+            log.warn("成长报告撤回发布日志写入失败: {}", e.getMessage());
+        }
+        if (parentNotifyService != null && saved != null) {
+            try {
+                parentNotifyService.notifyGrowthReportRevoked(saved, reason.trim());
+            } catch (Exception e) {
+                log.warn("成长报告撤回通知失败: id={}", id, e);
+            }
+        }
+        return saved;
+    }
+
     /** 只更新统计快照、版本、状态与发布时间；teacher_comment / teacher_id 绝不参与 SET */
     private boolean casUpdateStats(Long id, int expectedVersion, String statsJson) {
+        // INC-135：条件里锁死 status=DRAFT，已发布行不可能被重算动作改写（调用方另有前置 409）
         return reportMapper.update(null, new LambdaUpdateWrapper<StudentGrowthReport>()
                 .eq(StudentGrowthReport::getId, id)
                 .eq(StudentGrowthReport::getVersion, expectedVersion)
+                .eq(StudentGrowthReport::getStatus, STATUS_DRAFT)
                 .set(StudentGrowthReport::getStatsJson, statsJson)
                 .set(StudentGrowthReport::getStatus, STATUS_DRAFT)
                 .set(StudentGrowthReport::getPublishedAt, null)
@@ -181,16 +243,41 @@ public class GrowthReportServiceImpl implements GrowthReportService {
     @Transactional(rollbackFor = Exception.class)
     public StudentGrowthReport saveComment(Long id, String comment, Long teacherId) {
         StudentGrowthReport report = requireReport(id);
+        boolean published = Integer.valueOf(STATUS_PUBLISHED).equals(report.getStatus());
+        String trimmed = comment == null || comment.isBlank() ? null : comment.trim();
+        boolean changed = !java.util.Objects.equals(trimmed, report.getTeacherComment());
         LambdaUpdateWrapper<StudentGrowthReport> wrapper = new LambdaUpdateWrapper<StudentGrowthReport>()
                 .eq(StudentGrowthReport::getId, id)
-                .set(StudentGrowthReport::getTeacherComment,
-                        comment == null || comment.isBlank() ? null : comment.trim());
+                .set(StudentGrowthReport::getTeacherComment, trimmed);
         if (report.getTeacherId() == null && teacherId != null) {
             wrapper.set(StudentGrowthReport::getTeacherId, teacherId);
+        }
+        // INC-136：已发布报告的总评此前是「原地覆盖、不留版本、不留痕迹」——
+        // 家长看到的内容可能已被改写，而 version 与发布时间不变，事后无法证明家长当时看到哪一版。
+        // 修订时 version+1 并写严格审计日志，同时推送「内容已更新」通知（保持已发布，不打断家长查看）。
+        if (published && changed) {
+            wrapper.setSql("version = version + 1");
         }
         reportMapper.update(null, wrapper);
         StudentGrowthReport saved = reportMapper.selectById(id);
         fillDisplayNames(List.of(saved));
+        if (published && changed) {
+            try {
+                operationLogService.logStrict("成长报告", "修订已发布报告的教师总评（报告id=" + id
+                        + "，学员=" + (saved != null ? saved.getStudentName() : "")
+                        + "，新version=" + (saved != null ? saved.getVersion() : "") + "）",
+                        "GROWTH_REPORT", id);
+            } catch (Exception e) {
+                log.warn("成长报告总评修订日志写入失败: {}", e.getMessage());
+            }
+            if (parentNotifyService != null && saved != null) {
+                try {
+                    parentNotifyService.notifyGrowthReportUpdated(saved);
+                } catch (Exception e) {
+                    log.warn("成长报告更新通知失败: id={}", id, e);
+                }
+            }
+        }
         return saved;
     }
 
@@ -232,6 +319,14 @@ public class GrowthReportServiceImpl implements GrowthReportService {
     }
 
     // ==================== 查询 ====================
+
+    @Override
+    public StudentGrowthReport findReport(Long studentId, Integer periodType, LocalDate periodStart) {
+        if (studentId == null || periodStart == null) {
+            return null;
+        }
+        return reportMapper.selectByPeriodIncludeDeleted(studentId, periodType, periodStart);
+    }
 
     @Override
     public StudentGrowthReport getById(Long id) {
@@ -416,9 +511,17 @@ public class GrowthReportServiceImpl implements GrowthReportService {
     }
 
     private long countCertificates(Long studentId, LocalDate start, LocalDate end) {
+        // INC-139：获证数必须只算「真正有效的证书」。
+        // 原条件只有 status=3 + 发证时间区间：撤销发证后（certificate_status=2、编号仍保留）
+        // 报告里依旧计为已获证；无编号但状态被误置为 3 的行同样被计入。
+        // certificate_status 为 NULL 表示历史有效数据，不能因 `<> 2` 被 SQL 三值逻辑排除。
         return examSignupMapper.selectCount(new LambdaQueryWrapper<ExamSignup>()
                 .eq(ExamSignup::getStudentId, studentId)
                 .eq(ExamSignup::getStatus, 3)
+                .isNotNull(ExamSignup::getCertificateNo)
+                .ne(ExamSignup::getCertificateNo, "")
+                .and(w -> w.isNull(ExamSignup::getCertificateStatus)
+                        .or().ne(ExamSignup::getCertificateStatus, 2))
                 .ge(ExamSignup::getCertificateIssuedAt, start.atStartOfDay())
                 .le(ExamSignup::getCertificateIssuedAt, end.atTime(23, 59, 59)));
     }

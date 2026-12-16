@@ -22,6 +22,25 @@ public class NoticeServiceImpl implements NoticeService {
     private final NoticeMapper noticeMapper;
     private final OperationLogService operationLogService;
 
+    /**
+     * INC-126：公告投递到通知中心。
+     *
+     * <p>原实现只把公告写进 {@code notice} 表并记一条操作日志，用户端只能主动进公告列表才能看到——
+     * 而系统里其它对外承诺（调课、发证、退费、课次变更）全部走通知中心 + SSE 实时推送，
+     * 管理员以为「发了公告就等于告知了」，实际上一部分家长/教师从不打开公告页，公告形同未发布。</p>
+     *
+     * <p>说明（有意不做的事）：本条只做「投递 + 通知已读」，不复用 {@code notice} 表做已读回执。
+     * 已读状态记录在 {@code notification.is_read} 上，可回答「谁收到过这条公告」；
+     * 若业务要求「谁确认读过公告正文」，需要另建 notice_read 明细表，属新需求、不在本条范围。</p>
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.notification.service.NotificationService notificationService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.user.mapper.UserMapper userMapper;
+
+    /** 单次公告投递的最大接收人，防止误发 ALL 时把通知表瞬间打爆。 */
+    private static final int NOTICE_DISPATCH_LIMIT = 5000;
+
     private static final Map<String, SFunction<Notice, ?>> NOTICE_SORT_MAP = Map.of(
             "id", Notice::getId,
             "title", Notice::getTitle,
@@ -99,7 +118,85 @@ public class NoticeServiceImpl implements NoticeService {
             log.warn("操作日志记录失败: {}", e.getMessage());
         }
 
+        dispatchNotice(notice, false);
         return notice;
+    }
+
+    /**
+     * INC-126：按接收范围把公告投递进通知中心（仅已发布/到点的公告才投递）。
+     *
+     * <p>去重键为 {@code NOTICE:{id}:{版本标识}:{userId}}，版本标识取公告更新时间——
+     * 同一公告重复调用不再重复打扰，改正文后会作为新一条投递。</p>
+     */
+    private void dispatchNotice(Notice notice, boolean republish) {
+        if (notificationService == null || userMapper == null || notice == null || notice.getId() == null) {
+            return;
+        }
+        // 定时发布且未到点的公告不投递，到点前用户端公告列表同样不可见
+        if (notice.getPublishTime() != null
+                && notice.getPublishTime().isAfter(java.time.LocalDateTime.now())) {
+            return;
+        }
+        try {
+            java.util.List<Long> targets = resolveReceivers(notice);
+            if (targets.isEmpty()) {
+                return;
+            }
+            java.time.LocalDateTime version = notice.getUpdateTime() != null
+                    ? notice.getUpdateTime() : java.time.LocalDateTime.now();
+            com.pzhu.eduadmin.modules.notification.entity.Notification template =
+                    new com.pzhu.eduadmin.modules.notification.entity.Notification();
+            template.setType("NOTICE");
+            template.setTitle("公告：" + notice.getTitle());
+            String body = notice.getContent() == null ? "" : notice.getContent().trim();
+            template.setContent(republish
+                    ? "公告已更新：" + brief(body, 120)
+                    : brief(body, 300));
+            template.setRelatedId(notice.getId());
+            String stamp = version.toString().replace(':', '-');
+            for (Long userId : targets) {
+                try {
+                    notificationService.sendOnce(userId, template,
+                            "NOTICE:" + notice.getId() + ":" + stamp + ":" + userId);
+                } catch (Exception e) {
+                    log.warn("公告投递失败, noticeId={}, userId={}", notice.getId(), userId, e);
+                }
+            }
+            log.info("公告已投递通知中心, noticeId={}, receiverType={}, count={}",
+                    notice.getId(), notice.getReceiverType(), targets.size());
+        } catch (Exception e) {
+            log.warn("公告投递整体失败（不影响公告本身保存）, noticeId={}", notice.getId(), e);
+        }
+    }
+
+    private String brief(String text, int max) {
+        return text.length() > max ? text.substring(0, max) + "…" : text;
+    }
+
+    /** 解析接收人：显式 receiverId 只发该用户，否则按角色取启用账号。 */
+    private java.util.List<Long> resolveReceivers(Notice notice) {
+        if (notice.getReceiverId() != null) {
+            return java.util.List.of(notice.getReceiverId());
+        }
+        String type = notice.getReceiverType() == null ? "ALL" : notice.getReceiverType();
+        java.util.List<String> roles = switch (type) {
+            case "TEACHER" -> java.util.List.of("TEACHER");
+            case "PARENT" -> java.util.List.of("PARENT");
+            case "STUDENT" -> java.util.List.of("STUDENT");
+            // ALL：面向学员家庭与教师，不含后台角色（管理员本来就在公告列表页）
+            default -> java.util.List.of("TEACHER", "PARENT", "STUDENT");
+        };
+        java.util.List<com.pzhu.eduadmin.modules.user.entity.User> users = userMapper.selectList(
+                new LambdaQueryWrapper<com.pzhu.eduadmin.modules.user.entity.User>()
+                        .eq(com.pzhu.eduadmin.modules.user.entity.User::getStatus, 1)
+                        .in(com.pzhu.eduadmin.modules.user.entity.User::getRoleCode, roles)
+                        .select(com.pzhu.eduadmin.modules.user.entity.User::getId)
+                        .last("LIMIT " + NOTICE_DISPATCH_LIMIT));
+        return users.stream()
+                .map(com.pzhu.eduadmin.modules.user.entity.User::getId)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .collect(java.util.stream.Collectors.toList());
     }
 
     @Override
@@ -134,7 +231,10 @@ public class NoticeServiceImpl implements NoticeService {
             log.warn("操作日志记录失败: {}", e.getMessage());
         }
 
-        return noticeMapper.selectById(notice.getId());
+        Notice saved = noticeMapper.selectById(notice.getId());
+        // INC-126：更新后按最新范围与正文重新投递（去重键含更新时间，正文没改不会重复打扰）
+        dispatchNotice(saved, true);
+        return saved;
     }
 
     @Override

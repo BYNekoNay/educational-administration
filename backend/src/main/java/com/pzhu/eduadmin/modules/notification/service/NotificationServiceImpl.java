@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -31,7 +32,21 @@ public class NotificationServiceImpl implements NotificationService {
     private final NotificationMapper notificationMapper;
     private final BusinessMetrics businessMetrics;
     private final NotificationChannelDispatcher channelDispatcher;
-    private final Map<Long, SseEmitter> emitters = new ConcurrentHashMap<>();
+
+    /**
+     * INC-97：连接池由 {@code Map<Long, SseEmitter>} 改为每用户一组连接。
+     *
+     * <p>原实现同一个 userId 只保留一个 emitter，且新连接 {@code put} 时会 complete 掉旧连接——
+     * 同一账号在管理端 + 家长端 H5 两个浏览器（或手机/PC 同时在线）登录时，后连的把先连的踢下线，
+     * 表现为「一边在线另一边收不到实时通知」，且被踢的一端并不会自动重连（SSE 已 complete）。</p>
+     *
+     * <p>现按用户维护最多 {@link #MAX_EMITTERS_PER_USER} 个连接，超出时淘汰最早的一个，
+     * 既支持多端并存，又避免长时间挂着的僵尸连接把内存吃满。</p>
+     */
+    private final Map<Long, java.util.Deque<SseEmitter>> emitters = new ConcurrentHashMap<>();
+
+    /** 单用户允许的并发 SSE 连接数上限（多端并存 + 冗余标签页）。 */
+    private static final int MAX_EMITTERS_PER_USER = 3;
 
     /** 外发通道配置与接收人手机号回填（可选依赖，便于单测）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -45,26 +60,31 @@ public class NotificationServiceImpl implements NotificationService {
     @Override
     public SseEmitter subscribe(Long userId) {
         SseEmitter emitter = new SseEmitter(30 * 60 * 1000L); // 30分钟超时
-        // 替换前先 complete 旧 emitter，避免多标签页/多设备时旧连接被静默孤立
-        // （旧连接不关闭也不收到事件，直到 30 分钟超时才释放）
-        SseEmitter old = emitters.put(userId, emitter);
-        if (old != null) {
+        java.util.Deque<SseEmitter> group = emitters.computeIfAbsent(userId,
+                k -> new java.util.concurrent.ConcurrentLinkedDeque<>());
+        group.addLast(emitter);
+        // 超出上限淘汰最早的连接（而不是像原来那样独占单连接、把其它端全部踢下线）
+        while (group.size() > MAX_EMITTERS_PER_USER) {
+            SseEmitter oldest = group.pollFirst();
+            if (oldest == null) {
+                break;
+            }
             try {
-                old.complete();
+                oldest.complete();
             } catch (Exception ignored) {
-                // 旧连接可能已断开，忽略
+                // 旧连接可能已断开
             }
         }
 
-        // 条件移除，防止旧 emitter 超时回调误删新 emitter
-        emitter.onCompletion(() -> emitters.remove(userId, emitter));
+        // 回调只摘掉自己这一个连接，不影响同一用户的其它端
+        emitter.onCompletion(() -> removeEmitter(userId, emitter));
         emitter.onTimeout(() -> {
             businessMetrics.recordNotificationConnectionFailure("timeout");
-            emitters.remove(userId, emitter);
+            removeEmitter(userId, emitter);
         });
         emitter.onError(e -> {
             businessMetrics.recordNotificationConnectionFailure("connection_error");
-            emitters.remove(userId, emitter);
+            removeEmitter(userId, emitter);
         });
 
         // 发送一条连接成功事件（可选）
@@ -72,9 +92,17 @@ public class NotificationServiceImpl implements NotificationService {
             emitter.send(SseEmitter.event().name("connected").data("ok"));
         } catch (IOException | IllegalStateException e) {
             businessMetrics.recordNotificationConnectionFailure("connect");
-            emitters.remove(userId, emitter);
+            removeEmitter(userId, emitter);
         }
         return emitter;
+    }
+
+    /** 从用户的连接组里摘掉指定连接，组空则整体移除，避免 Map 无界增长。 */
+    private void removeEmitter(Long userId, SseEmitter emitter) {
+        emitters.computeIfPresent(userId, (k, group) -> {
+            group.remove(emitter);
+            return group.isEmpty() ? null : group;
+        });
     }
 
     @Override
@@ -165,8 +193,10 @@ public class NotificationServiceImpl implements NotificationService {
         if (emitters.isEmpty()) {
             return;
         }
-        for (Map.Entry<Long, SseEmitter> entry : emitters.entrySet()) {
-            heartbeatEmitter(entry.getKey(), entry.getValue());
+        for (Map.Entry<Long, java.util.Deque<SseEmitter>> entry : emitters.entrySet()) {
+            for (SseEmitter emitter : new ArrayList<>(entry.getValue())) {
+                heartbeatEmitter(entry.getKey(), emitter);
+            }
         }
     }
 
@@ -181,7 +211,7 @@ public class NotificationServiceImpl implements NotificationService {
             emitter.send(SseEmitter.event().comment("hb"));
         } catch (Exception e) {
             businessMetrics.recordNotificationConnectionFailure("heartbeat");
-            emitters.remove(userId, emitter);
+            removeEmitter(userId, emitter);
             try {
                 emitter.complete();
             } catch (Exception ignored) {
@@ -191,13 +221,17 @@ public class NotificationServiceImpl implements NotificationService {
     }
 
     private void emit(Long userId, Notification notification) {
-        SseEmitter emitter = emitters.get(userId);
-        if (emitter != null) {
+        java.util.Deque<SseEmitter> group = emitters.get(userId);
+        if (group == null || group.isEmpty()) {
+            return;
+        }
+        // 快照遍历：发送失败会在回调里摘除连接，直接遍历原 Deque 可能并发修改
+        for (SseEmitter emitter : new ArrayList<>(group)) {
             try {
                 emitter.send(SseEmitter.event().name("notification").data(notification));
             } catch (IOException | IllegalStateException e) {
                 businessMetrics.recordNotificationConnectionFailure("emit");
-                emitters.remove(userId, emitter);
+                removeEmitter(userId, emitter);
                 log.debug("SSE send failed for user {}, removed emitter", userId);
             }
         }

@@ -238,7 +238,7 @@ async function batchApprove() {
 /** 默认聚焦"待审核"——审核员进来先看待办，而不是混在历史单据里找 */
 const filters = reactive<{ status: number | null }>({ status: 1 })
 
-function statusLabel(s: number | undefined) { return ({ 1: '待审核', 2: '已通过', 3: '已驳回' } as Record<number, string>)[s as number] || '未知' }
+function statusLabel(s: number | undefined) { return ({ 1: '待审核', 2: '已通过', 3: '已驳回', 4: '已失效' } as Record<number, string>)[s as number] || '未知' }
 function statusTagType(s: number | undefined): 'primary' | 'success' | 'info' | 'warning' | 'danger' {
   const map: Record<number, 'primary' | 'success' | 'info' | 'warning' | 'danger'> = { 1: 'warning', 2: 'success', 3: 'danger' }
   return map[s as number] || 'info'

@@ -198,7 +198,9 @@ class GrowthReportServiceTest {
     @Test
     @DisplayName("重算 — SET 片段不含 teacher_comment/teacher_id，version+1")
     void regenerate_DoesNotOverwriteComment() {
-        StudentGrowthReport report = report(1L, 3, 2, "已写好的总评", TEACHER_ID);
+        // INC-135：已发布报告不再允许直接重算（原实现会把家长已看到的版本静默打回草稿），
+        // 因此这里改用草稿态报告验证「重算不动总评」的核心断言
+        StudentGrowthReport report = report(1L, 3, 1, "已写好的总评", TEACHER_ID);
         when(reportMapper.selectById(1L)).thenReturn(report);
         when(classStudentMapper.selectList(any())).thenReturn(List.of());
         when(attendanceMapper.selectList(any())).thenReturn(List.of());
@@ -215,8 +217,18 @@ class GrowthReportServiceTest {
         String sqlSet = captor.getValue().getSqlSet();
         assertThat(sqlSet).contains("stats_json=").contains("version = version + 1");
         assertThat(sqlSet).doesNotContain("teacher_comment").doesNotContain("teacher_id");
-        // 已发布报告重算后回退草稿（status=1）
-        assertThat(captor.getValue().getParamNameValuePairs().containsValue(1)).isTrue();
+    }
+
+    @Test
+    @DisplayName("重算 — 已发布报告一律 409，须先撤销发布（INC-135）")
+    void regenerate_rejectsPublishedReport() {
+        StudentGrowthReport published = report(2L, 1, 2, "已发布总评", TEACHER_ID);
+        when(reportMapper.selectById(2L)).thenReturn(published);
+
+        BusinessException ex = org.junit.jupiter.api.Assertions
+                .assertThrows(BusinessException.class, () -> service.regenerate(2L, 3));
+        assertThat(ex.getCode()).isEqualTo(409);
+        verify(reportMapper, never()).update(any(), any());
     }
 
     @Test

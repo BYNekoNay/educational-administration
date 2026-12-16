@@ -45,6 +45,10 @@ public class EnrollmentContractService {
     private final UserMapper userMapper;
     private final EntityNameResolver nameResolver;
 
+    /** INC-110：合同版本号取自机构配置（可选依赖，单测手工构造时为 null 则退回默认版本）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.system.service.SysConfigService sysConfigService;
+
     public List<EnrollmentContract> listByEnrollment(Long enrollmentId) {
         Enrollment enrollment = enrollmentMapper.selectById(enrollmentId);
         if (enrollment == null) throw new BusinessException(404, "报名记录不存在");
@@ -188,6 +192,10 @@ public class EnrollmentContractService {
                 throw new BusinessException(409, "该合同已由其他家长签署，不能重复签署；如需变更请联系教务");
             }
             if (contract.getSignerId() != null && StringUtils.hasText(contract.getSignedPdfUrl())) {
+                // INC-109：幂等返回前补一次 bind 自愈。历史上 bind 在事务内，
+                // 曾因绑定失败连带回滚/或事务提交后进程崩溃而留下「已签署 + PDF 存在 + 无文件归属」，
+                // 这类孤儿文件在存储清理里会被当成无用文件删掉，家长再打开合同就是 404。
+                bindContractPdf(contract, parentUserId, false);
                 return getWithDisplay(contract); // 幂等返回
             }
             // 同一签署人但 PDF 缺失：继续补生成，签署信息不覆盖
@@ -196,12 +204,40 @@ public class EnrollmentContractService {
 
         String signerName = request != null && StringUtils.hasText(request.getSignerName())
                 ? request.getSignerName().trim() : defaultSignerName(parentUserId);
-        String version = request != null && StringUtils.hasText(request.getContractVersion())
-                ? request.getContractVersion().trim()
-                : (StringUtils.hasText(contract.getContractVersion()) ? contract.getContractVersion() : "v1.0");
+        // INC-110：合同版本号一律由服务端决定，忽略客户端上报——
+        // 客户端可传任意 version 字符串，事后无法证明家长签的是哪一版模板，合同证据链失效。
+        String version = currentContractVersion(contract);
 
-        contract.setStatus(2);
+        // INC-109：状态翻转改为带原状态条件的 CAS，两个家长并发签署时只有先到的事务能写入签署人，
+        // 后到者 affected=0 → 409 刷新，不再出现「B 覆盖 A 的签署人/IP/时间」。
+        // 同一次写入里显式把 signed_pdf_url 置空：updateById 默认忽略 null 字段（FieldStrategy.NOT_NULL），
+        // 此前 contract.setSignedPdfUrl(null) + updateById 是空操作，补生成期间旧 PDF 地址仍留在库中。
+        Integer originalStatus = contract.getStatus();
+        com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<EnrollmentContract> flip =
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<EnrollmentContract>()
+                        .eq(EnrollmentContract::getId, contractId)
+                        .set(EnrollmentContract::getStatus, 2)
+                        .set(EnrollmentContract::getSignedPdfUrl, null);
+        if (originalStatus == null) {
+            flip.isNull(EnrollmentContract::getStatus);
+        } else {
+            flip.eq(EnrollmentContract::getStatus, originalStatus);
+        }
         if (!resumeSameSigner) {
+            flip.set(EnrollmentContract::getSignedTime, LocalDateTime.now())
+               .set(EnrollmentContract::getSignerId, parentUserId)
+               .set(EnrollmentContract::getSignerName, signerName)
+               .set(EnrollmentContract::getSignIp, ip)
+               .set(EnrollmentContract::getSignUserAgent, truncate(userAgent, 255))
+               .set(EnrollmentContract::getContractVersion, version);
+        }
+        if (contractMapper.update(null, flip) == 0) {
+            throw new BusinessException(409, "合同状态已被其他操作变更，请刷新后重试");
+        }
+        contract.setStatus(2);
+        contract.setSignedPdfUrl(null);
+        if (!resumeSameSigner) {
+            // 内存对象必须与上面 CAS 写入的列保持一致，否则方法返回值里签署痕迹为空
             contract.setSignedTime(LocalDateTime.now());
             contract.setSignerId(parentUserId);
             contract.setSignerName(signerName);
@@ -212,23 +248,75 @@ public class EnrollmentContractService {
             signerName = contract.getSignerName() != null ? contract.getSignerName() : signerName;
             version = contract.getContractVersion() != null ? contract.getContractVersion() : version;
         }
-        contract.setSignedPdfUrl(null);
-        contractMapper.updateById(contract);
 
+        // PDF 生成/入库失败直接抛出 → 整个事务回滚，不会留下「已签署但没有合同文件」的半态。
+        // 文件归属登记与绑定放到事务提交后（bindContractPdf），避免绑定异常连带吞掉签署结果，
+        // 失败后由下一次签署调用或幂等返回自愈。
         byte[] pdf = contractPdfService.generate(contract);
         String url = fileStorageService.storeGeneratedPdf(pdf);
+        int attached = contractMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<EnrollmentContract>()
+                        .eq(EnrollmentContract::getId, contractId)
+                        .eq(EnrollmentContract::getStatus, 2)
+                        .set(EnrollmentContract::getSignedPdfUrl, url));
+        if (attached == 0) {
+            throw new BusinessException(409, "合同文件写入失败，请重新签署");
+        }
         contract.setSignedPdfUrl(url);
-        contractMapper.updateById(contract);
-        fileAssetService.register(FileAssetService.storedNameOf(url),
-                "报名合同-" + contract.getId() + ".pdf", "application/pdf",
-                (long) pdf.length, parentUserId);
-        fileAssetService.bind(url, FileAssetService.BIZ_ENROLLMENT_CONTRACT, contract.getId());
+        bindContractPdf(contract, parentUserId, true, (long) pdf.length);
 
         operationLogService.log("报名合同",
                 "家长签署电子合同（合同ID=" + contract.getId() + "，版本=" + version
                         + "，签署人=" + signerName + "）",
                 "ENROLLMENT_CONTRACT", contract.getId());
         return getWithDisplay(contract);
+    }
+
+    /**
+     * INC-110：服务端合同版本号。取机构配置 {@code contract.version}，缺省 v1.0；
+     * 已有合同的版本优先保留（同一份合同不能改判版本号）。
+     */
+    private String currentContractVersion(EnrollmentContract contract) {
+        if (contract != null && StringUtils.hasText(contract.getContractVersion())) {
+            return contract.getContractVersion().trim();
+        }
+        if (sysConfigService != null) {
+            try {
+                String configured = sysConfigService.getString("contract.version", null);
+                if (StringUtils.hasText(configured)) {
+                    return configured.trim();
+                }
+            } catch (Exception ignored) {
+                // 配置读取失败退回默认版本，不阻断签署
+            }
+        }
+        return "v1.0";
+    }
+
+    /** INC-109：文件归属登记 + 绑定（事务提交后执行，失败只记日志，可由后续调用自愈）。 */
+    private void bindContractPdf(EnrollmentContract contract, Long operatorId, boolean registerFile) {
+        bindContractPdf(contract, operatorId, registerFile, null);
+    }
+
+    private void bindContractPdf(EnrollmentContract contract, Long operatorId,
+                                 boolean registerFile, Long fileSize) {
+        if (contract == null || !StringUtils.hasText(contract.getSignedPdfUrl())) {
+            return;
+        }
+        final Long contractId = contract.getId();
+        final String url = contract.getSignedPdfUrl();
+        com.pzhu.eduadmin.common.AfterCommitNotifier.run(() -> {
+            try {
+                if (registerFile) {
+                    fileAssetService.register(FileAssetService.storedNameOf(url),
+                            "报名合同-" + contractId + ".pdf", "application/pdf",
+                            fileSize == null ? 0L : fileSize, operatorId);
+                }
+                fileAssetService.bind(url, FileAssetService.BIZ_ENROLLMENT_CONTRACT, contractId);
+            } catch (Exception e) {
+                log.warn("合同文件归属登记失败，将在下次签署调用时重试: contractId={}, url={}", contractId, url, e);
+            }
+        });
     }
 
     /** 管理端归档已签署合同。 */

@@ -35,6 +35,45 @@ public class ExamServiceImpl implements ExamService {
     private final com.pzhu.eduadmin.modules.file.service.FileAssetService fileAssetService;
     private final OperationLogService operationLogService;
 
+    /** INC-80：过期考级项目的补录开关（默认关闭，开启后允许对已考完的项目报名/录分/发证）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.system.service.SysConfigService sysConfigService;
+
+    /** INC-80 的补录开关配置键。 */
+    static final String BACKFILL_KEY = "exam.backfill_allowed";
+
+    /**
+     * INC-80：校验考级项目的考试日期是否仍开放操作。
+     *
+     * <p>默认拒绝三类越界动作：考试日期已过去的报名、录分、发证。
+     * 机构确实需要补录历史场次时，由 {@code exam.backfill_allowed=true} 放行，
+     * 放行时在操作日志里写明，避免「补录」变成常态化的数据造假通道。</p>
+     *
+     * @param action 动作名（报名 / 修改 / 发证），用于拼装错误文案
+     */
+    private void assertExamDateOpen(ExamLevel level, String action) {
+        if (level == null || level.getExamDate() == null) {
+            return; // 未填考试日期的项目视为长期有效，不做臆测拦截
+        }
+        if (!level.getExamDate().isBefore(java.time.LocalDate.now())) {
+            return;
+        }
+        boolean backfill = sysConfigService != null
+                && sysConfigService.getBoolean(BACKFILL_KEY, false);
+        if (backfill) {
+            try {
+                operationLogService.log("考级管理", "补录模式放行过期项目的" + action
+                        + "（项目=" + level.getLevelName() + "，考试日期=" + level.getExamDate() + "）");
+            } catch (Exception ignored) {
+                // 审计失败不阻断业务，但补录本身仍已被放行，属可接受降级
+            }
+            return;
+        }
+        throw new BusinessException(409, "该考级项目的考试日期为 " + level.getExamDate()
+                + "，已过期，不能" + action + "。确需补录历史场次，请到「系统参数」开启 "
+                + BACKFILL_KEY + " 后再操作");
+    }
+
     private static final Map<String, SFunction<ExamLevel, ?>> LEVEL_SORT_MAP = Map.of(
             "id", ExamLevel::getId,
             "name", ExamLevel::getName,
@@ -145,6 +184,11 @@ public class ExamServiceImpl implements ExamService {
         signup.setScore(null);
         signup.setCertificateNo(null);
         signup.setCertificateFileUrl(null);
+        // INC-139：证书状态与发证时间同样属于「颁发证书」端点独占字段。
+        // 原剥离清单漏了这两项，客户端可在报名接口直接传 certificateStatus=1 / 未来的发证时间，
+        // 造出一条「未发证却被统计为已获证」的记录，且时间戳与真实发证动作无关。
+        signup.setCertificateStatus(null);
+        signup.setCertificateIssuedAt(null);
         signup.setIsDeleted(null);
 
         if (signup.getStudentId() == null) throw new BusinessException(400, "学员ID不能为空");
@@ -152,6 +196,10 @@ public class ExamServiceImpl implements ExamService {
         if (examLevelMapper.selectById(signup.getExamId()) == null) {
             throw new BusinessException(404, "考级项目不存在");
         }
+        // INC-80：项目考试日期已经过去的，默认不能再报名。
+        // 此前完全不校验 exam_date，可以给一场三个月前就结束的考级新建报名，
+        // 随后录分、发证，家长端出现「未来才考、却已拿到证书」的记录，年度考级统计也被一起带偏。
+        assertExamDateOpen(examLevelMapper.selectById(signup.getExamId()), "报名");
         Student student = studentMapper.selectById(signup.getStudentId());
         if (student == null) {
             throw new BusinessException(404, "学员不存在");
@@ -198,10 +246,17 @@ public class ExamServiceImpl implements ExamService {
         // 证书字段只能走「颁发证书」端点，普通编辑一律剥离
         signup.setCertificateNo(null);
         signup.setCertificateFileUrl(null);
+        // INC-139：同 createExamSignup，普通编辑也不能改判证书状态与发证时间
+        signup.setCertificateStatus(null);
+        signup.setCertificateIssuedAt(null);
         if (signup.getScore() != null
                 && (signup.getScore().compareTo(java.math.BigDecimal.ZERO) < 0
                 || signup.getScore().compareTo(java.math.BigDecimal.valueOf(100)) > 0)) {
             throw new BusinessException(400, "考试成绩必须在 0-100 之间");
+        }
+        // INC-80：录分（含标记已考试）同样受考试日期约束——过期项目默认不能继续写入结果
+        if (signup.getScore() != null || Integer.valueOf(2).equals(signup.getStatus())) {
+            assertExamDateOpen(examLevelMapper.selectById(existing.getExamId()), "录入成绩");
         }
         // 剥离服务端控制的审计字段，防止客户端覆盖报名时间
         signup.setCreateTime(null);
@@ -303,11 +358,18 @@ public class ExamServiceImpl implements ExamService {
         if (!Integer.valueOf(3).equals(existing.getStatus())) {
             throw new BusinessException(409, "仅已发证的报名可撤销发证");
         }
+        // INC-140：撤销发证＝证书作废。原实现只把 certificate_status 改成 2，
+        // 电子文件地址、发证时间、编号都原样保留，家长端依旧能下载那张「已作废」的 PDF，
+        // 机构对外声称的"撤销"在系统里没有任何实际效力。
+        // 现在同步清空证书文件（原地址写进审计日志留证，需要时可由运维从存储找回），
+        // 证书编号保留不回收——uk_certificate_no 要求编号唯一，重新发证必须换新号。
+        String revokedFileUrl = existing.getCertificateFileUrl();
         int updated = examSignupMapper.update(null, new LambdaUpdateWrapper<ExamSignup>()
                 .eq(ExamSignup::getId, signupId)
                 .eq(ExamSignup::getStatus, 3)
                 .set(ExamSignup::getStatus, 2)
                 .set(ExamSignup::getCertificateStatus, 2)
+                .set(ExamSignup::getCertificateFileUrl, null)
                 .set(ExamSignup::getUpdateTime, LocalDateTime.now()));
         if (updated == 0) {
             ExamSignup latest = examSignupMapper.selectById(signupId);
@@ -318,12 +380,29 @@ public class ExamServiceImpl implements ExamService {
         }
         existing.setStatus(2);
         existing.setCertificateStatus(2);
+        // INC-111：撤销发证后证书文件已无人可读（家长端 410），必须释放归属，
+        // 否则它永远占着上传者配额，存储清理任务也不会把它当成孤儿。
+        if (fileAssetService != null) {
+            fileAssetService.unbind(revokedFileUrl,
+                    com.pzhu.eduadmin.modules.file.service.FileAssetService.BIZ_CERTIFICATE, signupId);
+        }
+        existing.setCertificateFileUrl(null);
         // selectById 不带学员姓名（仅在列表 enrich 时回填），审计前单独取一次，避免记录成“学员=null”
         Student student = studentMapper.selectById(existing.getStudentId());
         String studentName = student != null ? student.getName() : ("id=" + existing.getStudentId());
+        // 线上验证（V41）：operation_log.operation 为 VARCHAR(100)，原文案拼完整
+        // /api/files/... 地址加原因后必然超长 → Data too long → 撤销整体回滚。
+        // 这里只记文件存储名（去掉 /api/files/ 前缀），文案仍保持「撤销发证」开头供审计检索；
+        // 极端超长由 OperationLogServiceImpl.fitOperation 兜底截断。
+        String revokedFileName = "无";
+        if (revokedFileUrl != null && !revokedFileUrl.isBlank()) {
+            int slash = revokedFileUrl.lastIndexOf('/');
+            revokedFileName = slash >= 0 ? revokedFileUrl.substring(slash + 1) : revokedFileUrl;
+        }
         operationLogService.logStrict("考级管理",
                 "撤销发证（学员=" + studentName + "，报名id=" + signupId
-                        + "，证书编号=" + existing.getCertificateNo()
+                        + "，证号=" + existing.getCertificateNo()
+                        + "，原证书=" + revokedFileName
                         + "，已发证→已考试，原因=" + reason + "）",
                 "EXAM_SIGNUP", signupId);
         return existing;
@@ -347,6 +426,8 @@ public class ExamServiceImpl implements ExamService {
         if (current == null || (current != 2 && current != 3)) {
             throw new BusinessException(409, "该报名尚未录入考试成绩，不能发证（请先在报名列表录入成绩）");
         }
+        // INC-80：发证也必须落在考试日期尚未过期的项目上（补录开关打开时放行并留痕）
+        assertExamDateOpen(examLevelMapper.selectById(existing.getExamId()), "颁发证书");
         LambdaUpdateWrapper<ExamSignup> wrapper = new LambdaUpdateWrapper<ExamSignup>()
                 .eq(ExamSignup::getId, signupId)
                 .eq(ExamSignup::getStatus, current)

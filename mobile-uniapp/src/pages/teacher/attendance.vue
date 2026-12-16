@@ -49,7 +49,10 @@
         <scroll-view v-else scroll-y class="att-list" :style="{ maxHeight: '50vh' }">
           <view class="cell student-cell" v-for="s in students" :key="s.studentId">
             <view class="cell-body">
-              <text class="cell-title">{{ s.studentName || '学员' + s.studentId }}</text>
+              <text class="cell-title">{{ s.studentName || '学员' + s.studentId }}
+                <text v-if="s.rosterTag === 'left'" class="roster-tag">当日在班·现已离班</text>
+                <text v-else-if="s.rosterTag === 'makeup'" class="roster-tag">补课插班·不扣课时</text>
+              </text>
               <text class="stu-account" :class="{ 'stu-account-warn': isAccountWarn(s) }">{{ accountText(s) }}</text>
             </view>
             <view class="cell-footer">
@@ -432,6 +435,15 @@ onMounted(async () => {
   margin-top: 4rpx;
   font-size: 22rpx;
   color: #8C7E74;
+}
+/* INC-73/89：点名名单来源标注（当日在班现已离班 / 补课插班） */
+.roster-tag {
+  margin-left: 8rpx;
+  padding: 2rpx 10rpx;
+  font-size: 20rpx;
+  color: #B26A00;
+  background: #FFF4E0;
+  border-radius: 8rpx;
 }
 .stu-account-warn {
   color: #D97706;
