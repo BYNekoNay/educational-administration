@@ -39,6 +39,10 @@ public class ReminderService {
     private final SysConfigService sysConfigService;
     private final UserMapper userMapper;
 
+    /** INC-157：逾期试听汇总（可选依赖，纯单测环境为 null 时跳过）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.lead.mapper.TrialBookingMapper trialBookingMapper;
+
     @Scheduled(cron = "0 */10 * * * ?", zone = "Asia/Shanghai")
     public void sendLessonReminders() {
         try {
@@ -208,6 +212,51 @@ public class ReminderService {
                         .in(User::getRoleCode, "SUPER_ADMIN", "EDU_ADMIN"));
         for (User admin : admins) {
             sendOnce(admin.getId(), "ATTENDANCE_PENDING", "结课考勤待补录", content, lessonId);
+        }
+    }
+
+    /**
+     * INC-157：已过期望日期仍未确认的试听，每天上午汇总提醒教务。
+     *
+     * <p>首页待办（INC-121）会排除「期望日期已过」的试听申请，这本身是对的——那些单已不可能
+     * 按原样安排；但系统里没有任何入口把它们关掉，被排除后等于<b>静默消失</b>：
+     * 角标不计数、明细不展示，家长等不到回复，销售也不会再回看。这里补一条每日汇总，
+     * 让这批单子至少每天被点名一次，由教务决定改期还是取消。</p>
+     */
+    @Scheduled(cron = "0 15 9 * * ?", zone = "Asia/Shanghai")
+    public void sendOverdueTrialReminders() {
+        if (trialBookingMapper == null) {
+            return;
+        }
+        try {
+            LocalDate today = LocalDate.now();
+            List<com.pzhu.eduadmin.modules.lead.entity.TrialBooking> overdue =
+                    trialBookingMapper.selectList(
+                            new LambdaQueryWrapper<com.pzhu.eduadmin.modules.lead.entity.TrialBooking>()
+                                    .eq(com.pzhu.eduadmin.modules.lead.entity.TrialBooking::getStatus, 0)
+                                    .isNotNull(com.pzhu.eduadmin.modules.lead.entity.TrialBooking::getPreferredDate)
+                                    .lt(com.pzhu.eduadmin.modules.lead.entity.TrialBooking::getPreferredDate, today)
+                                    .orderByAsc(com.pzhu.eduadmin.modules.lead.entity.TrialBooking::getPreferredDate)
+                                    .last("LIMIT 200"));
+            if (overdue.isEmpty()) {
+                return;
+            }
+            long earliestDays = java.time.temporal.ChronoUnit.DAYS.between(
+                    overdue.get(0).getPreferredDate(), today);
+            String content = "有 " + overdue.size() + " 条试听申请已超过家长填写的期望日期仍未确认"
+                    + "（最早已逾期 " + earliestDays + " 天），这些申请不计入首页待办，请尽快改期或取消，"
+                    + "避免家长长期得不到回复。";
+            List<User> admins = userMapper.selectList(
+                    new LambdaQueryWrapper<User>()
+                            .eq(User::getStatus, 1)
+                            .in(User::getRoleCode, "SUPER_ADMIN", "EDU_ADMIN"));
+            for (User admin : admins) {
+                // 去重键按天，同一天重复扫描（含任务重启补跑）不会再刷一条
+                sendOnce(admin.getId(), "TRIAL_OVERDUE", "待确认试听已逾期", content, null, "TRIAL_OVERDUE");
+            }
+            log.info("逾期试听汇总：{} 条，通知教务 {} 人", overdue.size(), admins.size());
+        } catch (Exception e) {
+            log.error("定时任务 sendOverdueTrialReminders 执行异常", e);
         }
     }
 

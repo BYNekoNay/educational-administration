@@ -42,22 +42,38 @@ public class SysConfigServiceImpl implements SysConfigService {
 
     private volatile long loadedAt = 0L;
 
-    private final Map<String, String> cache = new ConcurrentHashMap<>();
+    /**
+     * INC-159：缓存改为「不可变快照 + 整体换引用」。
+     *
+     * <p>原先是一个共享的 {@code ConcurrentHashMap}，{@code ensureLoaded()} 在
+     * {@code synchronized(this)} 里做「读库 → cache.clear() → 逐条 put」，而
+     * {@code updateValue()} 与 {@code listAll()} 根本不受同一把锁保护，直接读写这张表。
+     * 两种交错都会出错：</p>
+     * <ol>
+     *   <li><b>空窗</b>：{@code clear()} 之后到 put 完成之前，并发请求读到的是缺 key 的缓存，
+     *       于是 {@code getInt/getBoolean} 全部回落到代码默认值——参数页明明配了 30 天，
+     *       这一瞬间业务却按默认 7 天跑；</li>
+     *   <li><b>旧值覆盖新值</b>：重载线程先 {@code selectList} 拿到旧快照，随后管理员改了参数并
+     *       {@code cache.put} 新值，重载线程再 clear+put 把旧快照盖回去，
+     *       新值最长要等一个 TTL 才重新可见（且期间页面显示与生效值不一致）。</li>
+     * </ol>
+     *
+     * <p>现在所有写路径都在 {@link #reloadLock} 内「构造新 Map → 一次性替换引用」，
+     * 读路径把 volatile 引用取到局部变量再查，既没有空窗也不会被半更新的缓存打断。</p>
+     */
+    private final Object reloadLock = new Object();
+    private volatile Map<String, String> cache = Map.of();
     private volatile boolean loaded = false;
 
     @Override
     public List<SysConfig> listAll() {
         List<SysConfig> list = sysConfigMapper.selectList(new LambdaQueryWrapper<SysConfig>()
                 .orderByAsc(SysConfig::getGroupCode).orderByAsc(SysConfig::getConfigKey));
-        cache.clear();
-        for (SysConfig config : list) {
-            if (config.getConfigKey() != null && config.getConfigValue() != null) {
-                cache.put(config.getConfigKey(), config.getConfigValue());
-            }
+        synchronized (reloadLock) {
+            replaceCacheLocked(list);
+            // INC-120：listAll 是强制刷新入口（参数页保存后也会回读），刷新时间戳避免紧接着又重载一次
+            loadedAt = System.currentTimeMillis();
         }
-        loaded = true;
-        // INC-120：listAll 是强制刷新入口（参数页保存后也会回读），刷新时间戳避免紧接着又重载一次
-        loadedAt = System.currentTimeMillis();
         return list;
     }
 
@@ -132,10 +148,15 @@ public class SysConfigServiceImpl implements SysConfigService {
         existing.setOperatorId(operatorId);
         existing.setUpdateTime(LocalDateTime.now());
         sysConfigMapper.updateById(existing);
-        cache.put(key, value.trim());
-        loaded = true;
-        // INC-120：本实例改的值立刻可见，刷新时间戳；其它实例最迟一个 TTL 后自动跟上
-        loadedAt = System.currentTimeMillis();
+        // INC-159：改库与换缓存引用放在同一把锁里，重载线程不可能用「改库前读到的旧快照」覆盖本次新值
+        synchronized (reloadLock) {
+            Map<String, String> next = new java.util.HashMap<>(cache);
+            next.put(key, value.trim());
+            cache = java.util.Collections.unmodifiableMap(next);
+            loaded = true;
+            // INC-120：本实例改的值立刻可见，刷新时间戳；其它实例最迟一个 TTL 后自动跟上
+            loadedAt = System.currentTimeMillis();
+        }
 
         try {
             operationLogService.logAs(operatorId, null, "系统参数",
@@ -148,7 +169,21 @@ public class SysConfigServiceImpl implements SysConfigService {
 
     private String getValue(String key) {
         ensureLoaded();
-        return key != null ? cache.get(key) : null;
+        // INC-159：先把 volatile 引用取到局部变量，读的是完整快照，不会撞上「正在重建」的中间态
+        Map<String, String> snapshot = cache;
+        return key != null ? snapshot.get(key) : null;
+    }
+
+    /** 用一批数据库记录整体替换缓存快照（调用方必须持有 {@link #reloadLock}）。 */
+    private void replaceCacheLocked(List<SysConfig> list) {
+        Map<String, String> next = new java.util.HashMap<>();
+        for (SysConfig config : list) {
+            if (config.getConfigKey() != null && config.getConfigValue() != null) {
+                next.put(config.getConfigKey(), config.getConfigValue());
+            }
+        }
+        cache = java.util.Collections.unmodifiableMap(next);
+        loaded = true;
     }
 
     private void ensureLoaded() {
@@ -156,19 +191,14 @@ public class SysConfigServiceImpl implements SysConfigService {
         if (loaded && System.currentTimeMillis() - loadedAt < CACHE_TTL_MILLIS) {
             return;
         }
-        synchronized (this) {
+        synchronized (reloadLock) {
             if (loaded && System.currentTimeMillis() - loadedAt < CACHE_TTL_MILLIS) {
                 return;
             }
             try {
                 List<SysConfig> list = sysConfigMapper.selectList(new LambdaQueryWrapper<>());
-                cache.clear();
-                for (SysConfig config : list) {
-                    if (config.getConfigKey() != null && config.getConfigValue() != null) {
-                        cache.put(config.getConfigKey(), config.getConfigValue());
-                    }
-                }
-                loaded = true;
+                // INC-159：读库 → 建新 Map → 一次性换引用，全程不出现「缓存被清空」的窗口
+                replaceCacheLocked(list);
                 loadedAt = System.currentTimeMillis();
             } catch (Exception e) {
                 log.warn("系统参数加载失败，本次使用默认值: {}", e.getMessage());

@@ -185,7 +185,11 @@ public class AttendanceRateCalculator {
                 continue; // 课次当天还没加入
             }
             LocalDate leave = cs.getLeaveTime() != null ? cs.getLeaveTime().toLocalDate() : null;
-            if (leave == null && cs.getStatus() != null && cs.getStatus() == 2) {
+            // INC-154：离班有两个终态——2-转出（转班时写入）与 3-已退出（退班/全额退费退班）。
+            // 此前兜底只认 status=2，而退班链路（StudentServiceImpl.withdrawStudent、
+            // FinanceServiceImpl 全额退费退班）写的正是 3，这些行一旦缺 leave_time 就永远留在名册里，
+            // 到课率分母被已离开学员长期虚占，退班学员的历史到课率反而变差。
+            if (leave == null && cs.getStatus() != null && (cs.getStatus() == 2 || cs.getStatus() == 3)) {
                 // 历史数据缺失离班时点：以行更新时间近似
                 leave = cs.getUpdateTime() != null ? cs.getUpdateTime().toLocalDate() : null;
             }

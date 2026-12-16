@@ -52,6 +52,10 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
     private final com.pzhu.eduadmin.modules.finance.mapper.LessonFlowMapper lessonFlowMapper;
     private final com.pzhu.eduadmin.modules.statistics.service.OperationLogService operationLogService;
 
+    /** INC-162：撤销请假审批前的补课联动校验（可选依赖，纯单测环境未注入时跳过）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.student.mapper.MakeupLessonMapper makeupLessonMapper;
+
     @Override
     public List<LeaveRequest> getByParent(Long parentUserId, Long studentId) {
         LambdaQueryWrapper<LeaveRequest> wrapper = new LambdaQueryWrapper<LeaveRequest>()
@@ -455,6 +459,20 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
         }
         if (!StringUtils.hasText(reason)) {
             throw new BusinessException(400, "撤销原因不能为空");
+        }
+        // INC-162：批准时系统会自动生成一条补课安排（见 audit → 补课链路）。
+        // 撤销审批若不加联动，会出现「请假回到待审批、补课单却仍挂在课表上」：
+        // 老师按补课排了教室，事后撤销才发现这条请假根本不该通过；
+        // 已完成(1)的补课更麻烦——它的到课考勤是挂在这条请假上的，撤销后到课率无从回退。
+        if (makeupLessonMapper != null) {
+            Long activeMakeups = makeupLessonMapper.selectCount(
+                    new LambdaQueryWrapper<com.pzhu.eduadmin.modules.student.entity.MakeupLesson>()
+                            .eq(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getLeaveRequestId, id)
+                            .in(com.pzhu.eduadmin.modules.student.entity.MakeupLesson::getStatus, 0, 1));
+            if (activeMakeups != null && activeMakeups > 0) {
+                throw new BusinessException(409,
+                        "该请假已安排补课（待补课或已完成共 " + activeMakeups + " 条），请先取消补课安排再撤销审批");
+            }
         }
         int updated = leaveRequestMapper.update(null,
                 new LambdaUpdateWrapper<LeaveRequest>()

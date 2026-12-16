@@ -26,6 +26,8 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import org.springframework.test.util.ReflectionTestUtils;
+
 import java.time.LocalDate;
 import java.util.Collections;
 import java.util.List;
@@ -47,6 +49,8 @@ class LeaveRequestServiceMockTest {
     @Mock private AttendanceMapper attendanceMapper;
     @Mock private ScheduleLessonMapper scheduleLessonMapper;
     @Mock private ClassStudentMapper classStudentMapper;
+    /** INC-162：撤销审批会写严格审计，缺这个 mock 时构造注入拿到 null 直接 NPE。 */
+    @Mock private com.pzhu.eduadmin.modules.statistics.service.OperationLogService operationLogService;
 
     @InjectMocks
     private LeaveRequestServiceImpl leaveRequestService;
@@ -60,6 +64,9 @@ class LeaveRequestServiceMockTest {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(configuration, ""), Attendance.class);
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(configuration, ""), ScheduleLesson.class);
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(configuration, ""), ClassStudent.class);
+        // INC-162：撤销审批前查补课安排，wrapper 需要 MakeupLesson 的列缓存
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(configuration, ""),
+                com.pzhu.eduadmin.modules.student.entity.MakeupLesson.class);
     }
 
     // ============ submitLeaveRequest ============
@@ -294,6 +301,56 @@ class LeaveRequestServiceMockTest {
                 .hasMessageContaining("已取消");
 
         verify(attendanceMapper, never()).insert(any(Attendance.class));
+    }
+
+    @Test
+    @DisplayName("INC-162：撤销批准时若仍有补课安排（待补课/已完成）— 抛出 409")
+    void revoke_Approve_blockedByActiveMakeup() {
+        com.pzhu.eduadmin.modules.student.mapper.MakeupLessonMapper makeupMapper =
+                org.mockito.Mockito.mock(com.pzhu.eduadmin.modules.student.mapper.MakeupLessonMapper.class);
+        ReflectionTestUtils.setField(leaveRequestService, "makeupLessonMapper", makeupMapper);
+
+        LeaveRequest lr = new LeaveRequest();
+        lr.setId(6L);
+        lr.setStudentId(10L);
+        lr.setStatus(2); // 已通过
+        lr.setLessonDate(LocalDate.now().plusDays(2));
+        when(leaveRequestMapper.selectById(6L)).thenReturn(lr);
+        when(makeupMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(1L);
+
+        assertThatThrownBy(() -> leaveRequestService.revokeApproval(6L, 99L, "误批"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("请先取消补课安排");
+
+        // 撤销动作本身不能落库
+        verify(leaveRequestMapper, never()).update(any(), any(LambdaUpdateWrapper.class));
+    }
+
+    @Test
+    @DisplayName("INC-162：无补课安排时撤销审批照常放行（不回归）")
+    void revoke_Approve_passesWhenNoMakeup() {
+        com.pzhu.eduadmin.modules.student.mapper.MakeupLessonMapper makeupMapper =
+                org.mockito.Mockito.mock(com.pzhu.eduadmin.modules.student.mapper.MakeupLessonMapper.class);
+        ReflectionTestUtils.setField(leaveRequestService, "makeupLessonMapper", makeupMapper);
+
+        LeaveRequest lr = new LeaveRequest();
+        lr.setId(7L);
+        lr.setStudentId(10L);
+        lr.setStatus(2);
+        lr.setScheduleId(71L);
+        lr.setLessonDate(LocalDate.now().minusDays(1));
+        when(leaveRequestMapper.selectById(7L)).thenReturn(lr);
+        when(makeupMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
+        when(leaveRequestMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
+        ScheduleLesson past = new ScheduleLesson();
+        past.setId(71L);
+        past.setStatus(2);
+        past.setLessonDate(LocalDate.now().minusDays(1));
+        when(scheduleLessonMapper.selectById(71L)).thenReturn(past);
+
+        LeaveRequest result = leaveRequestService.revokeApproval(7L, 99L, "误批");
+
+        assertThat(result.getStatus()).isEqualTo(1);
     }
 
     @Test

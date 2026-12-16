@@ -369,7 +369,8 @@ class PricingPaymentTest {
     @Test
     @DisplayName("退费通过：核销置撤销，默认不回退券配额")
     void refund_revokesRedemptionWithoutQuotaReturn() {
-        RefundRecord record = refundRecord("8");
+        // INC-160：撤销优惠核销/终止合同只在「课时退干净」时触发，故场景改为全额退费（lessonCount = 剩余课时）。
+        RefundRecord record = refundRecord("10");
         stubRefundBasics(record, "10", "20");
         PromotionRedemption redemption = new PromotionRedemption();
         redemption.setId(9L);
@@ -392,7 +393,8 @@ class PricingPaymentTest {
     @Test
     @DisplayName("退费通过且课时完全未消耗 + 券配置回退：used_count 回退")
     void refund_untouchedLessonsReturnsQuota() {
-        RefundRecord record = refundRecord("8");
+        // INC-160：课时完全未消耗 → 本次退费即退干净，才允许回退券配额。
+        RefundRecord record = refundRecord("20");
         stubRefundBasics(record, "20", "20");
         PromotionRedemption redemption = new PromotionRedemption();
         redemption.setId(9L);

@@ -90,6 +90,10 @@ public class EnrollmentContractService {
     public EnrollmentContract create(Long enrollmentId, EnrollmentContractRequest request, Long uploaderId) {
         Enrollment enrollment = enrollmentMapper.selectById(enrollmentId);
         if (enrollment == null) throw new BusinessException(404, "报名记录不存在");
+        // INC-156：报名已进入终态（驳回/失效/已退费/撤回/退班）时不再新建合同。
+        // 此前可以给一条 7-已撤回的报名挂合同，家长端「待签合同」列表照样出现，
+        // 签完还生成 PDF 与文件归属，形成「没有对应缴费却有一份生效合同」的对账黑洞。
+        assertEnrollmentContractable(enrollment, "上传合同");
         if (request == null || !StringUtils.hasText(request.getFileUrl())) {
             throw new BusinessException(400, "合同附件不能为空，请先上传文件");
         }
@@ -176,6 +180,10 @@ public class EnrollmentContractService {
         if (bindingCount == null || bindingCount == 0) {
             throw new BusinessException(403, "无权签署该合同");
         }
+        // INC-156：签署入口此前完全不读报名状态——报名被驳回/撤回/退费后，
+        // 家长端列表里那条「待签署」合同依然能签，签完还生成 PDF 与文件归属，
+        // 系统里就留下一份对应不到任何有效缴费的合同。
+        assertEnrollmentContractable(enrollmentMapper.selectById(contract.getEnrollmentId()), "签署合同");
         Integer status = contract.getStatus();
         if (Integer.valueOf(4).equals(status)) {
             throw new BusinessException(409, "合同已终止，无法签署");
@@ -352,6 +360,79 @@ public class EnrollmentContractService {
                 "终止合同（合同ID=" + contractId + "，原因=" + (StringUtils.hasText(reason) ? reason : "未填写") + "）",
                 "ENROLLMENT_CONTRACT", contractId);
         return getWithDisplay(contract);
+    }
+
+    /**
+     * INC-156：允许挂合同的报名状态——1-待审核、2-待缴费、3-已缴费。
+     * 4-已驳回 / 5-已失效 / 6-已退费 / 7-已撤回 都属于「这单已经不算数」，
+     * 再上传或签署合同会造出对应不到任何有效缴费的合同与 PDF。
+     */
+    private static final java.util.Set<Integer> CONTRACTABLE_ENROLLMENT_STATUS =
+            java.util.Set.of(1, 2, 3);
+
+    private void assertEnrollmentContractable(Enrollment enrollment, String action) {
+        if (enrollment == null) {
+            throw new BusinessException(404, "报名记录不存在");
+        }
+        Integer status = enrollment.getStatus();
+        if (status == null || !CONTRACTABLE_ENROLLMENT_STATUS.contains(status)) {
+            throw new BusinessException(409, "该报名当前为「" + enrollmentStatusText(status)
+                    + "」，不能" + action + "；如需继续请先重新报名缴费");
+        }
+    }
+
+    private String enrollmentStatusText(Integer status) {
+        if (status == null) return "未知";
+        return switch (status) {
+            case 1 -> "待审核";
+            case 2 -> "待缴费";
+            case 3 -> "已缴费";
+            case 4 -> "已驳回";
+            case 5 -> "已失效";
+            case 6 -> "已退费";
+            case 7 -> "已撤回";
+            default -> "未知(" + status + ")";
+        };
+    }
+
+    /**
+     * INC-156：报名被撤回/驳回时收尾尚未签署的合同，返回处理条数。
+     *
+     * <p>此前报名流程结束（撤回、驳回、超时失效）后，该报名下 status=1 的待签署合同会永远
+     * 挂在家长端「待签署」里，签下去又会撞上本条守卫，形成一条既关不掉又能反复看见的死条目。</p>
+     *
+     * <p>待签署(1) → 已终止(4) 在手工入口是被状态机禁止的跳跃（见 {@link #updateStatus}），
+     * 这里属于服务端随业务流程的收尾豁免，因此逐条写审计说明原因。</p>
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public int terminatePendingByEnrollment(Long enrollmentId, String reason) {
+        if (enrollmentId == null) {
+            return 0;
+        }
+        List<EnrollmentContract> pending = contractMapper.selectList(new LambdaQueryWrapper<EnrollmentContract>()
+                .eq(EnrollmentContract::getEnrollmentId, enrollmentId)
+                .eq(EnrollmentContract::getStatus, 1));
+        for (EnrollmentContract contract : pending) {
+            String suffix = "报名流程终止，待签署合同自动终止"
+                    + (StringUtils.hasText(reason) ? "：" + reason.trim() : "");
+            contractMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<EnrollmentContract>()
+                            .eq(EnrollmentContract::getId, contract.getId())
+                            .eq(EnrollmentContract::getStatus, 1)
+                            .set(EnrollmentContract::getStatus, 4)
+                            .set(EnrollmentContract::getRemark, StringUtils.hasText(contract.getRemark())
+                                    ? contract.getRemark() + "；" + suffix : suffix));
+            try {
+                operationLogService.log("报名合同",
+                        "报名流程终止自动终止待签署合同（合同ID=" + contract.getId()
+                                + "，报名ID=" + enrollmentId + "，原因="
+                                + (StringUtils.hasText(reason) ? reason.trim() : "未填写") + "）",
+                        "ENROLLMENT_CONTRACT", contract.getId());
+            } catch (Exception ignored) {
+                // 审计失败不阻断收尾
+            }
+        }
+        return pending.size();
     }
 
     private EnrollmentContract requireContract(Long enrollmentId, Long contractId) {

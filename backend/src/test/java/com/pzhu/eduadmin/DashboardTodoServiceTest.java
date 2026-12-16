@@ -25,6 +25,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -74,6 +75,8 @@ class DashboardTodoServiceTest {
         TableInfoHelper.initTableInfo(asst, TeacherLeave.class);
         TableInfoHelper.initTableInfo(asst, RefundRecord.class);
         TableInfoHelper.initTableInfo(asst, com.pzhu.eduadmin.modules.lead.entity.LeadInfo.class);
+        // INC-157：试听计数/明细 wrapper 使用 Lambda 列名，需要实体列缓存
+        TableInfoHelper.initTableInfo(asst, com.pzhu.eduadmin.modules.lead.entity.TrialBooking.class);
     }
 
     @BeforeEach
@@ -176,6 +179,30 @@ class DashboardTodoServiceTest {
                 (List<DashboardTodoService.TodoItem>) result.get("items");
         assertThat(items.stream().anyMatch(i -> "trial".equals(i.key())
                 && i.title().contains("周子墨"))).isTrue();
+    }
+
+    @Test
+    @DisplayName("INC-157：试听角标计数与首页明细使用同一过滤口径（都排除已过期望日期）")
+    void trialCountAndItems_shareSameFilter() {
+        when(trialBookingMapper.selectCount(any())).thenReturn(1L);
+        when(trialBookingMapper.selectPage(any(), any())).thenReturn(new Page<>(1, 5));
+
+        service.collect("EDU_ADMIN");
+
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.Wrapper<com.pzhu.eduadmin.modules.lead.entity.TrialBooking>> countWrapper =
+                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+        verify(trialBookingMapper).selectCount(countWrapper.capture());
+        String countSql = countWrapper.getValue().getSqlSegment();
+
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.Wrapper<com.pzhu.eduadmin.modules.lead.entity.TrialBooking>> pageWrapper =
+                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+        verify(trialBookingMapper).selectPage(any(), pageWrapper.capture());
+        String pageSql = pageWrapper.getValue().getSqlSegment();
+
+        // 两处都必须带上「期望日期未过期」这一条件，否则角标与点进去的条数会不一致
+        assertThat(countSql).contains("preferred_date");
+        assertThat(pageSql).contains("preferred_date");
+        assertThat(pageSql).contains("status");
     }
 
     @Test

@@ -54,6 +54,11 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class MakeupServiceImpl implements MakeupService {
 
+    /** INC-161：补课时改写到课考勤的备注标记（撤销时据此识别，不能改文案）。 */
+    static final String MAKEUP_ATTEND_REMARK = "补课到课（不扣课时）";
+    /** INC-161：标记后拼接原始请假备注，撤销补课时还原。 */
+    static final String MAKEUP_LEAVE_MARK = "｜原请假备注：";
+
     private final MakeupLessonMapper makeupLessonMapper;
     private final LeaveRequestMapper leaveRequestMapper;
     private final ScheduleLessonMapper scheduleLessonMapper;
@@ -247,6 +252,15 @@ public class MakeupServiceImpl implements MakeupService {
         if (targetLesson == null) {
             throw new BusinessException(404, "补课目标课次不存在，无法标记完成");
         }
+        // INC-161：目标课次被取消（3）或改判为已调课（4）后，补课安排已经失去落点，
+        // 但补课单仍是 0-待补课，点「补课完成」会照常写一条到课考勤并计入到课率——
+        // 学员其实没在任何一节课上出现过。
+        Integer targetStatus = targetLesson.getStatus();
+        if (targetStatus != null && targetStatus != 1 && targetStatus != 2) {
+            throw new BusinessException(409, targetStatus == 3
+                    ? "补课目标课次已取消，不能标记补课完成；请重新安排补课到有效课次"
+                    : "补课目标课次已调课，原课次不再上课；请重新安排补课到调整后的课次");
+        }
         if (targetLesson.getLessonDate() != null && targetLesson.getLessonDate().isAfter(java.time.LocalDate.now())) {
             throw new BusinessException(409, "目标课次尚未开始，不能标记补课完成");
         }
@@ -265,6 +279,31 @@ public class MakeupServiceImpl implements MakeupService {
                 .eq(ClassStudent::getStatus, 1));
         if (activeMembership == null || activeMembership == 0) {
             throw new BusinessException(409, "该学员已不在任何在读班级（可能已退班），无法完成补课");
+        }
+        // INC-161：只要求「在任意班级在读」是不够的——补课单绑的是本课程，学员若已转到别的课程、
+        // 只靠另一门课的在籍就能把这门课的补课上完，到课率与课时台账对不上。
+        // 因此再校验一层：目标课次所在班级或本课程其它班级必须有在读名单（老数据无 courseId 时沿用宽松口径）。
+        if (makeup.getCourseId() != null) {
+            boolean inTargetClass = targetLesson.getClassId() != null
+                    && classStudentMapper.selectCount(new LambdaQueryWrapper<ClassStudent>()
+                            .eq(ClassStudent::getStudentId, makeup.getStudentId())
+                            .eq(ClassStudent::getClassId, targetLesson.getClassId())
+                            .eq(ClassStudent::getStatus, 1)) > 0;
+            if (!inTargetClass) {
+                List<Long> courseClassIds = classGroupMapper.selectList(
+                                new LambdaQueryWrapper<ClassGroup>()
+                                        .eq(ClassGroup::getCourseId, makeup.getCourseId())
+                                        .select(ClassGroup::getId))
+                        .stream().map(ClassGroup::getId).collect(Collectors.toList());
+                boolean inCourse = !courseClassIds.isEmpty()
+                        && classStudentMapper.selectCount(new LambdaQueryWrapper<ClassStudent>()
+                                .eq(ClassStudent::getStudentId, makeup.getStudentId())
+                                .in(ClassStudent::getClassId, courseClassIds)
+                                .eq(ClassStudent::getStatus, 1)) > 0;
+                if (!inCourse) {
+                    throw new BusinessException(409, "该学员已不在本课程的任何在读班级（可能已转课或退班），无法完成补课");
+                }
+            }
         }
         // CAS 0→1
         int updated = makeupLessonMapper.update(null, new LambdaUpdateWrapper<MakeupLesson>()
@@ -327,8 +366,26 @@ public class MakeupServiceImpl implements MakeupService {
                     .eq(Attendance::getLessonId, makeup.getTargetScheduleId())
                     .eq(Attendance::getStudentId, makeup.getStudentId()));
             if (makeupAttendance != null && makeupAttendance.getRemark() != null
-                    && makeupAttendance.getRemark().startsWith("补课到课")) {
-                attendanceMapper.deleteById(makeupAttendance.getId());
+                    && makeupAttendance.getRemark().startsWith(MAKEUP_ATTEND_REMARK)) {
+                // INC-161：如果这条考勤原本是「请假」记录被补课改写来的，撤销时必须还原成请假，
+                // 而不是整行删掉——删除会让家长那条请假在考勤里彻底消失，
+                // 到课率里少一个分母分子，且重新审批请假时也不再有任何痕迹。
+                int mark = makeupAttendance.getRemark().indexOf(MAKEUP_LEAVE_MARK);
+                if (mark >= 0) {
+                    String original = makeupAttendance.getRemark()
+                            .substring(mark + MAKEUP_LEAVE_MARK.length());
+                    attendanceMapper.update(null, new LambdaUpdateWrapper<Attendance>()
+                            .eq(Attendance::getId, makeupAttendance.getId())
+                            .eq(Attendance::getStatus, 1)
+                            .set(Attendance::getStatus, 3)
+                            .set(Attendance::getDeductLessons, BigDecimal.ZERO)
+                            .set(Attendance::getRequiredLessons, BigDecimal.ZERO)
+                            .set(Attendance::getArrearLessons, BigDecimal.ZERO)
+                            .set(Attendance::getCheckTime, null)
+                            .set(Attendance::getRemark, original));
+                } else {
+                    attendanceMapper.deleteById(makeupAttendance.getId());
+                }
             }
         }
         operationLogService.logStrict("学员管理",
@@ -352,12 +409,15 @@ public class MakeupServiceImpl implements MakeupService {
             // 目标课次可能已被请假审批预置为 status=3（同一天全班的请假记录）。
             // 补课完成说明学员实际到课：把该记录改为到课且不扣课时。
             if (existing.getStatus() != null && existing.getStatus() == 3) {
+                // INC-161：改写前把原请假备注留在标记后面，撤销补课时据此还原，
+                // 否则原记录被 deleteById 吞掉，家长那条请假在系统里彻底消失、到课率也回不去。
+                String original = existing.getRemark() == null ? "" : existing.getRemark();
                 existing.setStatus(1);
                 existing.setDeductLessons(BigDecimal.ZERO);
                 existing.setRequiredLessons(BigDecimal.ZERO);
                 existing.setArrearLessons(BigDecimal.ZERO);
                 existing.setCheckTime(LocalDateTime.now());
-                existing.setRemark("补课到课（不扣课时）");
+                existing.setRemark(MAKEUP_ATTEND_REMARK + MAKEUP_LEAVE_MARK + original);
                 attendanceMapper.updateById(existing);
             }
             return;
@@ -370,7 +430,7 @@ public class MakeupServiceImpl implements MakeupService {
         record.setRequiredLessons(BigDecimal.ZERO);
         record.setArrearLessons(BigDecimal.ZERO);
         record.setCheckTime(LocalDateTime.now());
-        record.setRemark("补课到课（不扣课时）");
+        record.setRemark(MAKEUP_ATTEND_REMARK);
         try {
             attendanceMapper.insert(record);
         } catch (DuplicateKeyException ignored) {

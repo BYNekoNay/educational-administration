@@ -143,12 +143,28 @@ public class TrialServiceImpl implements TrialService {
      * 而且 {@code resolveOrCreateLead} 只认 0/1/2/3，长期会让漏斗数据彻底失真。</p>
      *
      * <p>只回退仍停在 2-已预约 的线索；已到访(3)/已转化(4)/已关闭(5) 属于后续事实，不因一次取消倒退。</p>
+     *
+     * <p>INC-158：回退前必须确认该线索下<b>没有其它仍然有效的试听预约</b>。
+     * {@code resolveOrCreateLead} 按「手机号 + 学员名」复用线索，所以同一条线索可以同时挂着
+     * 多张试听单（例如家长给孩子约了周六又加约周一）。此前取消其中任意一张都会无条件把线索
+     * 从 2-已预约 拉回 1-跟进中，而另一张试听还好好排在系统里——顾问待办显示「未预约」，
+     * 实际孩子当天要来访，漏斗上也会出现「有预约记录但线索从未预约」的自相矛盾。</p>
      */
     private void revertLeadOnTrialFailed(TrialBooking booking, String reasonText) {
         if (booking == null || booking.getLeadId() == null) {
             return;
         }
         try {
+            // INC-158：同线索仍有 0-待确认 / 1-已确认 的其它试听单时不动线索状态
+            Long activeSiblings = trialBookingMapper.selectCount(new LambdaQueryWrapper<TrialBooking>()
+                    .eq(TrialBooking::getLeadId, booking.getLeadId())
+                    .ne(TrialBooking::getId, booking.getId())
+                    .in(TrialBooking::getStatus, STATUS_PENDING, STATUS_CONFIRMED));
+            if (activeSiblings != null && activeSiblings > 0) {
+                log.info("线索 {} 仍有 {} 张有效试听单，取消单 {} 不回退线索状态",
+                        booking.getLeadId(), activeSiblings, booking.getId());
+                return;
+            }
             int updated = leadInfoMapper.update(null, new LambdaUpdateWrapper<LeadInfo>()
                     .eq(LeadInfo::getId, booking.getLeadId())
                     .eq(LeadInfo::getStatus, 2)
@@ -157,8 +173,11 @@ public class TrialServiceImpl implements TrialService {
                 LeadInfo lead = leadInfoMapper.selectById(booking.getLeadId());
                 String merged = lead != null && StringUtils.hasText(lead.getRemark())
                         ? lead.getRemark() + "；" + reasonText : reasonText;
+                // INC-158：备注仍走「读→拼→写」，加 status=1 前置条件把它锁在本次回退成功之后，
+                // 并发下另一条链路若已把线索推进到 3/4，这里不会再把备注盖到别的状态上。
                 leadInfoMapper.update(null, new LambdaUpdateWrapper<LeadInfo>()
                         .eq(LeadInfo::getId, booking.getLeadId())
+                        .eq(LeadInfo::getStatus, 1)
                         .set(LeadInfo::getRemark, merged));
             }
         } catch (Exception e) {

@@ -609,6 +609,10 @@ public class EnrollmentServiceImpl implements EnrollmentService {
         if (status == 2) {
             enrollment.setHoldExpireTime(LocalDateTime.now()
                     .plusHours(sysConfigService.getInt("enrollment.hold_hours", 24)));
+        } else {
+            // INC-156：驳回即报名流程终止，收尾该报名下仍未签署的合同，
+            // 否则家长会一直看到一条永远签不了（本方已加报名状态守卫）也关不掉的待签署条目。
+            terminatePendingContractsQuietly(id, "报名被驳回");
         }
 
         // 操作日志
@@ -777,6 +781,8 @@ public class EnrollmentServiceImpl implements EnrollmentService {
         }
         enrollment.setStatus(7);
         enrollment.setAuditRemark("家长主动撤回");
+        // INC-156：撤回同理，待签署合同不应继续挂在家长端
+        terminatePendingContractsQuietly(id, "家长撤回报名");
         try {
             operationLogService.log("报名管理", "家长撤回待审核报名（学员="
                     + nameResolver.getStudentName(enrollment.getStudentId())
@@ -788,6 +794,38 @@ public class EnrollmentServiceImpl implements EnrollmentService {
     }
 
     // ======================== 时间冲突检测 ========================
+
+    /**
+     * INC-156：报名流程终止（驳回 / 家长撤回）时收尾该报名下仍未签署的合同（1-待签署 → 4-已终止）。
+     *
+     * <p>直接走 {@code contractMapper} 而不是注入 {@code EnrollmentContractService}，
+     * 避免 报名服务 ↔ 合同服务 ↔ 合同守卫 形成循环依赖；收尾失败只告警，
+     * 不回滚报名状态变更（合同残留可以人工终止，报名状态不能因为附件问题退回）。</p>
+     */
+    private void terminatePendingContractsQuietly(Long enrollmentId, String reason) {
+        try {
+            List<EnrollmentContract> pending = contractMapper.selectList(
+                    new LambdaQueryWrapper<EnrollmentContract>()
+                            .eq(EnrollmentContract::getEnrollmentId, enrollmentId)
+                            .eq(EnrollmentContract::getStatus, 1));
+            for (EnrollmentContract contract : pending) {
+                String suffix = "报名流程终止，待签署合同自动终止：" + reason;
+                int rows = contractMapper.update(null, new LambdaUpdateWrapper<EnrollmentContract>()
+                        .eq(EnrollmentContract::getId, contract.getId())
+                        .eq(EnrollmentContract::getStatus, 1)
+                        .set(EnrollmentContract::getStatus, 4)
+                        .set(EnrollmentContract::getRemark, contract.getRemark() == null || contract.getRemark().isBlank()
+                                ? suffix : contract.getRemark() + "；" + suffix));
+                if (rows > 0) {
+                    operationLogService.log("报名合同", "报名流程终止自动终止待签署合同（合同ID="
+                            + contract.getId() + "，报名ID=" + enrollmentId + "，原因=" + reason + "）",
+                            "ENROLLMENT_CONTRACT", contract.getId());
+                }
+            }
+        } catch (Exception e) {
+            log.warn("收尾待签署合同失败: enrollmentId={}, {}", enrollmentId, e.getMessage());
+        }
+    }
 
     /**
      * 检测学员已报名班级与目标班级是否存在排课时间冲突（用于报名准入校验）。

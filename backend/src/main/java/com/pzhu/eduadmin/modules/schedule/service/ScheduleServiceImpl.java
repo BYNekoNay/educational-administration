@@ -94,6 +94,10 @@ public class ScheduleServiceImpl implements ScheduleService {
     @Autowired(required = false)
     private com.pzhu.eduadmin.modules.enrollment.service.EnrollmentContractGuard contractGuard;
 
+    /** INC-163：快速调课后失效该课次上的待审调课申请（复用结课侧同一套收尾，单测环境为 null 时跳过）。 */
+    @Autowired(required = false)
+    private LessonCompletionService lessonCompletionService;
+
     private ClassroomService classroomService() {
         if (classroomService == null) {
             classroomService = new ClassroomServiceImpl(
@@ -927,6 +931,7 @@ public class ScheduleServiceImpl implements ScheduleService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public ScheduleLesson quickAdjustLesson(Long id, QuickAdjustRequest request) {
         ScheduleLesson lesson = scheduleLessonMapper.selectById(id);
         if (lesson == null) {
@@ -992,6 +997,20 @@ public class ScheduleServiceImpl implements ScheduleService {
                 .set(ScheduleLesson::getEndTime, request.getEndTime()));
         if (updated == 0) {
             throw new BusinessException(409, "课次已被其他教务调整，请刷新后重试");
+        }
+
+        // INC-163：时间已被教务搬走，该课次上「按旧时间提出」的待审调课申请立即失效并告知申请人。
+        // 收尾只处理调课单：请假针对的还是同一节课，补课安排也随课次一起搬家，都不该撤销。
+        if (lessonCompletionService != null) {
+            try {
+                int invalidated = lessonCompletionService.invalidatePendingAdjustRequests(
+                        lesson, "课次时间已被教务直接调整");
+                if (invalidated > 0) {
+                    log.info("快速调课 lessonId={}：{} 条待审调课申请已失效", id, invalidated);
+                }
+            } catch (Exception e) {
+                log.warn("快速调课收尾待审调课申请失败: lessonId={}", id, e);
+            }
         }
 
         // 旧时间信息用于文案/审计

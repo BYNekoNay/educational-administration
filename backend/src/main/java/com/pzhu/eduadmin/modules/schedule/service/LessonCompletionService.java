@@ -153,36 +153,7 @@ public class LessonCompletionService {
             return;
         }
         String reasonText = (cause == null || cause.isBlank()) ? "课次已失效" : cause.trim();
-        if (scheduleAdjustRequestMapper != null) {
-            List<com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest> pendingAdjusts =
-                    scheduleAdjustRequestMapper.selectList(
-                            new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<
-                                    com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest>()
-                                    .eq(com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest::getLessonId,
-                                            lesson.getId())
-                                    .eq(com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest::getStatus, 1));
-            if (!pendingAdjusts.isEmpty()) {
-                scheduleAdjustRequestMapper.update(null,
-                        new LambdaUpdateWrapper<com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest>()
-                                .in(com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest::getId,
-                                        pendingAdjusts.stream()
-                                                .map(com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest::getId)
-                                                .toList())
-                                .eq(com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest::getStatus, 1)
-                                .set(com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest::getStatus, 4)
-                                .set(com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest::getAuditRemark,
-                                        reasonText + "，调课申请自动失效"));
-                if (notificationService != null) {
-                    for (com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest req : pendingAdjusts) {
-                        notifyRequestInvalid(req.getApplicantId(), "调课申请已失效",
-                                "你为「" + lesson.getLessonDate() + " " + lesson.getStartTime() + "」课次提交的调课申请"
-                                        + "（原因：" + (req.getReason() == null ? "未填写" : req.getReason())
-                                        + "）已因" + reasonText + "而自动失效，如需调整请联系教务重新排课。",
-                                "ADJUST_INVALID:" + req.getId() + ":");
-                    }
-                }
-            }
-        }
+        invalidatePendingAdjustRequests(lesson, reasonText);
         if (leaveRequestMapper != null) {
             List<com.pzhu.eduadmin.modules.attendance.entity.LeaveRequest> pendingLeaves =
                     leaveRequestMapper.selectList(
@@ -232,6 +203,53 @@ public class LessonCompletionService {
                 log.warn("收尾待补课记录失败: lessonId={}", lesson.getId(), e);
             }
         }
+    }
+
+    /**
+     * INC-163：只失效该课次上的<b>待审调课申请</b>（不动请假、不动补课）。
+     *
+     * <p>快速调课（教务拖拽）直接把课次时间搬走但 status 仍为 1，课次本身还活着：
+     * 请假申请针对的仍是这节课，不该被撤销；而教师此前提交的调课申请里的期望时间
+     * 是按<b>旧时间</b>算的，教务已经把它挪走了，旧申请若继续留在待审队列，
+     * 审批通过会再次搬动同一课次（覆盖教务刚拖好的时间），拒绝又只是走过场。</p>
+     *
+     * @return 失效的调课申请条数
+     */
+    public int invalidatePendingAdjustRequests(ScheduleLesson lesson, String cause) {
+        if (lesson == null || lesson.getId() == null || scheduleAdjustRequestMapper == null) {
+            return 0;
+        }
+        String reasonText = (cause == null || cause.isBlank()) ? "课次已失效" : cause.trim();
+        List<com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest> pendingAdjusts =
+                scheduleAdjustRequestMapper.selectList(
+                        new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<
+                                com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest>()
+                                .eq(com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest::getLessonId,
+                                        lesson.getId())
+                                .eq(com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest::getStatus, 1));
+        if (pendingAdjusts.isEmpty()) {
+            return 0;
+        }
+        scheduleAdjustRequestMapper.update(null,
+                new LambdaUpdateWrapper<com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest>()
+                        .in(com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest::getId,
+                                pendingAdjusts.stream()
+                                        .map(com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest::getId)
+                                        .toList())
+                        .eq(com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest::getStatus, 1)
+                        .set(com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest::getStatus, 4)
+                        .set(com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest::getAuditRemark,
+                                reasonText + "，调课申请自动失效"));
+        if (notificationService != null) {
+            for (com.pzhu.eduadmin.modules.schedule.entity.ScheduleAdjustRequest req : pendingAdjusts) {
+                notifyRequestInvalid(req.getApplicantId(), "调课申请已失效",
+                        "你为「" + lesson.getLessonDate() + " " + lesson.getStartTime() + "」课次提交的调课申请"
+                                + "（原因：" + (req.getReason() == null ? "未填写" : req.getReason())
+                                + "）已因" + reasonText + "而自动失效，如需调整请联系教务重新排课。",
+                        "ADJUST_INVALID:" + req.getId() + ":");
+            }
+        }
+        return pendingAdjusts.size();
     }
 
     /** 失效通知统一走 sendOnce 幂等；通知失败不影响结课主流程。 */

@@ -78,6 +78,41 @@ class SysConfigServiceTest {
     }
 
     @Test
+    @DisplayName("INC-159：并发读参数不会读到缓存重建过程中的空窗")
+    void concurrentRead_neverSeesEmptyWindow() throws Exception {
+        SysConfig baseline = config("enrollment.hold_hours", "24", "INT", 1);
+        when(sysConfigMapper.selectList(any())).thenReturn(List.of(baseline));
+        when(sysConfigMapper.selectById("enrollment.hold_hours")).thenReturn(baseline);
+        when(sysConfigMapper.updateById(any(SysConfig.class))).thenReturn(1);
+        SysConfigServiceImpl service = new SysConfigServiceImpl(sysConfigMapper, operationLogService);
+
+        java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean(false);
+        java.util.concurrent.atomic.AtomicInteger nullHits = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.List<Thread> readers = new java.util.ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            Thread t = new Thread(() -> {
+                while (!stop.get()) {
+                    // 旧实现是 clear + 逐条 put，读线程正好落在中间就会拿到 null 并回落默认值
+                    if (service.getString("enrollment.hold_hours", null) == null) {
+                        nullHits.incrementAndGet();
+                    }
+                }
+            });
+            readers.add(t);
+            t.start();
+        }
+        for (int round = 0; round < 400; round++) {
+            service.updateValue("enrollment.hold_hours", String.valueOf(24 + (round % 5)), 7L);
+        }
+        stop.set(true);
+        for (Thread t : readers) {
+            t.join(5000);
+        }
+
+        assertThat(nullHits.get()).isZero();
+    }
+
+    @Test
     @DisplayName("非法类型：400")
     void update_invalidType() {
         when(sysConfigMapper.selectById("enrollment.hold_hours"))

@@ -19,6 +19,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -28,6 +29,8 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -43,6 +46,8 @@ class ReminderServiceTest {
     @Mock private LessonAccountMapper lessonAccountMapper;
     @Mock private NotificationService notificationService;
     @Mock private com.pzhu.eduadmin.modules.system.service.SysConfigService sysConfigService;
+    /** INC-157：逾期试听汇总需要按角色找教务。 */
+    @Mock private com.pzhu.eduadmin.modules.user.mapper.UserMapper userMapper;
 
     @InjectMocks private ReminderService reminderService;
 
@@ -72,6 +77,9 @@ class ReminderServiceTest {
         TableInfoHelper.initTableInfo(assistant, ParentStudent.class);
         TableInfoHelper.initTableInfo(assistant, LessonAccount.class);
         TableInfoHelper.initTableInfo(assistant, Notification.class);
+        // INC-157：逾期试听汇总涉及的两张表
+        TableInfoHelper.initTableInfo(assistant, com.pzhu.eduadmin.modules.lead.entity.TrialBooking.class);
+        TableInfoHelper.initTableInfo(assistant, com.pzhu.eduadmin.modules.user.entity.User.class);
     }
 
     @Test
@@ -136,6 +144,48 @@ class ReminderServiceTest {
         when(lessonAccountMapper.selectList(any())).thenReturn(List.of(account));
 
         reminderService.sendLessonExpiryReminders();
+
+        verifyNoInteractions(notificationService);
+    }
+
+    @Test
+    @DisplayName("INC-157：已过期望日期仍未确认的试听，每日汇总提醒教务（否则被首页过滤后静默消失）")
+    void sendOverdueTrialReminders_notifiesEduAdmins() {
+        com.pzhu.eduadmin.modules.lead.mapper.TrialBookingMapper trialMapper =
+                org.mockito.Mockito.mock(com.pzhu.eduadmin.modules.lead.mapper.TrialBookingMapper.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(reminderService, "trialBookingMapper", trialMapper);
+
+        com.pzhu.eduadmin.modules.lead.entity.TrialBooking overdue =
+                new com.pzhu.eduadmin.modules.lead.entity.TrialBooking();
+        overdue.setId(9L);
+        overdue.setStatus(0);
+        overdue.setPreferredDate(LocalDate.now().minusDays(3));
+        when(trialMapper.selectList(any())).thenReturn(List.of(overdue));
+
+        com.pzhu.eduadmin.modules.user.entity.User edu = new com.pzhu.eduadmin.modules.user.entity.User();
+        edu.setId(2L);
+        edu.setRoleCode("EDU_ADMIN");
+        when(userMapper.selectList(any())).thenReturn(List.of(edu));
+
+        reminderService.sendOverdueTrialReminders();
+
+        ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+        verify(notificationService).sendOnce(eq(2L), captor.capture(),
+                org.mockito.ArgumentMatchers.contains("TRIAL_OVERDUE:2:"));
+        assertThat(captor.getValue().getType()).isEqualTo("TRIAL_OVERDUE");
+        assertThat(captor.getValue().getTitle()).isEqualTo("待确认试听已逾期");
+        assertThat(captor.getValue().getContent()).contains("已超过家长填写的期望日期");
+    }
+
+    @Test
+    @DisplayName("INC-157：没有逾期试听时不产生任何打扰")
+    void sendOverdueTrialReminders_quietWhenNone() {
+        com.pzhu.eduadmin.modules.lead.mapper.TrialBookingMapper trialMapper =
+                org.mockito.Mockito.mock(com.pzhu.eduadmin.modules.lead.mapper.TrialBookingMapper.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(reminderService, "trialBookingMapper", trialMapper);
+        when(trialMapper.selectList(any())).thenReturn(List.of());
+
+        reminderService.sendOverdueTrialReminders();
 
         verifyNoInteractions(notificationService);
     }

@@ -333,6 +333,33 @@ class LeadTrialTest {
         verify(parentNotifyService).notifyTrialToUser(eq(7L), any(TrialBooking.class), eq("CANCELLED"));
     }
 
+    @Test
+    @DisplayName("INC-158：同线索还有其它有效试听单时，取消其中一张不把线索退回跟进中")
+    void cancelTrial_keepsLeadReservedWhenSiblingActive() {
+        when(trialBookingMapper.selectById(9L)).thenReturn(booking(1));
+        when(trialBookingMapper.update(any(), any())).thenReturn(1);
+        // 该线索下另有 1 张 0-待确认 / 1-已确认 的试听单
+        when(trialBookingMapper.selectCount(any())).thenReturn(1L);
+
+        trialService.cancelTrial(9L, 2L);
+
+        verify(leadInfoMapper, never()).update(eq(null), any());
+    }
+
+    @Test
+    @DisplayName("INC-158：线索下已无有效试听单时，取消仍按 INC-118 退回 1-跟进中并补备注")
+    void cancelTrial_revertsLeadWhenNoSibling() {
+        when(trialBookingMapper.selectById(9L)).thenReturn(booking(1));
+        when(trialBookingMapper.update(any(), any())).thenReturn(1);
+        when(trialBookingMapper.selectCount(any())).thenReturn(0L);
+        when(leadInfoMapper.update(eq(null), any())).thenReturn(1);
+
+        trialService.cancelTrial(9L, 2L);
+
+        // 第一次 CAS 2→1，第二次在 status=1 前提下追加备注
+        verify(leadInfoMapper, org.mockito.Mockito.times(2)).update(eq(null), any());
+    }
+
     // ==================== 家长 H5 ====================
 
     private User parent() {

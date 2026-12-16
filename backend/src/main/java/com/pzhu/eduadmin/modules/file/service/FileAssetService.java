@@ -183,13 +183,17 @@ public class FileAssetService {
         for (FileAsset asset : assets) {
             // 摘掉业务归属并软删登记行：归属没了意味着没有任何业务还能授权别人读它，
             // 软删后 assertQuota 的实时求和自动把额度还给上传者。
+            // INC-155：必须显式刷新 update_time——update(null, wrapper) 不走 MetaObjectHandler 自动填充，
+            // 而 FileOrphanCleaner 正是拿这一列作为「释放时点」计算保留期；不刷新的话
+            // 历史文件在被释放的当晚就会被当成超期孤儿删掉，退费驳回恢复报名后附件已无法找回。
             fileAssetMapper.update(null, new LambdaUpdateWrapper<FileAsset>()
                     .eq(FileAsset::getId, asset.getId())
                     .eq(FileAsset::getBizType, bizType)
                     .eq(FileAsset::getBizId, bizId)
                     .set(FileAsset::getBizType, null)
                     .set(FileAsset::getBizId, null)
-                    .set(FileAsset::getIsDeleted, 1));
+                    .set(FileAsset::getIsDeleted, 1)
+                    .set(FileAsset::getUpdateTime, java.time.LocalDateTime.now()));
         }
         return assets.size();
     }

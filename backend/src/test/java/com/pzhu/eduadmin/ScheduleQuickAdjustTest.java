@@ -207,6 +207,53 @@ class ScheduleQuickAdjustTest {
     }
 
     @Test
+    @DisplayName("INC-163：教务快速调课后，该课次上按旧时间提出的待审调课申请立即失效")
+    void quickAdjust_invalidatesPendingAdjustRequestsOnOldTime() {
+        LocalDate today = LocalDate.now();
+        ScheduleLesson lesson = futureLesson(7L, 5L, 3L, 2L, today.plusDays(1), "10:00", "11:30");
+        ScheduleLesson updated = futureLesson(7L, 5L, 3L, 2L, today.plusDays(3), "14:00", "15:30");
+        when(scheduleLessonMapper.selectById(7L)).thenReturn(lesson, updated);
+        when(classroomMapper.selectById(2L)).thenReturn(activeClassroom());
+        when(scheduleConflictService.checkConflict(any(ScheduleLesson.class))).thenReturn(Collections.emptyList());
+        when(scheduleLessonMapper.update(isNull(), any(LambdaUpdateWrapper.class))).thenReturn(1);
+        stubNameResolution();
+        when(classStudentMapper.selectList(any())).thenReturn(Collections.emptyList());
+
+        com.pzhu.eduadmin.modules.schedule.service.LessonCompletionService completion =
+                org.mockito.Mockito.mock(com.pzhu.eduadmin.modules.schedule.service.LessonCompletionService.class);
+        when(completion.invalidatePendingAdjustRequests(any(ScheduleLesson.class), anyString())).thenReturn(2);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                scheduleService, "lessonCompletionService", completion);
+
+        scheduleService.quickAdjustLesson(7L, request(today.plusDays(3).toString(), "14:00", "15:30", "教务改期"));
+
+        verify(completion).invalidatePendingAdjustRequests(any(ScheduleLesson.class), anyString());
+    }
+
+    @Test
+    @DisplayName("INC-163：CAS 失败（课次已被他人调整）时不做收尾，避免重复失效")
+    void quickAdjust_casFailure_skipsInvalidation() {
+        LocalDate today = LocalDate.now();
+        ScheduleLesson lesson = futureLesson(8L, 5L, 3L, 2L, today.plusDays(1), "10:00", "11:30");
+        when(scheduleLessonMapper.selectById(8L)).thenReturn(lesson);
+        when(classroomMapper.selectById(2L)).thenReturn(activeClassroom());
+        when(scheduleConflictService.checkConflict(any(ScheduleLesson.class))).thenReturn(Collections.emptyList());
+        when(scheduleLessonMapper.update(isNull(), any(LambdaUpdateWrapper.class))).thenReturn(0);
+
+        com.pzhu.eduadmin.modules.schedule.service.LessonCompletionService completion =
+                org.mockito.Mockito.mock(com.pzhu.eduadmin.modules.schedule.service.LessonCompletionService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                scheduleService, "lessonCompletionService", completion);
+
+        assertThatThrownBy(() -> scheduleService.quickAdjustLesson(8L,
+                request(today.plusDays(3).toString(), "14:00", "15:30", "改期")))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("课次已被其他教务调整");
+
+        verify(completion, never()).invalidatePendingAdjustRequests(any(ScheduleLesson.class), anyString());
+    }
+
+    @Test
     @DisplayName("非待上课课次禁止快速调课 → 409")
     void quickAdjust_notPendingStatus() {
         ScheduleLesson lesson = new ScheduleLesson();
@@ -391,3 +438,4 @@ class ScheduleQuickAdjustTest {
         assertThat(scope.get("parentCount")).isEqualTo(1);
     }
 }
+

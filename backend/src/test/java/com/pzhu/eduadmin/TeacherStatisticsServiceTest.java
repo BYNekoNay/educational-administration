@@ -153,6 +153,54 @@ class TeacherStatisticsServiceTest {
         assertThat(result.get("completionRate")).isEqualTo(1.0);
     }
 
+    @Test
+    @DisplayName("INC-154：status=3-已退出 且缺 leave_time 时按 update_time 兜底离班，不再占据应到名册")
+    void rosterAt_quitWithoutLeaveTime_excluded() {
+        // rosterAt(List, date) 不碰任何 mapper，直接构造真实计算器
+        com.pzhu.eduadmin.modules.statistics.service.AttendanceRateCalculator calc =
+                new com.pzhu.eduadmin.modules.statistics.service.AttendanceRateCalculator(null, null, null);
+
+        com.pzhu.eduadmin.modules.course.entity.ClassStudent quit =
+                new com.pzhu.eduadmin.modules.course.entity.ClassStudent();
+        quit.setStudentId(31L);
+        quit.setStatus(3);                       // 3-已退出（退班/全额退费链路写的正是这个）
+        quit.setLeaveTime(null);                 // 历史数据缺离班时点
+        quit.setUpdateTime(java.time.LocalDateTime.of(2026, 11, 20, 10, 0));
+
+        com.pzhu.eduadmin.modules.course.entity.ClassStudent transferred =
+                new com.pzhu.eduadmin.modules.course.entity.ClassStudent();
+        transferred.setStudentId(32L);
+        transferred.setStatus(2);                // 2-转出
+        transferred.setLeaveTime(null);
+        transferred.setUpdateTime(java.time.LocalDateTime.of(2026, 11, 25, 10, 0));
+
+        com.pzhu.eduadmin.modules.course.entity.ClassStudent studying =
+                new com.pzhu.eduadmin.modules.course.entity.ClassStudent();
+        studying.setStudentId(33L);
+        studying.setStatus(1);                   // 1-在班
+
+        Set<Long> roster = calc.rosterAt(List.of(quit, transferred, studying), LocalDate.of(2026, 12, 10));
+
+        assertThat(roster).containsExactly(33L);
+    }
+
+    @Test
+    @DisplayName("INC-154：离班时点晚于课次日期的学员仍应计入当天名册（不误伤历史课次）")
+    void rosterAt_quitAfterLesson_stillCounted() {
+        com.pzhu.eduadmin.modules.statistics.service.AttendanceRateCalculator calc =
+                new com.pzhu.eduadmin.modules.statistics.service.AttendanceRateCalculator(null, null, null);
+
+        com.pzhu.eduadmin.modules.course.entity.ClassStudent quitLater =
+                new com.pzhu.eduadmin.modules.course.entity.ClassStudent();
+        quitLater.setStudentId(41L);
+        quitLater.setStatus(3);
+        quitLater.setUpdateTime(java.time.LocalDateTime.of(2026, 12, 15, 10, 0));
+
+        Set<Long> roster = calc.rosterAt(List.of(quitLater), LocalDate.of(2026, 12, 10));
+
+        assertThat(roster).containsExactly(41L);
+    }
+
     private ScheduleLesson lesson(Long id, LocalDate date, LocalTime start, LocalTime end, int status) {
         ScheduleLesson sl = new ScheduleLesson();
         sl.setId(id);

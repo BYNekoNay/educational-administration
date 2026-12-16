@@ -114,10 +114,8 @@ public class DashboardTodoService {
                 // 但状态仍停在 0-待确认，一直挂在首页待办里计数只增不减，
                 // 销售看久了就把这个角标当噪音忽略。这里排除已过期望日期的申请，
                 // 未填期望日期的（preferred_date IS NULL）依然计入——那些才是真正待处理的。
-                trialBookingMapper.selectCount(new LambdaQueryWrapper<TrialBooking>()
-                        .eq(TrialBooking::getStatus, 0)
-                        .and(w -> w.isNull(TrialBooking::getPreferredDate)
-                                .or().ge(TrialBooking::getPreferredDate, LocalDate.now())))) : 0;
+                // INC-157：口径抽成 pendingTrialWrapper()，与首页明细共用，不再出现「角标 3 条、点进去 8 条」。
+                trialBookingMapper.selectCount(pendingTrialWrapper())) : 0;
         long leadFollowUpCount = seeEdu ? safeCount("到期回访潜客", () ->
                 leadInfoMapper.selectCount(new LambdaQueryWrapper<LeadInfo>()
                         .in(LeadInfo::getStatus, List.of(0, 1, 2, 3))
@@ -296,13 +294,22 @@ public class DashboardTodoService {
         }
     }
 
+    /** INC-157：待确认试听的唯一口径——未确认(0) 且（未填期望日期 或 期望日期未过期）。 */
+    private LambdaQueryWrapper<TrialBooking> pendingTrialWrapper() {
+        return new LambdaQueryWrapper<TrialBooking>()
+                .eq(TrialBooking::getStatus, 0)
+                .and(w -> w.isNull(TrialBooking::getPreferredDate)
+                        .or().ge(TrialBooking::getPreferredDate, LocalDate.now()))
+                .orderByDesc(TrialBooking::getId);
+    }
+
     /** 待确认试听摘要（V19）：潜客学员姓名 + 期望日期/备注，直达试听页签 */
     private List<TodoItem> latestTrialItems() {
         try {
+            // INC-157：明细改用与计数完全相同的过滤条件。此前明细不过滤期望日期，
+            // 已过期的申请会一直占满 PER_CATEGORY_ITEMS 名额，把真正要处理的近期试听挤出首页。
             Page<TrialBooking> page = trialBookingMapper.selectPage(new Page<>(1, PER_CATEGORY_ITEMS),
-                    new LambdaQueryWrapper<TrialBooking>()
-                            .eq(TrialBooking::getStatus, 0)
-                            .orderByDesc(TrialBooking::getId));
+                    pendingTrialWrapper());
             List<TodoItem> items = new ArrayList<>();
             for (TrialBooking t : page.getRecords()) {
                 items.add(new TodoItem("trial", t.getId(),
