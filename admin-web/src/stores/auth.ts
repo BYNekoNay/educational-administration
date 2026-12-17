@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { showError } from '@/utils/error'
 import type { MenuItem } from '@/types'
+import { useNotificationStore } from '@/stores/notification'
 
 interface UserInfo {
   userId: number
@@ -84,6 +85,14 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function logout() {
+    // 统一释放 SSE 长连接并清零未读角标：401 跳转、路由守卫、主动退出都走这里
+    try {
+      const notificationStore = useNotificationStore()
+      notificationStore.disconnect()
+      notificationStore.reset()
+    } catch {
+      // Pinia 尚未激活（极早期启动/独立单测）时忽略
+    }
     token.value = ''
     userInfo.value = null
     roleCode.value = ''

@@ -77,9 +77,9 @@ CALL pz_create_index_if_absent('salary_rule', 'idx_teacher_course',
     'ALTER TABLE salary_rule ADD INDEX idx_teacher_course (teacher_id, course_id)');
 
 -- ---------- 3) 计划§10：退费同人自审开关（默认关闭） ----------
-INSERT INTO sys_config (config_key, config_value, description)
-SELECT 'refund.self_audit_allowed', '0',
-       '是否允许退费申请人与审核人为同一人（0-否，1-是；开启后审核日志标注同人自审）'
+INSERT INTO sys_config (config_key, config_value, value_type, group_code, description, editable)
+SELECT 'refund.self_audit_allowed', '0', 'BOOLEAN', 'FINANCE',
+       '是否允许退费申请人与审核人为同一人（生产保持0，仅单人机构/演示环境放开）', 1
 WHERE NOT EXISTS (SELECT 1 FROM sys_config WHERE config_key = 'refund.self_audit_allowed');
 
 -- ---------- 4) INC-84：申请单状态枚举扩「已失效」 ----------

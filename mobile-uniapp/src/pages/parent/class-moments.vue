@@ -53,6 +53,7 @@ const studentId = ref(getCurrentStudentId())
 const loaded = ref(false)
 // 本页创建的全部 blob: 地址，onUnmounted 统一释放
 const objectUrls = []
+let momentsUnmounted = false
 
 function parseImages(json) {
   if (!json) return []
@@ -96,7 +97,7 @@ const {
   const tasks = []
   rows.forEach(row => row.rawImages.forEach((url, index) => tasks.push({ row, index, url })))
   const downloaded = await mapWithLimit(tasks, 3, task => downloadProtectedFile(task.url))
-  if (sid !== studentId.value) {
+  if (momentsUnmounted || sid !== studentId.value) {
     revokeObjectUrls(downloaded)
     return { records: [], total: 0 }
   }
@@ -147,7 +148,10 @@ function preview(moment, index) {
 }
 
 onMounted(loadData)
-onUnmounted(releaseAll)
+onUnmounted(() => {
+  momentsUnmounted = true
+  releaseAll()
+})
 onReachBottom(loadMoreMoments_)
 </script>
 

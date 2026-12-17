@@ -79,7 +79,7 @@ IFS= read -r confirmation || backup_die "Confirmation was not received"
 
 current_step="stopping the production backend"
 backend_stopped=1
-compose_cmd stop --timeout 30 backend >/dev/null
+compose_cmd stop --timeout 40 backend >/dev/null
 destructive_stage_started=1
 
 current_step="replacing the production database"

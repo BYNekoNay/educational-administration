@@ -20,5 +20,6 @@ FROM nginx:1.27-alpine
 COPY deploy/nginx/default.conf /etc/nginx/conf.d/default.conf
 COPY --from=admin-build /workspace/admin-web/dist /usr/share/nginx/html
 COPY --from=mobile-build /workspace/mobile-uniapp/dist/build/h5-release /usr/share/nginx/html/mobile
+COPY website /usr/share/nginx/html/site
 
 EXPOSE 80

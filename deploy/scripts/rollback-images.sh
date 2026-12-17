@@ -5,7 +5,13 @@ umask 077
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 DEPLOY_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
-COMPOSE_FILE="${COMPOSE_FILE:-$DEPLOY_DIR/docker-compose.yml}"
+if [[ -z "${COMPOSE_FILE:-}" ]]; then
+  if [[ -f "$DEPLOY_DIR/docker-compose.yml" ]]; then
+    COMPOSE_FILE="$DEPLOY_DIR/docker-compose.yml"
+  else
+    COMPOSE_FILE="$DEPLOY_DIR/docker-compose.production.yml"
+  fi
+fi
 ENV_FILE="${ENV_FILE:-$DEPLOY_DIR/.env}"
 
 die() {

@@ -115,15 +115,13 @@ fi
 if [[ -n "${RESTORE_DRILL_LESSON_BALANCE_SQL:-}" ]]; then
   lesson_balance_sql="$RESTORE_DRILL_LESSON_BALANCE_SQL"
 else
-  lesson_balance_sql="SELECT IF(COUNT(*) > 0
-                    AND COALESCE(SUM(remaining_lessons < 0 OR remaining_lessons > total_lessons), 0) = 0, 1, 0)
+  lesson_balance_sql="SELECT IF(COALESCE(SUM(remaining_lessons < 0 OR remaining_lessons > total_lessons), 0) = 0, 1, 0)
                     FROM \`$MYSQL_DATABASE\`.\`lesson_account\` WHERE is_deleted = 0;"
 fi
 if [[ -n "${RESTORE_DRILL_REFUND_SQL:-}" ]]; then
   refund_sql="$RESTORE_DRILL_REFUND_SQL"
 else
-  refund_sql="SELECT IF(COUNT(*) > 0
-             AND COALESCE(SUM(r.amount <= 0 OR r.lesson_count <= 0
+  refund_sql="SELECT IF(COALESCE(SUM(r.amount <= 0 OR r.lesson_count <= 0
                OR p.id IS NULL OR e.id IS NULL), 0) = 0, 1, 0)
              FROM \`$MYSQL_DATABASE\`.\`refund_record\` r
              LEFT JOIN \`$MYSQL_DATABASE\`.\`payment_record\` p ON p.id = r.payment_record_id

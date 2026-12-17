@@ -73,7 +73,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 import { api, downloadProtectedFile, getCurrentStudentId } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
 import StudentSwitcher from '@/components/StudentSwitcher.vue'
@@ -145,6 +145,22 @@ async function loadData() {
   }
 }
 
+const blobRevokeTimers = new Map()
+
+/** H5 端延迟释放 blob: URL；页面卸载时立即清定时器并释放，避免泄漏 */
+function scheduleBlobRevoke(url, delay = 30000) {
+  // #ifdef H5
+  if (typeof url !== 'string' || !url.startsWith('blob:')) return
+  const oldTimer = blobRevokeTimers.get(url)
+  if (oldTimer) clearTimeout(oldTimer)
+  const timer = window.setTimeout(() => {
+    window.URL.revokeObjectURL(url)
+    blobRevokeTimers.delete(url)
+  }, delay)
+  blobRevokeTimers.set(url, timer)
+  // #endif
+}
+
 /** 在线预览：取受保护文件地址后用 uni.previewImage 展示（PDF 走下载） */
 async function previewCert(signup) {
   try {
@@ -153,14 +169,13 @@ async function previewCert(signup) {
     const isImage = /\.(png|jpe?g|gif|webp)$/i.test(signup.certificateFileUrl || '')
     if (isImage) {
       uni.previewImage({ urls: [url] })
+      scheduleBlobRevoke(url)
     } else {
       // 非图片（PDF 等）H5 端直接打开预览地址
       // #ifdef H5
       window.open(url, '_blank')
       // H5 的 downloadProtectedFile 返回 blob: 地址：新标签页打开后延迟释放，避免每次预览泄漏文件内存
-      if (typeof url === 'string' && url.startsWith('blob:')) {
-        setTimeout(() => window.URL.revokeObjectURL(url), 30000)
-      }
+      scheduleBlobRevoke(url)
       // #endif
       // #ifndef H5
       uni.showToast({ title: '请在电脑端查看该格式证书', icon: 'none' })
@@ -185,9 +200,7 @@ async function downloadCert(signup) {
     a.click()
     a.remove()
     // blob: 地址在下载触发后延迟释放，避免每次下载泄漏
-    if (typeof url === 'string' && url.startsWith('blob:')) {
-      setTimeout(() => window.URL.revokeObjectURL(url), 30000)
-    }
+    scheduleBlobRevoke(url)
     // #endif
     // #ifndef H5
     uni.showToast({ title: '小程序端请在证书预览中长按保存', icon: 'none' })
@@ -198,6 +211,15 @@ async function downloadCert(signup) {
 }
 
 onMounted(loadData)
+onUnmounted(() => {
+  // #ifdef H5
+  blobRevokeTimers.forEach((timer, url) => {
+    clearTimeout(timer)
+    window.URL.revokeObjectURL(url)
+  })
+  blobRevokeTimers.clear()
+  // #endif
+})
 </script>
 
 <style scoped>

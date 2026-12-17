@@ -115,7 +115,7 @@
 </template>
 
 <script setup>
-import { reactive, ref } from 'vue'
+import { reactive, ref, onUnmounted } from 'vue'
 import { api, clearSession } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
 
@@ -186,7 +186,7 @@ async function handleRegister() {
     }
 
     uni.showToast({ title: '注册成功', icon: 'success' })
-    setTimeout(() => {
+    redirectTimer = setTimeout(() => {
       if (roleCode === 'PARENT' && students.length === 0) {
         // 新注册家长通常还没有绑定关系：引导去绑定页。
         // 用 redirectTo 替换当前页，避免返回键回到注册表单重复注册。
@@ -214,6 +214,13 @@ async function loadParentStudents() {
     return []
   }
 }
+let redirectTimer = null
+onUnmounted(() => {
+  if (redirectTimer) {
+    clearTimeout(redirectTimer)
+    redirectTimer = null
+  }
+})
 </script>
 
 <style scoped>

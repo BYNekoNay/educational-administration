@@ -27,7 +27,7 @@
 </template>
 
 <script setup>
-import { reactive, ref } from 'vue'
+import { reactive, ref, onUnmounted } from 'vue'
 import { api, clearSession } from '@/utils/request'
 
 const saving = ref(false)
@@ -56,11 +56,12 @@ async function submit() {
       data: { oldPassword: form.oldPassword, newPassword: form.newPassword },
     })
     uni.showToast({ title: '密码已更新，请重新登录', icon: 'none' })
-    setTimeout(() => {
+    const timer = setTimeout(() => {
       // 改密后旧 token 已失效：清空整个会话（token/userInfo/students/currentStudentId）再回登录页
       clearSession()
       uni.reLaunch({ url: '/pages/login/login' })
     }, 800)
+    redirectTimer = timer
   } catch (e) {
     // request.js 已 toast 过则不再重复提示
     if (!e || !e._handled) {
@@ -70,6 +71,13 @@ async function submit() {
     saving.value = false
   }
 }
+let redirectTimer = null
+onUnmounted(() => {
+  if (redirectTimer) {
+    clearTimeout(redirectTimer)
+    redirectTimer = null
+  }
+})
 </script>
 
 <style scoped>

@@ -71,5 +71,6 @@ vi.mock('vue-router', () => ({
     query: {},
   }),
   createRouter: vi.fn(),
+  createWebHistory: vi.fn(),
   createWebHashHistory: vi.fn(),
 }))

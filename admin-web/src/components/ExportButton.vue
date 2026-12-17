@@ -8,9 +8,8 @@
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Download } from '@element-plus/icons-vue'
-import request from '@/api/request'
+import request, { handleUnauthorized } from '@/api/request'
 import axios from 'axios'
-import { useAuthStore } from '@/stores/auth'
 import { showError } from '@/utils/error'
 import { extractBlobErrorMessage, parseBlobMessage } from '@/utils/blobError'
 
@@ -97,9 +96,7 @@ async function handleExport() {
   } catch (e: any) {
     // HTTP 401：与主实例 request.ts 保持一致——清除登录态并跳登录页
     if (e?.response?.status === 401) {
-      const authStore = useAuthStore()
-      authStore.logout()
-      window.location.href = '/login'
+      handleUnauthorized()
       return
     }
     if (e?.handled) return

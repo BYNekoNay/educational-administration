@@ -242,6 +242,7 @@ def generate_report():
 
 def main():
     os.makedirs(SCREENSHOT_DIR, exist_ok=True)
+    os.makedirs(os.path.dirname(REPORT_FILE), exist_ok=True)
 
     print("=" * 70)
     print("  艺培通管理后台 - 前端功能全面测试")

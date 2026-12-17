@@ -525,6 +525,7 @@ function parseImages(raw?: string | null): string[] {
 // 受保护的 /api/files 需要 JWT，不能直接塞进 el-image；统一带 Token 拉取为 Blob URL 后再渲染与预览
 const momentImageMap = reactive<Record<string, string>>({})
 let momentObjectUrls: string[] = []
+let teachingHubUnmounted = false
 function previewImages(row: TeachingMomentRow): string[] {
   return parseImages(row.imageUrls).map((url) => momentImageMap[url]).filter((url): url is string => !!url)
 }
@@ -543,27 +544,43 @@ async function loadMomentImages() {
   const urls = Array.from(new Set(moments.value.flatMap((row) => parseImages(row.imageUrls))))
   const missing = urls.filter((url) => !momentImageMap[url])
   if (missing.length) {
-    await Promise.all(missing.map(async (url) => {
+    const loaded = await Promise.all(missing.map(async (url) => {
       try {
         const blobUrl = await fetchProtectedImageBlobUrl(url)
-        if (blobUrl) {
-          momentImageMap[url] = blobUrl
-          momentObjectUrls.push(blobUrl)
-        }
-      } catch { /* 单张加载失败不阻塞列表 */ }
+        return blobUrl ? { url, blobUrl } : null
+      } catch { return null /* 单张加载失败不阻塞列表 */ }
     }))
+    if (teachingHubUnmounted) {
+      loaded.forEach((item) => { if (item) URL.revokeObjectURL(item.blobUrl) })
+      return
+    }
+    loaded.forEach((item) => {
+      if (!item) return
+      // 同一 url 可能被并发批次写入，只保留一份引用，避免重复与泄漏
+      const existing = momentImageMap[item.url]
+      if (existing) {
+        URL.revokeObjectURL(item.blobUrl)
+        return
+      }
+      momentImageMap[item.url] = item.blobUrl
+      momentObjectUrls.push(item.blobUrl)
+    })
   }
+  if (teachingHubUnmounted) return
   const keep = new Set(urls)
   for (const key of Object.keys(momentImageMap)) {
     if (!keep.has(key)) {
       URL.revokeObjectURL(momentImageMap[key])
+      momentObjectUrls = momentObjectUrls.filter((url) => url !== momentImageMap[key])
       delete momentImageMap[key]
     }
   }
 }
 onBeforeUnmount(() => {
+  teachingHubUnmounted = true
   momentObjectUrls.forEach((url) => URL.revokeObjectURL(url))
   momentObjectUrls = []
+  Object.keys(momentImageMap).forEach((key) => delete momentImageMap[key])
 })
 async function hideMoment(row: TeachingMomentRow) {
   try { await ElMessageBox.confirm('确定下架该课堂瞬间？家长端将不再可见。', '提示', { type: 'warning' }) } catch { return }

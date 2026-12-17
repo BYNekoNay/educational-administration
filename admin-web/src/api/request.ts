@@ -5,7 +5,7 @@ import { getErrorMessage } from '@/utils/error'
 import type { ApiResponse } from '@/types'
 
 const instance = axios.create({
-  baseURL: '/api',
+  baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
   timeout: 10000
 })
 
@@ -31,6 +31,11 @@ function redirectToLogin() {
   const authStore = useAuthStore()
   authStore.logout()
   window.location.href = '/login'
+}
+
+/** 单飞登出：401 等场景统一清登录态、关闭 SSE、跳登录页，供拦截器与导出按钮复用 */
+export function handleUnauthorized() {
+  redirectToLogin()
 }
 
 instance.interceptors.request.use((config) => {

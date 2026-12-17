@@ -75,7 +75,7 @@ db_tmp="$db_file.tmp.$$"
 log INFO "开始备份数据库 $DB_NAME → $db_file"
 set +e
 mysqldump "${MYSQL_ARGS[@]}" \
-  --single-transaction --quick --no-tablespaces \
+  --single-transaction --quick --no-tablespaces --set-gtid-purged=OFF \
   --routines --events --triggers --hex-blob \
   --default-character-set=utf8mb4 \
   "$DB_NAME" | gzip -9 > "$db_tmp"

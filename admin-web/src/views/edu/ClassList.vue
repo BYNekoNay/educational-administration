@@ -213,7 +213,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { showError } from '@/utils/error'
 import { classApi, studentApi, courseApi, teacherApi } from '@/api/edu'
@@ -469,4 +469,10 @@ async function confirmTransfer() {
 }
 
 onMounted(() => { loadData(); loadOptions() })
+onBeforeUnmount(() => {
+  if (studentSearchTimer) {
+    window.clearTimeout(studentSearchTimer)
+    studentSearchTimer = null
+  }
+})
 </script>

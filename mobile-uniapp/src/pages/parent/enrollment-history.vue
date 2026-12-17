@@ -138,7 +138,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { onReachBottom } from '@dcloudio/uni-app'
 import { api, downloadProtectedFile, getCurrentStudentId } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
@@ -256,6 +256,22 @@ function contractsOf(enrollmentId) {
 function contractStatusText(s) {
   return { 1: '待签署', 2: '已签署', 3: '已归档', 4: '已终止' }[Number(s)] || ''
 }
+const blobRevokeTimers = new Map()
+
+/** H5 端延迟释放 blob: URL；页面卸载时立即清定时器并释放，避免泄漏 */
+function scheduleBlobRevoke(url, delay = 30000) {
+  // #ifdef H5
+  if (typeof url !== 'string' || !url.startsWith('blob:')) return
+  const oldTimer = blobRevokeTimers.get(url)
+  if (oldTimer) clearTimeout(oldTimer)
+  const timer = window.setTimeout(() => {
+    window.URL.revokeObjectURL(url)
+    blobRevokeTimers.delete(url)
+  }, delay)
+  blobRevokeTimers.set(url, timer)
+  // #endif
+}
+
 async function openContract(c) {
   try {
     const targetUrl = c.signedPdfUrl || c.fileUrl
@@ -264,14 +280,13 @@ async function openContract(c) {
     const isImage = /\.(png|jpe?g|gif|webp)$/i.test(targetUrl || '')
     if (isImage) {
       uni.previewImage({ urls: [url] })
+      scheduleBlobRevoke(url)
     } else {
       // #ifdef H5
       window.open(url, '_blank')
       // H5 的 downloadProtectedFile 返回 blob: 地址：新标签页打开后延迟释放，
       // 立即 revoke 会导致新标签页读不到内容；不释放则每次查看都泄漏一份文件内存
-      if (typeof url === 'string' && url.startsWith('blob:')) {
-        setTimeout(() => window.URL.revokeObjectURL(url), 30000)
-      }
+      scheduleBlobRevoke(url)
       // #endif
       // #ifndef H5
       uni.showToast({ title: '请在电脑端查看该格式合同', icon: 'none' })
@@ -455,6 +470,15 @@ onMounted(() => {
   fetchData()
 })
 onReachBottom(loadMoreData)
+onUnmounted(() => {
+  // #ifdef H5
+  blobRevokeTimers.forEach((timer, url) => {
+    clearTimeout(timer)
+    window.URL.revokeObjectURL(url)
+  })
+  blobRevokeTimers.clear()
+  // #endif
+})
 </script>
 
 <style scoped>

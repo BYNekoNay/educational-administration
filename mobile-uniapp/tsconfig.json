@@ -9,7 +9,6 @@
     "resolveJsonModule": true,
     "esModuleInterop": true,
     "lib": ["ESNext", "DOM"],
-    "types": ["@dcloudio/types"],
     "paths": {
       "@/*": ["./src/*"]
     },

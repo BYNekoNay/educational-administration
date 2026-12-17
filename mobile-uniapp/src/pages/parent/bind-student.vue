@@ -54,7 +54,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 import { api, getMyStudents, refreshMyStudents } from '@/utils/request'
 import { bindSuccessMessage, validateBindForm, RELATION_OPTIONS, PHONE_PATTERN } from '@/utils/bind-student'
 
@@ -103,7 +103,7 @@ async function submit() {
     uni.showToast({ title: bindSuccessMessage(list.length, fromRegister.value), icon: 'success' })
     studentName.value = ''
     phone.value = ''
-    setTimeout(() => uni.switchTab({ url: '/pages/home/index' }), 800)
+    redirectTimer = setTimeout(() => uni.switchTab({ url: '/pages/home/index' }), 800)
   } catch (e) {
     // 404/409/429 的业务文案已由 request.js 统一 toast，此处不重复弹窗
   } finally {
@@ -116,6 +116,13 @@ onMounted(() => {
   const pages = getCurrentPages()
   const current = pages[pages.length - 1]
   fromRegister.value = current?.options?.from === 'register'
+})
+let redirectTimer = null
+onUnmounted(() => {
+  if (redirectTimer) {
+    clearTimeout(redirectTimer)
+    redirectTimer = null
+  }
 })
 </script>
 

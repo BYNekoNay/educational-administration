@@ -41,7 +41,14 @@ chmod 700 "$BACKUP_DIR"
 
 export BACKUP_DIR
 export BACKUP_RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-14}"
-export COMPOSE_FILE="${COMPOSE_FILE:-$DEPLOY_DIR/docker-compose.yml}"
+if [[ -z "${COMPOSE_FILE:-}" ]]; then
+  if [[ -f "$DEPLOY_DIR/docker-compose.yml" ]]; then
+    COMPOSE_FILE="$DEPLOY_DIR/docker-compose.yml"
+  else
+    COMPOSE_FILE="$DEPLOY_DIR/docker-compose.production.yml"
+  fi
+fi
+export COMPOSE_FILE
 unset BACKUP_OFFSITE_HOOK
 
 backup_output="$(bash "$SCRIPT_DIR/backup-production.sh")"

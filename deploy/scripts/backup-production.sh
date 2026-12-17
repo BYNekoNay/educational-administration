@@ -76,7 +76,7 @@ encrypted_temporary_file="$(mktemp "$backup_directory/.${artifact_name}.XXXXXX.t
 printf 'Stopping backend briefly to create a consistent database and uploads snapshot...\n'
 current_step="stopping the backend for a consistent snapshot"
 backend_stopped=1
-compose_cmd stop --timeout 30 backend >/dev/null
+compose_cmd stop --timeout 40 backend >/dev/null
 
 current_step="dumping MySQL"
 compose_cmd exec -T mysql sh -ceu '

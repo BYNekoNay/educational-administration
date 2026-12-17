@@ -71,12 +71,9 @@ else
   MYSQL_ARGS=(-u "$DB_USER")
 fi
 
-# 恢复演练需要 CREATE/DROP DATABASE 权限，业务账号通常没有；
-# 演练以 root 身份运行且不触碰生产库，因此改用本机 root（socket）执行。
-if [[ "$mode" == "drill" && "$EUID" -eq 0 ]]; then
-  unset MYSQL_PWD || true
-  MYSQL_ARGS=(-u root)
-fi
+# 恢复演练需要 CREATE/DROP DATABASE 权限，业务账号通常没有。
+# 请在 ENV_FILE 中提供具备演练建库权限的账号（如 EDUADMIN_DB_USER=root 与对应密码）；
+# 不再强制清空 MYSQL_PWD / 切回 socket root，避免非 auth_socket 的 MySQL 8 拒连。
 
 run_sql() {
   mysql "${MYSQL_ARGS[@]}" --batch --skip-column-names -e "$1"

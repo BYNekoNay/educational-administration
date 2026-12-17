@@ -155,14 +155,20 @@ def main():
     if mode == "verify":
         return do_verify()
 
+    if need_total == 0:
+        print("\n各班级均已达到目标人数，无需补录。")
+        return
+
     # ---------- 生成计划 ----------
     # 取课程信息（课时总数、价格）
     course = {}
     for r in mysql("SELECT id, name, total_lessons, price FROM course WHERE is_deleted=0"):
         course[int(r[0])] = {"name": r[1], "total": int(r[2]), "price": float(r[3])}
 
-    # 缴费批次：40 / 20 / 19
+    # 缴费批次：40 / 20 / 19；若缺口超过 79 人，自动追加后续月份，避免越界
     months = ["2026-07"] * 40 + ["2026-08"] * 20 + ["2026-09"] * 19
+    if need_total > len(months):
+        months.extend(["2026-10"] * (need_total - len(months)))
     months = months[:need_total]
     random.shuffle(months)
 

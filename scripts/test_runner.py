@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """管理端功能实际测试：针对运行中的真实后端(8080)做接口级功能验证。"""
 import urllib.request, urllib.error, json, datetime, sys
@@ -75,7 +75,6 @@ get_inventory = [
     ("用户/权限", "GET", "/api/admin/permissions"),
     ("用户/权限", "GET", "/api/admin/menus/tree"),
     ("系统", "GET", "/api/admin/organization"),
-    ("系统", "GET", "/api/admin/logs"),
     ("系统", "GET", "/api/admin/operation-logs"),
     ("系统", "GET", "/api/admin/dashboard"),
     ("课程", "GET", "/api/edu/courses"),
@@ -93,13 +92,11 @@ get_inventory = [
     ("财务-退费", "GET", "/api/finance/refunds"),
     ("财务-课时账户", "GET", "/api/finance/lesson-accounts"),
     ("财务-课时流水", "GET", "/api/finance/lesson-flows"),
-    ("财务-薪资规则", "GET", "/api/finance/salary-rules"),
     ("财务-营收统计", "GET", "/api/finance/statistics/revenue"),
     ("薪资", "GET", "/api/finance/salaries"),
     ("薪资", "GET", "/api/finance/salaries/rules"),
     ("通知", "GET", "/api/admin/notices"),
     ("通知", "GET", "/api/notices"),
-    ("统计-总览", "GET", "/api/admin/statistics"),
     ("统计-报名", "GET", "/api/admin/statistics/enrollments"),
     ("统计-到课率", "GET", "/api/admin/statistics/attendance-rate"),
     ("统计-课时消耗", "GET", "/api/admin/statistics/lesson-consumption"),
@@ -149,12 +146,12 @@ if parent_token:
 else:
     record("权限隔离", "GET", "/api/admin/users (家长token)", -1, "家长登录失败", note=parent_uname)
 
-# 已知缺口演示：源码新增的请假模块控制器未打包进运行中的 jar
+# 请假模块（管理端/家长端）
 st, raw = req("GET", "/api/edu/leave-requests", token=admin_token)
-record("请假模块(缺口)", "GET", "/api/edu/leave-requests", st, raw, note="源码已有，运行jar缺控制器")
+record("请假模块", "GET", "/api/edu/leave-requests", st, raw)
 if parent_token:
     st, raw = req("GET", "/api/parent/leave-requests", token=parent_token)
-    record("请假模块(缺口)", "GET", "/api/parent/leave-requests", st, raw, note="源码已有，运行jar缺控制器")
+    record("请假模块", "GET", "/api/parent/leave-requests", st, raw)
 
 # ---------- Phase 4: 教室 CRUD 闭环 ----------
 st, raw = req("GET", "/api/edu/classrooms", token=admin_token)

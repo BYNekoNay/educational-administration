@@ -47,6 +47,7 @@ export function createAuthApiMocks() {
     dashboardApi: {
       get: makeResolve({ cards: { activeStudents: 100, monthlyLessons: 50, monthlyRevenue: 50000, attendanceRate: 95 }, charts: { lessonTrend: [], revenueTrend: [], attendanceTrend: [] } }),
       todos: makeResolve({ categories: [], items: [] }),
+      leadFunnel: makeResolve({ totalLeads: 20, bookedTrials: 12, visitedTrials: 8, converted: 5, bookingRate: 60, visitRate: 40, conversionRate: 25, sourceDistribution: { onlineH5: 10, referral: 5, walkIn: 3, other: 2 } }),
     },
     statisticsApi: {
       teacherWorkload: makeResolve([]),

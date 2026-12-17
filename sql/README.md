@@ -1,51 +1,60 @@
 # 数据库初始化脚本
 
-对应 `docs/10-数据库规范.md` 的落地实现，供本地开发和答辩演示环境使用。
+供本地开发、联调与答辩演示环境使用；生产/已有库的结构变更统一由后端 Flyway 迁移（`backend/src/main/resources/db/migration/`）管理。
 
 ## 文件说明
 
 | 文件 | 说明 |
 |---|---|
-| `reset.sql` | **全新库一键脚本**：DROP 旧库 → 建表 → 填充全量演示数据，单文件直灌（仅用于空库/演示库） |
-| `schema.sql` | 建表脚本（参考，已合入 reset.sql；仅用于全新库） |
-| `data.sql` | 初始化数据（参考，已合入 reset.sql；仅用于全新库） |
-| `demo-2026-10-revenue.sql` | 演示用营收数据脚本 |
+| `reset.sql` | 仅执行 `DROP DATABASE` + `CREATE DATABASE edu_admin`，**不包含**建表与数据（避免与脚本重复执行） |
+| `schema.sql` | 全新建库 DDL；当前 **57 张表**，与 Flyway V6~V43 累计结果对齐 |
+| `data.sql` | 演示数据（23 个账号、课程/班级/学员/排课/考勤等，密码统一 `123456`） |
+| `reset-all.ps1` | Windows PowerShell 一键重置：依次执行 `reset.sql` → `schema.sql` → `data.sql` |
+| `migrate_v40_unique_indexes.sql` | V40 考级报名/证书编号唯一索引（存量库幂等） |
+| `migrate_v41_batch_i.sql` / `migrate_v41_refund_batch_ef.sql` | V41 批次 DDL 与存量收敛（与 Flyway V41 对应） |
+| `migrate_v42_batch_j.sql` | V42 考级成绩补录参数（与 Flyway V42 对应） |
+| `migrate_v43_converge_v41_stock.sql` | V43 存量数据收敛（与 Flyway V43 对应，幂等可重复执行） |
+| `demo-2026-10-revenue.sql` | 演示用营收数据脚本（仅演示库按需执行） |
 | `verify_high_value_invariants.sql` | 高价值业务不变量校验 |
-| `reset-all.ps1` | Windows PowerShell 快捷方式（效果与直灌 reset.sql 相同） |
-| `archive/migrate_*.sql` | 历史增量脚本（已被 Flyway 迁移取代，仅留存追溯，勿在新环境执行） |
-| `archive/demo/fix_enrollment_status.sql` | 历史数据修复脚本（仅追溯） |
 
 ## 使用方式
 
-### 推荐（一行命令）
+### Windows 一键重置（推荐）
+
+```powershell
+.\sql\reset-all.ps1
+```
+
+### 手动分步（MySQL 8）
+
 ```bash
 mysql -uroot -p123456 < sql/reset.sql
+mysql -uroot -p123456 -D edu_admin < sql/schema.sql
+mysql -uroot -p123456 -D edu_admin < sql/data.sql
 ```
 
-PowerShell 也可以用：
-```powershell
-Get-Content sql\reset.sql | mysql -uroot -p123456
-```
+> 说明：`reset.sql`、`schema.sql`、`data.sql` 仅用于**全新库/演示库**初始化；已有数据库不要执行 `reset.sql`，应通过应用 prod profile 的 Flyway 自动迁移。`migrate_v*.sql` 是 Flyway 迁移的人工镜像，仅在无法启动应用时按版本顺序手工补齐。
 
-> 说明：`schema.sql`、`data.sql`、`reset.sql` 仅用于**全新库**初始化；已有数据库的结构变更统一由后端 Flyway 迁移（`backend/src/main/resources/db/migration/`）管理，请勿手工执行 `sql/archive/` 下的历史脚本。
-
-## 初始化账号（密码均为 `123456`，已按 BCrypt 加密存储）
+## 初始化账号（密码均为 `123456`，BCrypt 存储）
 
 | 角色 | 用户名 | 说明 |
 |---|---|---|
 | 超级管理员 | admin | 权限、配置、全局看板 |
+| 普通管理员（只读） | readonly | 全站只读（`ADMIN`，仅查看，写操作后端统一拒绝） |
 | 教务管理员 | edu | 课程、班级、排课、学员 |
 | 财务管理员 | finance | 收费、退费、薪资 |
-| 授课教师 | teacher1 / teacher2 / teacher3 | 分别对应美术/钢琴/舞蹈班主讲教师 |
-| 学员家长 | parent1 / parent2 / parent3 | 分别绑定学员刘小小/陈朵朵/赵一鸣 |
+| 授课教师 | teacher1 ~ teacher6 | 授课教师与课酬 |
+| 学员家长 | parent1 ~ parent7 | 绑定学员、报名、缴费、请假等 |
 
 ## 与代码的一致性
 
-- `schema.sql` 的 `user.version` 列与 `User.java` 实体字段保持一致（v0.9 新增，避免 `Unknown column 'version'` 错误）
-- 关联表（`role_permission`、`teacher_course` 等）虽然 SQL 中有 `is_deleted` 列，但代码层已改用物理删除，规避 @TableLogic 与唯一键冲突
-- 表结构字段、索引、约束与 `docs/10-数据库规范.md` 保持一致
+- `schema.sql` 已包含 `attendance_pending`、`enrollment_contract.refund_record_id`、`refund_record.withdraw_snapshot`、排课模板、课后评价、课表分享等全部增量结构。
+- 状态枚举（报名 7 种、退费 4 种、家长请假 4/5、调课 4 已失效、考级证书证书状态等）与实体/服务层一致。
+- `reset.sql` 不再 `SOURCE schema.sql/data.sql`，只负责删库建库，由 `reset-all.ps1` 或人工分步执行后续脚本。
+- Flyway 当前最新版本 **V43**（V6~V43 共 38 个脚本）。
 
 ## 更新记录
 
-- 2026-07-17：`user` 表新增 `version` 列；旧 `reset.sql`（全量副本）替换为引导脚本 + `reset-all.ps1` 一键工具
-- 2026-12-10：`migrate_*.sql` 与 `demo/` 历史脚本移入 `sql/archive/`，明确 `schema.sql` / `data.sql` / `reset.sql` 仅用于全新库
+- 2026-07-17：`user` 表新增 `version` 列；重置脚本改为分步执行。
+- 2026-12-10：历史 `migrate_*.sql` 清理；明确 `schema.sql` / `data.sql` / `reset.sql` 仅用于全新库。
+- 2026-12-17：`reset.sql` 移除重复 SOURCE；新增 V43 存量收敛脚本；更新账号清单（含只读管理员）与 57 张表说明。

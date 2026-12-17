@@ -41,7 +41,7 @@ INTERACTIVE_TESTS = [
     ]},
     # 报名管理
     {"name": "报名管理 - 状态筛选", "path": "/edu/enrollments", "actions": [
-        ("click_tab", "待审核", "切换到待审核 Tab"),
+        ("select_option", {"placeholder": "全部状态", "option": "待审核"}, "状态下拉选择待审核"),
         ("verify_results", None, "验证筛选结果"),
     ]},
     # 排课管理
@@ -113,9 +113,15 @@ def run_action(page: Page, action_type, param, description):
             return True, "搜索完成"
 
         elif action_type == "verify_results":
-            # 等待并验证有结果
+            # 等待并验证有结果（无表格或空表均失败，避免假通过）
             page.wait_for_timeout(500)
+            if page.locator("table").count() == 0:
+                print("✗ 页面无表格")
+                return False, "页面无表格"
             rows = page.locator("table tbody tr").count()
+            if rows == 0:
+                print("✗ 表格无数据行")
+                return False, "表格 0 行"
             print(f"✓ (表格 {rows} 行)")
             return True, f"表格 {rows} 行"
 
@@ -138,18 +144,41 @@ def run_action(page: Page, action_type, param, description):
             if visible:
                 print("✓ 对话框已显示")
                 return True, "对话框可见"
-            else:
-                print("⚠ 对话框未显示")
-                return True, "对话框未显示(可能已关闭)"
+            print("✗ 对话框未显示")
+            return False, "对话框未显示"
 
         elif action_type == "close_dialog":
             # 关闭对话框
             close_btn = page.locator(f"button:has-text('{param}'), .el-dialog__close, .el-drawer__close-btn").first
-            if close_btn.count() > 0:
-                close_btn.click()
-                page.wait_for_timeout(800)
+            if close_btn.count() == 0:
+                print(f"✗ 未找到关闭按钮: {param}")
+                return False, f"未找到关闭按钮: {param}"
+            close_btn.click()
+            page.wait_for_timeout(800)
             print("✓")
             return True, "关闭"
+
+        elif action_type == "select_option":
+            # Element Plus 下拉筛选：点击指定 placeholder 的 el-select，再选择 option
+            placeholder = param["placeholder"]
+            option_text = param["option"]
+            select = page.locator(
+                f".el-select:has(input[placeholder*='{placeholder}']), "
+                f".el-select:has(.el-select__placeholder:has-text('{placeholder}'))"
+            ).first
+            if select.count() == 0:
+                print(f"✗ 未找到下拉框: {placeholder}")
+                return False, f"未找到下拉框: {placeholder}"
+            select.click()
+            page.wait_for_timeout(300)
+            option = page.locator(f".el-select-dropdown:visible .el-select-dropdown__item:has-text('{option_text}')").first
+            if option.count() == 0:
+                print(f"✗ 未找到下拉选项: {option_text}")
+                return False, f"未找到下拉选项: {option_text}"
+            option.click()
+            page.wait_for_timeout(1000)
+            print("✓")
+            return True, "下拉筛选成功"
 
         elif action_type == "click_tab":
             tab = page.locator(f".el-tabs__item:has-text('{param}'), .el-tab-pane:has-text('{param}'), [role='tab']:has-text('{param}')").first
@@ -158,18 +187,20 @@ def run_action(page: Page, action_type, param, description):
                 page.wait_for_timeout(1000)
                 print("✓")
                 return True, "切换成功"
-            else:
-                print(f"⚠ 未找到 Tab: {param}")
-                return True, "Tab 不存在(可能此页无 Tab)"
+            print(f"✗ 未找到 Tab: {param}")
+            return False, f"未找到 Tab: {param}"
 
         elif action_type == "verify_form":
             inputs = page.locator("input:visible, textarea:visible").count()
+            if inputs == 0:
+                print("✗ 无可见表单字段")
+                return False, "表单 0 字段"
             print(f"✓ (表单字段 {inputs} 个)")
             return True, f"表单 {inputs} 字段"
 
         else:
-            print(f"? 未知动作: {action_type}")
-            return True, "未知动作"
+            print(f"✗ 未知动作: {action_type}")
+            return False, f"未知动作: {action_type}"
 
     except Exception as e:
         print(f"✗ 异常: {str(e)[:80]}")
@@ -263,6 +294,7 @@ def generate_report():
 
 def main():
     os.makedirs(SCREENSHOT_DIR, exist_ok=True)
+    os.makedirs(os.path.dirname(REPORT_FILE), exist_ok=True)
 
     print("=" * 70)
     print("  艺培通管理后台 - 深度交互测试 v3")
