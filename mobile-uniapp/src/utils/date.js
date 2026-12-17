@@ -48,3 +48,17 @@ export function parseDate(value) {
   const d = new Date(normalized)
   return Number.isNaN(d.getTime()) ? null : d
 }
+
+/**
+ * 课次时间统一显示为 'HH:mm'（去掉后端 LocalTime 序列化的秒），与 Web 端口径一致。
+ * 兼容 '09:00:00' / '09:00' / '09:00:00.000' / '2026-12-20T09:00:00'。
+ * @param {string|null|undefined} value
+ * @returns {string} 命中时返回 'HH:mm'；无值返回空串；无法识别时原样返回
+ */
+export function hhmm(value) {
+  if (value === null || value === undefined) return ''
+  const s = String(value).trim()
+  if (!s) return ''
+  const m = s.match(/(\d{1,2}:\d{2})/)
+  return m ? m[1] : s
+}

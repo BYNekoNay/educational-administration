@@ -19,7 +19,7 @@
           <text v-if="t.preferredDate" class="trial-meta">期望日期：{{ t.preferredDate }}</text>
           <!-- 已确认/已到店：展示教务确认后的课次信息 -->
           <view v-if="(t.status === 1 || t.status === 2) && t.lessonDate" class="trial-lesson-box">
-            <text class="trial-lesson-line">上课时间：{{ t.lessonDate }} {{ t.startTime || '' }}<template v-if="t.endTime">-{{ t.endTime }}</template></text>
+            <text class="trial-lesson-line">上课时间：{{ t.lessonDate }} {{ hhmm(t.startTime) }}<template v-if="t.endTime">-{{ hhmm(t.endTime) }}</template></text>
             <text v-if="t.className" class="trial-lesson-line">班级：{{ t.className }}</text>
             <text v-if="t.classroomName" class="trial-lesson-line">教室：{{ t.classroomName }}</text>
           </view>
@@ -43,6 +43,7 @@
 import { ref, onMounted } from 'vue'
 import { api } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
+import { hhmm } from '@/utils/date'
 
 const trials = ref([])
 const cancelingId = ref(null)

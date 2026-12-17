@@ -31,7 +31,7 @@
             :class="{ active: form.scheduleId === l.id }"
             @click="form.scheduleId = l.id"
           >
-            <view class="lesson-time">{{ l.startTime }}-{{ l.endTime }}</view>
+            <view class="lesson-time">{{ hhmm(l.startTime) }}-{{ hhmm(l.endTime) }}</view>
             <view class="lesson-name">{{ l.courseName || '课程' }}{{ l.className ? ' · ' + l.className : '' }}</view>
             <view v-if="l.teacherName" class="lesson-teacher">教师：{{ l.teacherName }}</view>
           </view>
@@ -90,7 +90,7 @@
       <view v-for="m in makeups" :key="m.id" class="cell record-cell">
         <view class="cell-body">
           <view class="record-header">
-            <text class="record-date">{{ m.targetDate || '待定' }} {{ m.startTime || '' }}<template v-if="m.endTime">-{{ m.endTime }}</template></text>
+            <text class="record-date">{{ m.targetDate || '待定' }} {{ hhmm(m.startTime) }}<template v-if="m.endTime">-{{ hhmm(m.endTime) }}</template></text>
             <text class="tag" :class="makeupClass(m.status)">{{ makeupText(m.status) }}</text>
           </view>
           <text class="record-reason">
@@ -108,6 +108,7 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { api, getCurrentStudentId } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
+import { hhmm } from '@/utils/date'
 import StudentSwitcher from '@/components/StudentSwitcher.vue'
 
 const studentId = ref(getCurrentStudentId())

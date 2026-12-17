@@ -50,7 +50,7 @@
           <view class="lesson-row">
             <view class="ic ic-sm ic-clock"></view>
             <text class="lesson-label">时间</text>
-            <text class="lesson-value-strong">{{ lesson.startTime }} - {{ lesson.endTime }}</text>
+            <text class="lesson-value-strong">{{ hhmm(lesson.startTime) }} - {{ hhmm(lesson.endTime) }}</text>
           </view>
           <view class="lesson-row">
             <view class="ic ic-sm ic-book"></view>
@@ -101,6 +101,7 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { api, getCurrentStudentId } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
+import { hhmm } from '@/utils/date'
 import StudentSwitcher from '@/components/StudentSwitcher.vue'
 
 const rawLessons = ref([])

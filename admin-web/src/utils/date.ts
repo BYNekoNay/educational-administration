@@ -37,3 +37,17 @@ export function currentYearMonth(d: Date = new Date()): string {
 export function parseDateTimeValue(value: string): number {
   return new Date(String(value).replace('T', ' ').replace(/-/g, '/')).getTime()
 }
+
+/**
+ * 课次时间统一显示为 'HH:mm'（去掉后端 LocalTime 序列化的秒），与移动端口径一致。
+ * 兼容 '09:00:00' / '09:00' / '09:00:00.000' / '2026-12-20T09:00:00'。
+ * @param value 原始时间串
+ * @returns 命中时返回 'HH:mm'；无值返回空串；无法识别时原样返回
+ */
+export function hhmm(value?: string | null): string {
+  if (value === null || value === undefined) return ''
+  const s = String(value).trim()
+  if (!s) return ''
+  const m = s.match(/(\d{1,2}:\d{2})/)
+  return m ? m[1] : s
+}

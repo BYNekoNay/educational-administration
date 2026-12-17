@@ -50,7 +50,7 @@
                 <text class="tag" :class="tagClass(lesson.status)">{{ statusText(lesson.status) }}</text>
               </view>
               <view class="schedule-info">
-                <text class="schedule-row"><view class="ic ic-sm ic-clock"></view> {{ lesson.startTime }} - {{ lesson.endTime }}</text>
+                <text class="schedule-row"><view class="ic ic-sm ic-clock"></view> {{ hhmm(lesson.startTime) }} - {{ hhmm(lesson.endTime) }}</text>
               </view>
               <view class="schedule-info">
                 <text class="schedule-row"><view class="ic ic-sm ic-book"></view> {{ lesson.className || '—' }}</text>
@@ -82,6 +82,7 @@ import { api } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
 import { useInfiniteList } from '@/utils/pagination'
 import { groupLessonsByDate, isToday, todayPlusDays } from '@/utils/schedule-summary'
+import { hhmm } from '@/utils/date'
 
 const PAGE_SIZE = 20
 const todayStr = todayPlusDays(0)

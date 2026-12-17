@@ -65,7 +65,7 @@
               <text class="lesson-course">{{ lesson.courseName || '课程' }}</text>
               <text class="tag" :class="tagClass(lesson)">{{ statusText(lesson) }}</text>
             </view>
-            <text class="lesson-meta">{{ lesson.startTime }} - {{ lesson.endTime }}</text>
+            <text class="lesson-meta">{{ hhmm(lesson.startTime) }} - {{ hhmm(lesson.endTime) }}</text>
             <text class="lesson-sub">{{ lesson.className || '班级' }} · {{ lesson.classroomName || '教室' }}{{ teacherText(lesson) }}</text>
           </view>
         </view>
@@ -91,7 +91,7 @@
                 <text class="lesson-course">{{ lesson.courseName || '课程' }}</text>
                 <text class="tag" :class="tagClass(lesson)">{{ statusText(lesson) }}</text>
               </view>
-              <text class="lesson-meta">{{ lesson.startTime }} - {{ lesson.endTime }}</text>
+              <text class="lesson-meta">{{ hhmm(lesson.startTime) }} - {{ hhmm(lesson.endTime) }}</text>
               <text class="lesson-sub">{{ lesson.className || '班级' }} · {{ lesson.classroomName || '教室' }}{{ teacherText(lesson) }}</text>
             </view>
           </view>
@@ -110,6 +110,7 @@ import { api, getCurrentStudentId } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
 import { fetchAllPages } from '@/utils/pagination'
 import { filterUpcoming, groupLessonsByDate, isToday, todayPlusDays } from '@/utils/schedule-summary'
+import { hhmm } from '@/utils/date'
 
 const isParent = ref(true)
 const loading = ref(false)

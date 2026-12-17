@@ -111,7 +111,7 @@
           <el-table-column prop="courseName" label="课程" min-width="110" show-overflow-tooltip />
           <el-table-column label="补课时间" min-width="170">
             <template #default="{ row }">
-              {{ row.targetDate || '-' }} {{ row.startTime || '' }}<template v-if="row.endTime">-{{ row.endTime }}</template>
+              {{ row.targetDate || '-' }} {{ hhmm(row.startTime) }}<template v-if="row.endTime">-{{ hhmm(row.endTime) }}</template>
             </template>
           </el-table-column>
           <el-table-column prop="className" label="班级" min-width="110" show-overflow-tooltip />
@@ -165,7 +165,7 @@
             <template #default="{ row }">{{ row.targetDate }}</template>
           </el-table-column>
           <el-table-column label="时段" width="130">
-            <template #default="{ row }">{{ row.startTime }}-{{ row.endTime }}</template>
+            <template #default="{ row }">{{ hhmm(row.startTime) }}-{{ hhmm(row.endTime) }}</template>
           </el-table-column>
           <el-table-column prop="className" label="班级" min-width="130" show-overflow-tooltip />
           <el-table-column prop="teacherName" label="教师" width="90" />
@@ -275,6 +275,7 @@ import { useAuthStore } from '@/stores/auth'
 import BatchActionBar from '@/components/BatchActionBar.vue'
 import { useTableSelection } from '@/composables/useTableSelection'
 import { exportCsv } from '@/utils/csv'
+import { hhmm } from '@/utils/date'
 import type { Attendance, ClassStudent, LeaveRequest, ParentBinding, ScheduleLesson, Student } from '@/types'
 
 // ─── 考勤管理 ───

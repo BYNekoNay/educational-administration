@@ -283,7 +283,7 @@
             <el-table-column prop="lessonDate" label="日期" width="110" />
             <el-table-column label="时间" width="130">
               <template #default="{ row }">
-                {{ row.startTime || '-' }}<template v-if="row.endTime">-{{ row.endTime }}</template>
+                {{ hhmm(row.startTime) || '-' }}<template v-if="row.endTime">-{{ hhmm(row.endTime) }}</template>
               </template>
             </el-table-column>
             <el-table-column prop="className" label="班级" min-width="140" show-overflow-tooltip />
@@ -361,7 +361,7 @@ import BatchResultDialog from '@/components/BatchResultDialog.vue'
 import { salaryApi, financeOptionApi } from '@/api/finance'
 import { showError } from '@/utils/error'
 import { useAuthStore } from '@/stores/auth'
-import { currentYearMonth } from '@/utils/date'
+import { currentYearMonth, hhmm } from '@/utils/date'
 import type { BatchOperationResult, Course, SalaryBatchResult, SalaryRule, TeacherInfo, TeacherSalary } from '@/types'
 
 // 按钮级权限：仅持有薪资菜单权限的角色可见行内确认/作废/调整/发放按钮（防御性隐藏，避免点击后 403）

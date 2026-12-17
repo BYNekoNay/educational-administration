@@ -96,15 +96,37 @@ const iconMap: Record<string, Component> = {
   Monitor, Setting, Document, Money, DataAnalysis, Reading, User, UserFilled,
 }
 
-/* ─── 侧边栏折叠（记忆到 localStorage）─── */
+/* ─── 侧边栏折叠（手动选择记忆到 localStorage；窄屏 ≤900px 自动折叠，不覆盖记忆）─── */
 const COLLAPSE_KEY = 'eduadmin.sidebar-collapsed'
+const NARROW_BREAKPOINT = 900
 const collapsed = ref(localStorage.getItem(COLLAPSE_KEY) === '1')
+/** 当前折叠状态是否由窄屏自动触发（回到宽屏时恢复用户记忆） */
+let autoCollapsed = false
+let wasNarrow: boolean | null = null
+
+function handleViewportChange() {
+  const narrow = window.innerWidth <= NARROW_BREAKPOINT
+  if (narrow === wasNarrow) return
+  if (narrow) {
+    collapsed.value = true
+    autoCollapsed = true
+  } else if (autoCollapsed) {
+    collapsed.value = localStorage.getItem(COLLAPSE_KEY) === '1'
+    autoCollapsed = false
+  }
+  wasNarrow = narrow
+}
+
 function toggleCollapsed() {
   collapsed.value = !collapsed.value
+  autoCollapsed = false
   localStorage.setItem(COLLAPSE_KEY, collapsed.value ? '1' : '0')
 }
 
 onMounted(async () => {
+  // 窄屏首屏即折叠侧栏，给主内容让出宽度
+  handleViewportChange()
+  window.addEventListener('resize', handleViewportChange)
   // 只读角色（ADMIN）：统一置灰写操作按钮并拦截点击
   installReadonlyGuard(() => authStore.isReadOnly)
   notificationStore.requestPermission()
@@ -115,6 +137,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  window.removeEventListener('resize', handleViewportChange)
   uninstallReadonlyGuard()
   notificationStore.disconnect()
 })
@@ -243,5 +266,12 @@ async function handleLogout() {
   padding: 20px;
   overflow-y: auto;
   overflow-x: hidden;
+}
+
+/* ─── 窄屏（≤900px）：内容区收紧内边距，隐藏顶栏用户文字避免挤压 ─── */
+@media (max-width: 900px) {
+  .app-main { padding: 12px; }
+  .app-header { padding: 0 12px; }
+  .user-meta { display: none; }
 }
 </style>

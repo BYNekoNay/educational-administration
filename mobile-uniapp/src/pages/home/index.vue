@@ -413,15 +413,16 @@ async function refreshUnreadBadge() {
 
 .header-gradient {
   background: linear-gradient(135deg, #0E7490, #06B6D4);
-  border-radius: 0 0 48rpx 48rpx;
-  padding: 0 0 32rpx;
-  min-height: 280rpx;
+  border-radius: 0 0 40rpx 40rpx;
+  padding: 0 0 20rpx;
+  /* 首屏优先：压缩问候区高度（原 280rpx），让"我的孩子/待办与消息"进首屏 */
+  min-height: 200rpx;
 }
 
 .greeting-area {
   display: flex;
   align-items: center;
-  padding: 48rpx 32rpx 24rpx;
+  padding: 32rpx 32rpx 16rpx;
 }
 
 .avatar {

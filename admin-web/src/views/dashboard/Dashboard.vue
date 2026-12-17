@@ -5,6 +5,52 @@
       <span class="page-sub">机构核心运营指标一览</span>
     </div>
 
+    <!-- 统计卡片：首屏先给经营概况；窄屏（<1200px）自动 2×2，避免标题竖排与数字被裁 -->
+    <el-row :gutter="20" class="stat-row">
+      <el-col :xs="12" :sm="12" :md="12" :lg="6">
+        <el-card shadow="hover" class="stat-card">
+          <div class="card-inner">
+            <div class="card-label">在册学员</div>
+            <div class="card-value" style="color: var(--brand-primary)">{{ cards.activeStudents ?? '--' }}</div>
+          </div>
+          <div class="card-accent" style="background: var(--brand-primary)"></div>
+        </el-card>
+      </el-col>
+      <el-col :xs="12" :sm="12" :md="12" :lg="6">
+        <el-card shadow="hover" class="stat-card">
+          <div class="card-inner">
+            <div class="card-label">本月课次</div>
+            <div class="card-value" style="color: var(--color-success)">{{ cards.monthlyLessons ?? '--' }}</div>
+          </div>
+          <div class="card-accent" style="background: var(--color-success)"></div>
+        </el-card>
+      </el-col>
+      <el-col :xs="12" :sm="12" :md="12" :lg="6">
+        <el-card shadow="hover" class="stat-card">
+          <div class="card-inner">
+            <div class="card-label">
+              本月营收（净额）
+              <el-tooltip content="本月缴费合计 − 本月已通过退费合计；本月无缴费但有退费时为负数" placement="top">
+                <el-icon class="label-help"><QuestionFilled /></el-icon>
+              </el-tooltip>
+            </div>
+            <div v-if="canExport" class="card-value" :style="{ color: Number(cards.monthlyRevenue) < 0 ? 'var(--accent-rose)' : 'var(--accent-amber)' }">¥{{ formatMoney(cards.monthlyRevenue) }}</div>
+            <div v-else class="card-value" style="font-size:14px;color:var(--text-tertiary)">仅财务可见</div>
+          </div>
+          <div class="card-accent" style="background: var(--accent-amber)"></div>
+        </el-card>
+      </el-col>
+      <el-col :xs="12" :sm="12" :md="12" :lg="6">
+        <el-card shadow="hover" class="stat-card">
+          <div class="card-inner">
+            <div class="card-label">本月到课率</div>
+            <div class="card-value" style="color: var(--accent-rose)">{{ cards.attendanceRate ?? '--' }}%</div>
+          </div>
+          <div class="card-accent" style="background: var(--accent-rose)"></div>
+        </el-card>
+      </el-col>
+    </el-row>
+
     <!-- 待办工作台：按角色聚合待办计数与最新摘要，点击直达对应业务页（带筛选状态） -->
     <el-card v-if="todoVisible" shadow="hover" class="todo-card">
       <div class="todo-header">
@@ -73,55 +119,9 @@
       <div v-if="funnelSourceText" class="funnel-source">来源分布：{{ funnelSourceText }}</div>
     </el-card>
 
-    <!-- 统计卡片 -->
-    <el-row :gutter="20">
-      <el-col :span="6">
-        <el-card shadow="hover" class="stat-card">
-          <div class="card-inner">
-            <div class="card-label">在册学员</div>
-            <div class="card-value" style="color: var(--brand-primary)">{{ cards.activeStudents ?? '--' }}</div>
-          </div>
-          <div class="card-accent" style="background: var(--brand-primary)"></div>
-        </el-card>
-      </el-col>
-      <el-col :span="6">
-        <el-card shadow="hover" class="stat-card">
-          <div class="card-inner">
-            <div class="card-label">本月课次</div>
-            <div class="card-value" style="color: var(--color-success)">{{ cards.monthlyLessons ?? '--' }}</div>
-          </div>
-          <div class="card-accent" style="background: var(--color-success)"></div>
-        </el-card>
-      </el-col>
-      <el-col :span="6">
-        <el-card shadow="hover" class="stat-card">
-          <div class="card-inner">
-            <div class="card-label">
-              本月营收（净额）
-              <el-tooltip content="本月缴费合计 − 本月已通过退费合计；本月无缴费但有退费时为负数" placement="top">
-                <el-icon class="label-help"><QuestionFilled /></el-icon>
-              </el-tooltip>
-            </div>
-            <div v-if="canExport" class="card-value" :style="{ color: Number(cards.monthlyRevenue) < 0 ? 'var(--accent-rose)' : 'var(--accent-amber)' }">¥{{ formatMoney(cards.monthlyRevenue) }}</div>
-            <div v-else class="card-value" style="font-size:14px;color:var(--text-tertiary)">仅财务可见</div>
-          </div>
-          <div class="card-accent" style="background: var(--accent-amber)"></div>
-        </el-card>
-      </el-col>
-      <el-col :span="6">
-        <el-card shadow="hover" class="stat-card">
-          <div class="card-inner">
-            <div class="card-label">本月到课率</div>
-            <div class="card-value" style="color: var(--accent-rose)">{{ cards.attendanceRate ?? '--' }}%</div>
-          </div>
-          <div class="card-accent" style="background: var(--accent-rose)"></div>
-        </el-card>
-      </el-col>
-    </el-row>
-
     <!-- 图表区域 -->
     <el-row :gutter="20" style="margin-top: 20px">
-      <el-col :span="12">
+      <el-col :xs="24" :sm="24" :md="12">
         <el-card shadow="hover">
           <div class="chart-header">
             <span class="chart-title">月度课时趋势</span>
@@ -130,7 +130,7 @@
           <div ref="lessonChartRef" style="height: 320px"></div>
         </el-card>
       </el-col>
-      <el-col :span="12">
+      <el-col :xs="24" :sm="24" :md="12">
         <el-card shadow="hover">
           <div class="chart-header">
             <span class="chart-title">月度营收趋势</span>
@@ -473,6 +473,7 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.stat-row { margin-bottom: var(--space-5); }
 .stat-card { text-align: center; position: relative; overflow: hidden; }
 .card-label { font-size: var(--text-sm); color: var(--neutral-500); margin-bottom: 8px; letter-spacing: 0.02em; display: inline-flex; align-items: center; gap: 4px; }
 .label-help { font-size: 13px; color: var(--neutral-300); cursor: help; }
