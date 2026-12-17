@@ -1,6 +1,6 @@
 -- =============================================================
 -- V41：批次 E / 批次 F 修复涉及的存量库变更
--- 对应修复记录：docs/开发文档/修复记录-20261215.md
+-- 对应 Flyway 迁移：backend/src/main/resources/db/migration/V41__batch_ef_i.sql
 --   INC-72  refund_record 新增 withdraw_snapshot（退班前状态快照，驳回时精确回滚）
 --   INC-99  salary_rule 的 uk_teacher_course 唯一键降级为普通索引
 --           （唯一键把软删行也算进去，导致「删掉规则后再也建不回来」）

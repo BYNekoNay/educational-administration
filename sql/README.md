@@ -14,8 +14,7 @@
 | `migrate_v41_batch_i.sql` / `migrate_v41_refund_batch_ef.sql` | V41 批次 DDL 与存量收敛（与 Flyway V41 对应） |
 | `migrate_v42_batch_j.sql` | V42 考级成绩补录参数（与 Flyway V42 对应） |
 | `migrate_v43_converge_v41_stock.sql` | V43 存量数据收敛（与 Flyway V43 对应，幂等可重复执行） |
-| `demo-2026-10-revenue.sql` | 演示用营收数据脚本（仅演示库按需执行） |
-| `verify_high_value_invariants.sql` | 高价值业务不变量校验 |
+| `verify_high_value_invariants.sql` | 高价值业务不变量校验（发布门禁 `deploy/scripts/release-production.sh` 与 `.github/workflows/deploy.yml` 直接引用，不可删除） |
 
 ## 使用方式
 
@@ -33,7 +32,7 @@ mysql -uroot -p123456 -D edu_admin < sql/schema.sql
 mysql -uroot -p123456 -D edu_admin < sql/data.sql
 ```
 
-> 说明：`reset.sql`、`schema.sql`、`data.sql` 仅用于**全新库/演示库**初始化；已有数据库不要执行 `reset.sql`，应通过应用 prod profile 的 Flyway 自动迁移。`migrate_v*.sql` 是 Flyway 迁移的人工镜像，仅在无法启动应用时按版本顺序手工补齐。
+> 说明：`reset.sql`、`schema.sql`、`data.sql` 仅用于**全新库/演示库**初始化；已有数据库不要执行 `reset.sql`，应通过应用 prod profile 的 Flyway 自动迁移。`migrate_v*.sql` 是 Flyway 迁移的人工镜像，仅在无法启动应用时按版本顺序手工补齐（宿主机线上跑 dev profile、`spring.flyway.enabled=false`，这批脚本就是线上实际的升库路径，因此保留）。
 
 ## 初始化账号（密码均为 `123456`，BCrypt 存储）
 
@@ -58,3 +57,4 @@ mysql -uroot -p123456 -D edu_admin < sql/data.sql
 - 2026-07-17：`user` 表新增 `version` 列；重置脚本改为分步执行。
 - 2026-12-10：历史 `migrate_*.sql` 清理；明确 `schema.sql` / `data.sql` / `reset.sql` 仅用于全新库。
 - 2026-12-17：`reset.sql` 移除重复 SOURCE；新增 V43 存量收敛脚本；更新账号清单（含只读管理员）与 57 张表说明。
+- 2026-12-17（清理）：删除 `sql/archive/`（5 个废弃迁移）、`sql/demo-2026-10-revenue.sql`（内容已并入 `data.sql` 第 20 段）、`sql/patch_renewals_20261211.sql`（一次性演示补丁）与 `deploy/sql/round6/`（第六轮一次性补丁）；演示营收数据仍由 `data.sql` 提供，reset 后自动具备。
