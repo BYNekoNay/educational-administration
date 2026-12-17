@@ -17,7 +17,7 @@
       </view>
     </view>
 
-    <view v-if="loading" class="empty-state"><text>加载中...</text></view>
+    <view v-if="loading && groups.length === 0" class="empty-state"><text>加载中...</text></view>
     <view v-else-if="groups.length === 0 && !hasMore" class="empty-state">
       <text>{{ emptyText }}</text>
       <text class="empty-tip">排课后会自动显示在这里</text>
@@ -85,6 +85,7 @@ import { groupLessonsByDate, isToday, todayPlusDays } from '@/utils/schedule-sum
 
 const PAGE_SIZE = 20
 const todayStr = todayPlusDays(0)
+const completingId = ref(null)
 
 // 周/月视图：周视图沿用原有按日期分组列表，月视图展示整月课次
 const viewMode = ref('week')
@@ -196,7 +197,7 @@ async function loadMoreLessons() {
 // 仅"待上课"课次可跳转考勤
 function onLessonClick(lesson) {
   if (lesson.status !== 1) return
-  uni.navigateTo({ url: '/pages/teacher/attendance' })
+  uni.navigateTo({ url: `/pages/teacher/attendance?lessonId=${lesson.id}` })
 }
 
 // 课次开始后才允许教师确认结课
@@ -207,21 +208,26 @@ function isStarted(lesson) {
 }
 
 async function completeLesson(lesson) {
-  const res = await new Promise((resolve) => {
-    uni.showModal({
-      title: '确认结课',
-      content: '结课后该课次将计入已完成课时与薪资核算，确定吗？',
-      success: (r) => resolve(r.confirm),
-      fail: () => resolve(false)
-    })
-  })
-  if (!res) return
+  if (completingId.value) return
+  completingId.value = lesson.id
+  let res = false
   try {
+    res = await new Promise((resolve) => {
+      uni.showModal({
+        title: '确认结课',
+        content: '结课后该课次将计入已完成课时与薪资核算，确定吗？',
+        success: (r) => resolve(r.confirm),
+        fail: () => resolve(false)
+      })
+    })
+    if (!res) return
     await api({ url: `/api/teacher/lessons/${lesson.id}/complete`, method: 'POST' })
     uni.showToast({ title: '已确认结课', icon: 'success' })
     fetchSchedule()
   } catch (e) {
     if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '结课失败'), icon: 'none' })
+  } finally {
+    completingId.value = null
   }
 }
 

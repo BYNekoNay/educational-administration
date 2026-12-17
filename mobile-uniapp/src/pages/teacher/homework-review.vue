@@ -108,7 +108,7 @@ const filteredRows = computed(() => pendingOnly.value
   ? rows.value.filter(r => Number(r.status) === 1)
   : rows.value)
 
-const quickScores = ['A', 'B', 'C', '优', '良']
+const quickScores = ['A', 'B', 'C', '优秀', '良好']
 const reviewTarget = ref(null)
 const score = ref('')
 const comment = ref('')
@@ -145,22 +145,26 @@ async function resolveImages(json) {
   try {
     const urls = JSON.parse(json)
     if (!Array.isArray(urls)) return []
-    return await Promise.all(urls.slice(0, 3).map(u => downloadProtectedFile(u).catch(() => '')))
+    return (await Promise.all(urls.slice(0, 3).map(u => downloadProtectedFile(u).catch(() => '')))).filter(Boolean)
   } catch (e) {
     return []
   }
 }
 
 function openReview(row) {
+  if (reviewing.value) return
   reviewTarget.value = row
   score.value = ''
   comment.value = ''
 }
 
 async function doReview() {
+  if (reviewing.value) return
   const row = reviewTarget.value
   if (!row) return
-  if (!score.value && !comment.value) {
+  const scoreVal = String(score.value || '').trim()
+  const commentVal = String(comment.value || '').trim()
+  if (!scoreVal && !commentVal) {
     return uni.showToast({ title: '评分与评语至少填写一项', icon: 'none' })
   }
   reviewing.value = true
@@ -168,7 +172,7 @@ async function doReview() {
     await api({
       url: `/api/teacher/homeworks/${homeworkId.value}/submissions/${row.studentId}/review`,
       method: 'POST',
-      data: { score: score.value || null, teacherComment: comment.value || null }
+      data: { score: scoreVal || null, teacherComment: commentVal || null }
     })
     uni.showToast({ title: '批改完成', icon: 'success' })
     reviewTarget.value = null
@@ -181,7 +185,7 @@ async function doReview() {
 }
 
 onLoad((query) => {
-  homeworkId.value = query.homeworkId ? Number(query.homeworkId) : null
+  homeworkId.value = query?.homeworkId ? Number(query.homeworkId) : null
   loadRows()
 })
 </script>

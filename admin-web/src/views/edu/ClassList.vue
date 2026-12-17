@@ -331,15 +331,36 @@ async function loadOptions() {
 async function openDialog(row: ClassGroup | null) {
   isEdit.value = !!row
   await loadOptions()
-  if (row) Object.assign(form, row)
-  else Object.assign(form, { className: '', courseId: null, teacherId: null, classType: 2, maxStudentCount: 15, startDate: '', status: 1 })
+  Object.keys(form).forEach(k => delete (form as any)[k])
+  if (row) {
+    Object.assign(form, {
+      id: row.id,
+      className: row.className || '',
+      courseId: row.courseId ?? null,
+      teacherId: row.teacherId ?? null,
+      classType: row.classType ?? 2,
+      maxStudentCount: row.maxStudentCount ?? 15,
+      startDate: row.startDate || '',
+      status: row.status ?? 1,
+    })
+  } else {
+    Object.assign(form, { className: '', courseId: null, teacherId: null, classType: 2, maxStudentCount: 15, startDate: '', status: 1 })
+  }
   dialogVisible.value = true
 }
 
 async function handleSave() {
+  if (!form.className || !form.className.trim()) {
+    ElMessage.warning('请填写班级名称')
+    return
+  }
+  if (!form.courseId) {
+    ElMessage.warning('请选择课程')
+    return
+  }
   saving.value = true
   try {
-    const payload = { ...form }
+    const payload = { ...form, className: form.className.trim() }
     if (!payload.startDate) payload.startDate = null
     // INC-81：停用班级会同时取消该班未上课程，属于不可逆的连带动作，必须让教务显式确认
     if (isEdit.value && payload.status === 0) {

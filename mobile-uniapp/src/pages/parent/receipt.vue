@@ -177,7 +177,10 @@ function saveReceipt() {
 }
 
 async function loadData() {
-  if (!paymentId.value) return
+  if (!paymentId.value || !Number.isFinite(paymentId.value) || paymentId.value <= 0) {
+    loadFailed.value = '缺少有效的缴费单编号'
+    return
+  }
   try {
     const r = await api({ url: `/api/finance/parent/payments/${paymentId.value}/receipt` })
     receipt.value = r.data || null

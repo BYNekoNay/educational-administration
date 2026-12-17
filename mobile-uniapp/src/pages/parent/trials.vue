@@ -12,7 +12,7 @@
       <view v-for="t in trials" :key="t.id" class="cell trial-cell">
         <view class="cell-body">
           <view class="trial-head">
-            <text class="trial-course">{{ t.courseName || ('课程#' + t.courseIdPlaceholder) }}</text>
+            <text class="trial-course">{{ t.courseName || '试听课程' }}</text>
             <text class="tag" :class="statusClass(t.status)">{{ statusText(t.status) }}</text>
           </view>
           <text class="trial-meta">学员：{{ t.studentName }}</text>
@@ -45,6 +45,7 @@ import { api } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
 
 const trials = ref([])
+const cancelingId = ref(null)
 
 function statusText(s) {
   return { 0: '待确认', 1: '已确认', 2: '已到店试听', 3: '爽约', 4: '已取消' }[Number(s)] || '未知'
@@ -60,26 +61,31 @@ function fmtTime(t) {
 async function loadData() {
   try {
     const res = await api({ url: '/api/parent/trials' })
-    trials.value = (res.data || []).map(t => ({ ...t, courseIdPlaceholder: t.courseId }))
+    trials.value = res.data || []
   } catch (e) {
     if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '加载失败'), icon: 'none' })
   }
 }
 
-async function cancelTrial(t) {
+function cancelTrial(t) {
+  if (cancelingId.value) return
+  cancelingId.value = t.id
   uni.showModal({
     title: '取消预约',
     content: `确认取消「${t.studentName}」的试听预约？`,
     success: async (res) => {
-      if (!res.confirm) return
+      if (!res.confirm) { cancelingId.value = null; return }
       try {
         await api({ url: `/api/parent/trials/${t.id}/cancel`, method: 'PUT' })
         uni.showToast({ title: '已取消', icon: 'success' })
         loadData()
       } catch (e) {
         if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '取消失败'), icon: 'none' })
+      } finally {
+        cancelingId.value = null
       }
-    }
+    },
+    fail: () => { cancelingId.value = null }
   })
 }
 

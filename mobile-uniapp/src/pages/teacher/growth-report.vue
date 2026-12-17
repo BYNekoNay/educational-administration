@@ -116,13 +116,12 @@
       <button class="btn-secondary save-btn" :disabled="busy" @click="saveComment">保存总评</button>
 
       <view class="action-row">
-        <button class="btn-secondary" :disabled="busy" @click="regenerate">重新生成统计</button>
-        <button class="btn-primary" :disabled="busy || report.status === 2" @click="publish">
-          {{ report.status === 2 ? '已发布' : '发布给家长' }}
-        </button>
+        <button class="btn-secondary" :disabled="busy || report.status === 2" @click="regenerate">重新生成统计</button>
+        <button v-if="report.status === 2" class="btn-secondary" :disabled="busy" @click="openRevoke">撤回发布</button>
+        <button v-else class="btn-primary" :disabled="busy" @click="publish">发布给家长</button>
       </view>
       <text v-if="report.status === 2" class="publish-hint">
-        报告已发布；重新生成统计后会回退为草稿，需再次发布确认。
+        报告已发布；如需重新统计，请先「撤回发布」并填写原因。撤回后家长端将不可见，重新生成或确认后需再次发布。
       </text>
     </view>
 
@@ -207,6 +206,31 @@
         </view>
       </view>
     </view>
+
+    <!-- 撤回发布弹层：后端强制必填原因并写审计日志 -->
+    <view v-if="revokeVisible" class="overlay" @click="closeRevoke">
+      <view class="batch-panel" @click.stop>
+        <view class="batch-header">
+          <text class="batch-title">撤回发布</text>
+          <text class="batch-close" @click="closeRevoke">×</text>
+        </view>
+        <view class="batch-body">
+          <text class="batch-period-tip">撤回后家长端将立即不可见该报告，请填写撤回原因（必填）。</text>
+          <textarea
+            v-model="revokeReason"
+            class="comment-textarea"
+            maxlength="200"
+            placeholder="请填写撤回发布原因..."
+          />
+        </view>
+        <view class="batch-actions">
+          <button class="btn-secondary" :disabled="busy" @click="closeRevoke">取消</button>
+          <button class="btn-primary" :disabled="busy" @click="confirmRevoke">
+            {{ busy ? '处理中...' : '确认撤回' }}
+          </button>
+        </view>
+      </view>
+    </view>
   </view>
 </template>
 
@@ -225,6 +249,8 @@ const reports = ref([])
 const comment = ref('')
 const busy = ref(false)
 const draftRules = ref([])
+const revokeVisible = ref(false)
+const revokeReason = ref('')
 
 const commentTemplates = [
   { label: '进步明显', text: '本阶段进步明显，基本功更加扎实，课堂专注度与表现力都有提升。' },
@@ -420,6 +446,9 @@ async function generate() {
   if (!periodStart.value || !periodEnd.value) {
     return uni.showToast({ title: '请选择统计周期', icon: 'none' })
   }
+  if (periodEnd.value < periodStart.value) {
+    return uni.showToast({ title: '结束日期不能早于开始日期', icon: 'none' })
+  }
   busy.value = true
   try {
     const res = await api({
@@ -445,6 +474,9 @@ async function generate() {
 
 async function regenerate() {
   if (busy.value || !report.value) return
+  if (report.value.status === 2) {
+    return uni.showToast({ title: '已发布报告请先撤回发布再重新生成', icon: 'none' })
+  }
   busy.value = true
   try {
     const res = await api({
@@ -458,6 +490,47 @@ async function regenerate() {
     await loadReports()
   } catch (e) {
     if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '重算失败'), icon: 'none' })
+  } finally {
+    busy.value = false
+  }
+}
+
+function replaceReportInList(saved) {
+  if (!saved) return
+  const idx = reports.value.findIndex(r => r.id === saved.id)
+  if (idx >= 0) reports.value.splice(idx, 1, { ...reports.value[idx], ...saved })
+}
+
+function openRevoke() {
+  if (busy.value || !report.value || report.value.status !== 2) return
+  revokeReason.value = ''
+  revokeVisible.value = true
+}
+
+function closeRevoke() {
+  if (busy.value) return
+  revokeVisible.value = false
+  revokeReason.value = ''
+}
+
+async function confirmRevoke() {
+  if (busy.value || !report.value) return
+  const reason = revokeReason.value.trim()
+  if (!reason) return uni.showToast({ title: '请填写撤回原因', icon: 'none' })
+  busy.value = true
+  try {
+    const res = await api({
+      url: `/api/teacher/growth-reports/${report.value.id}/revoke-publish`,
+      method: 'PUT',
+      data: { reason }
+    })
+    report.value = res.data || { ...report.value, status: 1 }
+    replaceReportInList(report.value)
+    revokeVisible.value = false
+    revokeReason.value = ''
+    uni.showToast({ title: '已撤回发布', icon: 'success' })
+  } catch (e) {
+    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '撤回失败'), icon: 'none' })
   } finally {
     busy.value = false
   }

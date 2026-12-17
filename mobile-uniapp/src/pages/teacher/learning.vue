@@ -120,6 +120,11 @@ async function openLesson(lesson) {
   tags.value = {}
   students.value = []
   homeworks.value = []
+  hwContent.value = ''
+  attachmentUrl.value = ''
+  deadlineDate.value = ''
+  deadlineTime.value = '23:59'
+  deadlineError.value = ''
   tab.value = 0
   const lessonId = lesson.id
   try {

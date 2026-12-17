@@ -109,7 +109,7 @@
 </template>
 
 <script setup>
-import { computed, ref, onMounted } from 'vue'
+import { computed, ref } from 'vue'
 import { onShow, onReachBottom } from '@dcloudio/uni-app'
 import { api } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
@@ -293,7 +293,6 @@ async function handleAudit(item, status) {
   }
 }
 
-onMounted(fetchRequests)
 // tab 外来回导航时刷新最新待办
 onShow(() => { fetchRequests() })
 onReachBottom(loadMoreRequests)

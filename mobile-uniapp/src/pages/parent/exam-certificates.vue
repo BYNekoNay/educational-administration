@@ -106,6 +106,7 @@ function fmtTime(t) {
 }
 
 async function verifyCertificate(certNo) {
+  if (verifying.value) return
   const no = String(certNo || verifyNo.value || '').trim()
   verifyError.value = ''
   verifyResult.value = null
@@ -186,15 +187,22 @@ async function previewCert(signup) {
   }
 }
 
+const downloadingId = ref(null)
+
 /** 下载证书：H5 触发浏览器下载 */
 async function downloadCert(signup) {
+  if (downloadingId.value) return
+  downloadingId.value = signup.id
   try {
     const url = await downloadProtectedFile(signup.certificateFileUrl)
     if (!url) return uni.showToast({ title: '证书文件不存在', icon: 'none' })
     // #ifdef H5
+    const rawUrl = String(signup.certificateFileUrl || '').split('?')[0].split('#')[0]
+    const extMatch = rawUrl.match(/\.([a-zA-Z0-9]{2,5})$/)
+    const ext = extMatch ? `.${extMatch[1].toLowerCase()}` : '.pdf'
     const a = document.createElement('a')
     a.href = url
-    a.download = `certificate-${signup.certificateNo || signup.id}.pdf`
+    a.download = `certificate-${signup.certificateNo || signup.id}${ext}`
     a.rel = 'noopener'
     document.body.appendChild(a)
     a.click()
@@ -207,6 +215,8 @@ async function downloadCert(signup) {
     // #endif
   } catch (e) {
     if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '下载失败'), icon: 'none' })
+  } finally {
+    downloadingId.value = null
   }
 }
 

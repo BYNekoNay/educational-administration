@@ -108,12 +108,12 @@ function timeOverlap(s1: string, e1: string, s2: string, e2: string) {
 
 function statusLabel(status: number | undefined): string {
   const map: Record<number, string> = { 1: '待上课', 2: '已完成', 3: '已取消', 4: '已调课' }
-  return map[status as number] || ''
+  return map[status as number] || '未知'
 }
 
 function statusType(status: number | undefined): string {
   const map: Record<number, string> = { 1: 'warning', 2: 'success', 3: 'info', 4: 'danger' }
-  return map[status as number] || ''
+  return map[status as number] || 'info'
 }
 
 const colors = ['#0E7490','#D97706','#059669','#7C3AED','#DB2777','#2563EB','#DC2626','#0891B2','#A21CAF','#4D7C0F']

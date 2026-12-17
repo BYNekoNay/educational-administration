@@ -141,7 +141,7 @@
         >
           <view class="form-picker">
             <text :class="form.periodIdx >= 0 ? 'picker-text' : 'picker-placeholder'">
-              {{ slotsLoading ? '正在核对空闲时段...' : (availablePeriodLabels.length === 0 ? '当天没有可调时段' : (form.periodIdx >= 0 ? availablePeriodLabels[form.periodIdx] : '请选择上课时段')) }}
+              {{ slotsLoading ? '正在核对空闲时段...' : (!form.adjustDate ? '请先选择调整日期' : (availablePeriodLabels.length === 0 ? '当天没有可调时段' : (form.periodIdx >= 0 ? availablePeriodLabels[form.periodIdx] : '请选择上课时段'))) }}
             </text>
             <view class="picker-arrow"></view>
           </view>
@@ -334,6 +334,12 @@ function onClassPick(e) {
   form.value.classIdx = e.detail.value
   form.value.lessonIdx = -1
   form.value.lessonId = ''
+  // 切换班级时上一班级已填的日期/原因均不可复用，避免误提交到新课次
+  form.value.adjustDate = ''
+  form.value.reason = ''
+  form.value.periodIdx = -1
+  slots.value = []
+  slotHint.value = ''
 }
 
 function onLessonPick(e) {

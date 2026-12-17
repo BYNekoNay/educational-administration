@@ -103,6 +103,8 @@ const PAGE_SIZE = 10
 const pageNum = ref(1)
 const hasMore = ref(true)
 const loadingMore = ref(false)
+const markingAll = ref(false)
+const openingId = ref(null)
 
 function readRole() {
   try {
@@ -163,28 +165,36 @@ async function loadTeacherNotices() {
 }
 
 async function openNotification(item) {
-  if (item.isRead === 0) {
-    try {
-      await api({ url: `/api/notifications/${item.id}/read`, method: 'PUT' })
-      item.isRead = 1
-      unreadTotal.value = Math.max(0, unreadTotal.value - 1)
-      // 单条已读后立即同步消息 Tab 角标，不必等离开再切回
-      if (shouldShowBadge(unreadTotal.value)) {
-        uni.setTabBarBadge({ index: 2, text: formatBadge(unreadTotal.value) })
-      } else {
-        uni.removeTabBarBadge({ index: 2 })
-      }
-    } catch (e) {}
+  if (openingId.value) return
+  openingId.value = item.id
+  try {
+    if (item.isRead === 0) {
+      try {
+        await api({ url: `/api/notifications/${item.id}/read`, method: 'PUT' })
+        item.isRead = 1
+        unreadTotal.value = Math.max(0, unreadTotal.value - 1)
+        // 单条已读后立即同步消息 Tab 角标，不必等离开再切回
+        if (shouldShowBadge(unreadTotal.value)) {
+          uni.setTabBarBadge({ index: 2, text: formatBadge(unreadTotal.value) })
+        } else {
+          uni.removeTabBarBadge({ index: 2 })
+        }
+      } catch (e) {}
+    }
+    const url = buildNotificationUrl(item.type, item.relatedId, roleCode.value)
+    if (url) {
+      uni.navigateTo({ url, fail: () => { detail.value = item } })
+      return
+    }
+    detail.value = item
+  } finally {
+    openingId.value = null
   }
-  const url = buildNotificationUrl(item.type, item.relatedId, roleCode.value)
-  if (url) {
-    uni.navigateTo({ url, fail: () => { detail.value = item } })
-    return
-  }
-  detail.value = item
 }
 
 async function markAllRead() {
+  if (markingAll.value) return
+  markingAll.value = true
   try {
     await api({ url: '/api/notifications/read-all', method: 'PUT' })
     recentNotices.value.forEach(i => { i.isRead = 1 })
@@ -192,6 +202,8 @@ async function markAllRead() {
     uni.removeTabBarBadge({ index: 2 })
   } catch (e) {
     if (!e || !e._handled) uni.showToast({ title: '操作失败', icon: 'none' })
+  } finally {
+    markingAll.value = false
   }
 }
 

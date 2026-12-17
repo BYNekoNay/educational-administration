@@ -452,6 +452,8 @@ function openDialog(row: ScheduleLesson | null) {
 async function handleSave() {
   const valid = await formRef.value?.validate().catch(() => false)
   if (!valid) { ElMessage.warning('请完整填写班级、教师、教室与时间'); return }
+  if (!form.startTime || !form.endTime) { ElMessage.warning('请选择开始与结束时间'); return }
+  if (form.endTime <= form.startTime) { ElMessage.warning('结束时间必须晚于开始时间'); return }
   saving.value = true
   try {
     // 后端新增强制 status=1、更新明确不接受客户端 status（状态变更走调课/取消流程），故不传 status
@@ -527,9 +529,19 @@ async function handleDelete(row: ScheduleLesson) {
   }
 }
 
-function showBatchDialog() { batchVisible.value = true }
+function showBatchDialog() {
+  batchItems.value = [{ classId: null, teacherId: null, classroomId: null, lessonDate: '', startTime: '', endTime: '', status: 1 }]
+  batchVisible.value = true
+}
 
 async function handleBatchCreate() {
+  if (batching.value) return
+  if (!batchItems.value.length) { ElMessage.warning('请至少添加一行排课'); return }
+  const invalidIdx = batchItems.value.findIndex(it =>
+    !it.classId || !it.teacherId || !it.classroomId || !it.lessonDate || !it.startTime || !it.endTime)
+  if (invalidIdx >= 0) { ElMessage.warning(`第 ${invalidIdx + 1} 行请完整填写班级、教师、教室、日期与起止时间`); return }
+  const badTimeIdx = batchItems.value.findIndex(it => String(it.endTime || '') <= String(it.startTime || ''))
+  if (badTimeIdx >= 0) { ElMessage.warning(`第 ${badTimeIdx + 1} 行结束时间必须晚于开始时间`); return }
   batching.value = true
   try {
     await scheduleApi.batchCreate(batchItems.value)
@@ -542,8 +554,21 @@ async function handleBatchCreate() {
 }
 
 async function handleAutoSchedule() {
+  if (autoScheduling.value) return
   if (!autoForm.classId || !autoForm.teacherId || !autoDateRange.value || autoDateRange.value.length !== 2) {
     ElMessage.warning('请选择班级、教师和日期范围')
+    return
+  }
+  if (!autoForm.startTime || !autoForm.endTime) {
+    ElMessage.warning('请选择上课开始与结束时间')
+    return
+  }
+  if (autoForm.endTime <= autoForm.startTime) {
+    ElMessage.warning('结束时间必须晚于开始时间')
+    return
+  }
+  if (!autoForm.weekdays || autoForm.weekdays.length === 0) {
+    ElMessage.warning('请至少选择一个上课星期')
     return
   }
   const autoRange = autoDateRange.value

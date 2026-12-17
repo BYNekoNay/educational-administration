@@ -7,11 +7,11 @@
       <template #dropdown>
         <el-dropdown-menu>
           <el-dropdown-item command="bind">绑定家长</el-dropdown-item>
-          <el-dropdown-item command="transfer">转班</el-dropdown-item>
+          <el-dropdown-item v-if="row.status !== 4" command="transfer">转班</el-dropdown-item>
           <el-dropdown-item v-if="row.status === 1" command="suspend">停课</el-dropdown-item>
           <el-dropdown-item v-else-if="row.status === 2" command="resume">复课</el-dropdown-item>
           <el-dropdown-item command="logs">异动记录</el-dropdown-item>
-          <el-dropdown-item command="withdraw" divided>退班</el-dropdown-item>
+          <el-dropdown-item v-if="row.status !== 4" command="withdraw" divided>退班</el-dropdown-item>
           <el-dropdown-item command="delete">删除</el-dropdown-item>
         </el-dropdown-menu>
       </template>

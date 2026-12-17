@@ -190,7 +190,7 @@ function statusClass(i) {
   if (i === 3) return 'status-absent'
   return ''
 }
-function setStatus(sid, idx) { statusMap.value = { ...statusMap.value, [sid]: idx + 1 } }
+function setStatus(sid, idx) { statusMap.value = { ...statusMap.value, [sid]: Number(idx) + 1 } }
 
 /** 剩余课时不足 1 或有历史欠费时高亮提示（不影响考勤提交） */
 function isAccountWarn(s) {

@@ -2,7 +2,7 @@
   <div class="menu-page">
     <div style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center">
       <span style="color: #606266; font-size: 14px">菜单树管理（调整层级、排序、图标、路由）</span>
-      <el-button type="primary" @click="showDialog()" :icon="Plus">新增顶级菜单</el-button>
+      <el-button v-if="canManageMenu" type="primary" @click="showDialog()" :icon="Plus">新增顶级菜单</el-button>
     </div>
     <div class="drag-tip">拖拽行首 ⠿ 图标可调整同级菜单顺序，松开后自动保存</div>
 
@@ -61,7 +61,7 @@
       <el-table-column label="操作" width="240" align="center" fixed="right">
         <template #default="{ row }">
           <div style="display: flex; gap: 4px; white-space: nowrap; align-items: center">
-            <el-button link type="primary" size="small" @click="showDialog(row)">
+            <el-button v-if="canManageMenu" link type="primary" size="small" @click="showDialog(row)">
               新增子菜单
             </el-button>
             <el-button v-if="canManageMenu" link type="primary" size="small" @click="showDialog(row, true)">编辑</el-button>
@@ -125,7 +125,9 @@ import { useAuthStore } from '@/stores/auth'
 import type { MenuItem } from '@/types'
 
 // 按钮级权限：仅持有菜单管理权限的角色可见行内编辑/删除按钮（防御性隐藏，避免点击后 403）
-const canManageMenu = computed(() => useAuthStore().canWrite('menu:menu'))
+const canManageMenu = computed(() => {
+  try { return useAuthStore().canWrite('menu:menu') } catch { return true }
+})
 
 const menuTree = ref<MenuItem[]>([])
 const loading = ref(false)
@@ -206,14 +208,15 @@ function showDialog(row?: MenuItem, isEdit?: boolean) {
 }
 
 async function handleSave() {
-  if (!form.menuName) {
+  const menuName = String(form.menuName || '').trim()
+  if (!menuName) {
     ElMessage.warning('菜单名称不能为空')
     return
   }
   saving.value = true
   try {
     const payload: Partial<MenuItem> = {
-      menuName: form.menuName,
+      menuName,
       icon: form.icon || null,
       path: form.path || null,
       permissionCode: form.permissionCode || null,

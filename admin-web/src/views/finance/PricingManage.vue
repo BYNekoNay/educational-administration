@@ -489,6 +489,19 @@ async function savePromotion() {
   if (!promoForm.code?.trim()) return ElMessage.warning('请填写优惠码')
   if (!promoForm.name?.trim()) return ElMessage.warning('请填写名称')
   if (!promoRange.value || promoRange.value.length !== 2) return ElMessage.warning('请选择有效期')
+  if (String(promoRange.value[1]) <= String(promoRange.value[0])) {
+    return ElMessage.warning('有效期结束日期必须晚于开始日期')
+  }
+  if (promoForm.type === 1 && !(Number(promoForm.discountAmount) > 0)) {
+    return ElMessage.warning('满减金额必须大于 0')
+  }
+  if (promoForm.type === 2) {
+    const rate = Number(promoForm.discountRate)
+    if (!(rate > 0 && rate < 1)) return ElMessage.warning('折扣率必须大于 0 且小于 1')
+  }
+  if (promoForm.type === 3 && !(Number(promoForm.bonusLessons) > 0)) {
+    return ElMessage.warning('赠送课时必须大于 0')
+  }
   saving.value = true
   try {
     const payload: Partial<PromotionItem> = {

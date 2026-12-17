@@ -79,6 +79,7 @@
                   <el-button type="warning" size="small" @click="handleRevokeLeave(row)">撤销审批</el-button>
                 </template>
                 <span v-else-if="row.status === 4" style="color: #999; font-size: 13px">家长已撤回</span>
+                <span v-else-if="row.status === 5" style="color: #999; font-size: 13px">已失效</span>
                 <span v-else style="color: #999; font-size: 13px">已拒绝</span>
               </div>
             </template>
@@ -98,7 +99,7 @@
           <el-button @click="loadMakeups">刷新</el-button>
         </div>
         <div style="margin-bottom:12px;display:flex;gap:8px;align-items:center">
-          <el-select v-model="makeupStatusFilter" placeholder="全部状态" clearable style="width:160px" @change="loadMakeups">
+          <el-select v-model="makeupStatusFilter" placeholder="全部状态" clearable style="width:160px" @change="handleMakeupFilterChange">
             <el-option :value="0" label="待补课" />
             <el-option :value="1" label="已完成" />
             <el-option :value="2" label="已取消" />
@@ -139,7 +140,7 @@
         <el-pagination
           v-model:current-page="makeupPageNum" :total="makeupTotal" v-model:page-size="makeupPageSize"
           layout="sizes, total, prev, pager, next" :page-sizes="[10, 20, 50, 100]"
-          @current-change="loadMakeups" @size-change="loadMakeups" style="margin-top:16px"
+          @current-change="loadMakeups" @size-change="handleMakeupSizeChange" style="margin-top:16px"
         />
       </el-tab-pane>
     </el-tabs>
@@ -465,7 +466,7 @@ const rejectRemark = ref('')
 const rejectingRow = ref<LeaveRequest | null>(null)
 
 function leaveStatusType(s: number) {
-  return s === 1 ? 'warning' : s === 2 ? 'success' : s === 4 ? 'info' : 'danger'
+  return s === 1 ? 'warning' : s === 2 ? 'success' : (s === 4 || s === 5) ? 'info' : 'danger'
 }
 function leaveStatusText(s: number) {
   return { 1: '待审核', 2: '已通过', 3: '已拒绝', 4: '已撤回', 5: '已失效' }[s] || s
@@ -570,6 +571,16 @@ const makeupCandidatesLoading = ref(false)
 const makeupTarget = ref<Record<string, unknown> | null>(null)
 const makeupRemark = ref('')
 const makeupSaving = ref(false)
+
+function handleMakeupFilterChange() {
+  makeupPageNum.value = 1
+  loadMakeups()
+}
+
+function handleMakeupSizeChange() {
+  makeupPageNum.value = 1
+  loadMakeups()
+}
 
 async function loadMakeups() {
   makeupLoading.value = true

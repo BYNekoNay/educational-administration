@@ -114,7 +114,7 @@
         <el-form-item label="退费记录"><span>{{ auditRow?.id }}</span></el-form-item>
         <el-form-item label="学员"><span>{{ auditRow?.studentName || auditRow?.studentId }}</span></el-form-item>
         <el-form-item label="退费金额">
-          <el-input-number v-model="auditAmount" :min="0" :precision="2" style="width: 100%" />
+          <el-input-number v-model="auditAmount" :min="0.01" :precision="2" style="width: 100%" />
         </el-form-item>
         <!-- V23：该报名加权实收单价与已享优惠，辅助财务判断折后退费上限 -->
         <div v-if="auditSummary" class="audit-summary">
@@ -283,8 +283,14 @@ function handleSortChange({ prop, order }: { prop: string; order: string | null 
   pageNum.value = 1; loadData()
 }
 
+function resetRefundForm() {
+  Object.keys(form).forEach(k => delete (form as any)[k])
+  Object.assign(form, { studentId: null, enrollmentId: null, paymentRecordId: null, lessonCount: 0, amount: 0 })
+}
+
 function showRefundDialog() {
   if (studentList.value.length === 0) loadOptions()
+  resetRefundForm()
   formRef.value?.clearValidate()
   dialogVisible.value = true
 }
@@ -319,6 +325,8 @@ async function applyQueryPrefill() {
     if (payment) {
       if (!form.studentId && payment.studentId) form.studentId = payment.studentId
       if (!form.enrollmentId && payment.enrollmentId) form.enrollmentId = payment.enrollmentId
+      form.lessonCount = Number(payment.lessonCount || 0)
+      form.amount = Number(payment.amount || 0)
     }
   }
 
@@ -339,6 +347,7 @@ async function handleCreateRefund() {
     ElMessage.success('退费申请已提交')
     dialogVisible.value = false
     loadData()
+    loadStats()
   } catch (e) { showError(e, '提交失败') } finally { saving.value = false }
 }
 
@@ -366,6 +375,10 @@ async function handleAudit(row: RefundRecord, status: number) {
 }
 
 async function confirmAudit() {
+  if (auditAmount.value == null || !Number.isFinite(Number(auditAmount.value)) || Number(auditAmount.value) <= 0) {
+    ElMessage.warning('请输入大于 0 的退费金额')
+    return
+  }
   auditing.value = true
   try {
     await doAudit(auditRow.value!.id!, 2, auditAmount.value)

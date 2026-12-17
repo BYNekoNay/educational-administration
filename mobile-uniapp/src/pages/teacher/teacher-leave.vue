@@ -111,6 +111,7 @@ const TEACHER_LEAVE_STATUS = {
 
 const PAGE_SIZE = 20
 const submitting = ref(false)
+const cancelingId = ref(null)
 const expandedId = ref(null)
 const affectedLessons = ref([])
 const loadingLessons = ref(false)
@@ -171,6 +172,7 @@ async function loadMoreLeaves() {
 }
 
 async function submitLeave() {
+  if (submitting.value) return
   const f = form.value
   if (!f.startDate || !f.endDate) return uni.showToast({ title: '请选择请假日期', icon: 'none' })
   if (!f.reason.trim()) return uni.showToast({ title: '请输入请假原因', icon: 'none' })
@@ -194,21 +196,26 @@ async function submitLeave() {
 }
 
 async function cancelLeave(item) {
-  const res = await new Promise(resolve => {
-    uni.showModal({
-      title: '撤销确认',
-      content: `确定撤销 ${item.startDate} 至 ${item.endDate} 的请假申请吗？`,
-      success: resolve,
-      fail: () => resolve({ confirm: false }),
-    })
-  })
-  if (!res.confirm) return
+  if (cancelingId.value) return
+  cancelingId.value = item.id
+  let res = { confirm: false }
   try {
+    res = await new Promise(resolve => {
+      uni.showModal({
+        title: '撤销确认',
+        content: `确定撤销 ${item.startDate} 至 ${item.endDate} 的请假申请吗？`,
+        success: resolve,
+        fail: () => resolve({ confirm: false }),
+      })
+    })
+    if (!res.confirm) return
     await api({ url: `/api/teacher/leaves/${item.id}/cancel`, method: 'PUT' })
     uni.showToast({ title: '已撤销' })
     await fetchLeaves()
   } catch (e) {
     if (!e || !e._handled) uni.showToast({ title: '撤销失败', icon: 'none' })
+  } finally {
+    cancelingId.value = null
   }
 }
 

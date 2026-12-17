@@ -171,20 +171,11 @@ const filteredReports = computed(() => reports.value.filter(r => {
 function setType(value) {
   if (typeFilter.value === value) return
   typeFilter.value = value
-  resetToFirstPage()
 }
 
 function onYearChange(e) {
   const label = yearOptions.value[Number(e.detail.value)] || ''
   yearFilter.value = label === '全部年份' ? '' : label
-  resetToFirstPage()
-}
-
-/** 筛选变化后回到第 1 页（报告条目量小，重新拉首屏即可） */
-function resetToFirstPage() {
-  resetReports().catch(e => {
-    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '加载失败'), icon: 'none' })
-  })
 }
 
 // ---- 评语模板（家长端无生成接口，仅展示/复制）----

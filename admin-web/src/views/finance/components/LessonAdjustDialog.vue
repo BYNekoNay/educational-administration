@@ -57,7 +57,7 @@ const form = reactive<LessonAdjustPayload>({ direction: 1, amount: 0.5, remark: 
 const rules = {
   direction: [{ required: true, message: '请选择调整方向', trigger: 'change' }],
   amount: [{ required: true, message: '请输入调整课时', trigger: 'blur' }],
-  remark: [{ required: true, message: '请填写调整原因', trigger: 'blur' }],
+  remark: [{ required: true, whitespace: true, message: '请填写调整原因', trigger: 'blur' }],
 }
 
 const previewAfter = computed(() => {
@@ -99,7 +99,7 @@ async function submitAdjust() {
   if (!props.account?.id) return
   submitting.value = true
   try {
-    await lessonAccountApi.adjust(props.account.id, { ...form })
+    await lessonAccountApi.adjust(props.account.id, { ...form, remark: form.remark.trim() })
     ElMessage.success('课时调整成功')
     emit('update:modelValue', false)
     emit('adjusted')
