@@ -29,3 +29,11 @@ export function todayLocalDate(d: Date = new Date()): string {
 export function currentYearMonth(d: Date = new Date()): string {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`
 }
+
+/**
+ * 解析后端/Element Plus 的 datetime 字符串（如 `2026-12-20T18:00:00`）为本地时间毫秒。
+ * 先替换 T 为空格再替换连字符，避免 `2026/12/20T18:00:00` 在 Chromium/WebKit 中解析为 NaN。
+ */
+export function parseDateTimeValue(value: string): number {
+  return new Date(String(value).replace('T', ' ').replace(/-/g, '/')).getTime()
+}

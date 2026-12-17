@@ -253,6 +253,32 @@ class ParentEnrollmentSnapshotServiceTest {
     }
 
     @Test
+    @DisplayName("V52：同一快照令牌只能消费一次，并发/重复提交第二次返回 409")
+    void createParentEnrollmentFromSnapshot_tokenCanOnlyBeConsumedOnce() {
+        EnrollmentServiceImpl service = spy(enrollmentService);
+        Course course = course(10L, "钢琴");
+        ParentClassVO availableClass = parentClass(101L, 12, 5);
+        Enrollment request = enrollment(99L, 10L, 101L);
+
+        when(parentStudentMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(1L);
+        when(courseMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(course));
+        when(enrollmentMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of());
+        doReturn(List.of(availableClass)).when(service).listParentCourseClasses(10L);
+        doReturn(null).when(service).detectTimeConflict(99L, 101L);
+        doReturn(request).when(service).create(request);
+
+        ParentEnrollmentSnapshotVO snapshot = service.getParentEnrollmentSnapshot(7L, 99L);
+        service.createParentEnrollmentFromSnapshot(7L, request, snapshot.getVersionToken());
+
+        assertThatThrownBy(() -> service.createParentEnrollmentFromSnapshot(
+                7L, request, snapshot.getVersionToken()))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("快照已失效或过期")
+                .satisfies(ex -> assertThat(((BusinessException) ex).getCode()).isEqualTo(409));
+        verify(service, times(1)).create(request);
+    }
+
+    @Test
     @DisplayName("开班容量同时保留有限名额与不限名额语义")
     void listParentCourseClasses_mapsLimitedAndUnlimitedCapacity() {
         ClassGroup limited = classGroup(101L, 12);

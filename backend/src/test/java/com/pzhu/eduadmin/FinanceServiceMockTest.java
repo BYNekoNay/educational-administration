@@ -14,6 +14,10 @@ import com.pzhu.eduadmin.modules.course.mapper.CourseMapper;
 import com.pzhu.eduadmin.modules.enrollment.entity.Enrollment;
 import com.pzhu.eduadmin.modules.enrollment.mapper.EnrollmentMapper;
 import com.pzhu.eduadmin.modules.finance.entity.*;
+import com.pzhu.eduadmin.modules.attendance.entity.Attendance;
+import com.pzhu.eduadmin.modules.attendance.mapper.AttendanceMapper;
+import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
+import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
 import com.pzhu.eduadmin.modules.finance.dto.LessonAccountAdjustRequest;
 import com.pzhu.eduadmin.modules.finance.mapper.*;
 import com.pzhu.eduadmin.common.EntityNameResolver;
@@ -72,6 +76,8 @@ class FinanceServiceMockTest {
     @Mock private PromotionMapper promotionMapper;
     @Mock private PromotionRedemptionMapper promotionRedemptionMapper;
     @Mock private com.pzhu.eduadmin.modules.system.service.SysConfigService sysConfigService;
+    @Mock private AttendanceMapper attendanceMapper;
+    @Mock private ScheduleLessonMapper scheduleLessonMapper;
 
     @InjectMocks
     private FinanceServiceImpl financeService;
@@ -87,6 +93,8 @@ class FinanceServiceMockTest {
         TableInfoHelper.initTableInfo(assistant, ClassStudent.class);
         TableInfoHelper.initTableInfo(assistant, ClassGroup.class);
         TableInfoHelper.initTableInfo(assistant, Enrollment.class);
+        TableInfoHelper.initTableInfo(assistant, Attendance.class);
+        TableInfoHelper.initTableInfo(assistant, ScheduleLesson.class);
     }
 
     @BeforeEach
@@ -118,6 +126,42 @@ class FinanceServiceMockTest {
         p.setAmount(amount);
         p.setRemark("test");
         return p;
+    }
+
+    @Test
+    @DisplayName("V52：欠费核销更新考勤带 arrear_lessons 条件，并发变更返回 409")
+    void settleArrears_attendanceConcurrentChange_returns409() {
+        org.springframework.test.util.ReflectionTestUtils.setField(financeService, "attendanceMapper", attendanceMapper);
+        org.springframework.test.util.ReflectionTestUtils.setField(financeService, "scheduleLessonMapper", scheduleLessonMapper);
+        PaymentRecord record = new PaymentRecord();
+        record.setId(1L);
+        record.setStudentId(10L);
+        record.setCourseId(20L);
+        LessonAccount account = new LessonAccount();
+        account.setId(50L);
+        account.setStudentId(10L);
+        account.setCourseId(20L);
+        account.setRemainingLessons(new BigDecimal("5.00"));
+        ClassGroup group = new ClassGroup();
+        group.setId(30L);
+        group.setCourseId(20L);
+        ScheduleLesson lesson = new ScheduleLesson();
+        lesson.setId(100L);
+        Attendance arrear = new Attendance();
+        arrear.setId(200L);
+        arrear.setStudentId(10L);
+        arrear.setLessonId(100L);
+        arrear.setArrearLessons(new BigDecimal("2.00"));
+        when(classGroupMapper.selectList(any())).thenReturn(List.of(group));
+        when(scheduleLessonMapper.selectList(any())).thenReturn(List.of(lesson));
+        when(attendanceMapper.selectList(any())).thenReturn(List.of(arrear));
+        when(attendanceMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(0);
+
+        assertThatThrownBy(() -> org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                financeService, "settleArrears", record, account, false))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("考勤欠费数据已变更")
+                .satisfies(ex -> assertThat(((BusinessException) ex).getCode()).isEqualTo(409));
     }
 
     // ==================== createPayment Tests ====================

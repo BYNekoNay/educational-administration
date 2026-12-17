@@ -407,7 +407,7 @@ class EnrollmentServiceMockTest {
         when(paymentRecordMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
         when(refundRecordMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
         when(enrollmentMapper.selectById(5L)).thenReturn(enrollment);
-        when(enrollmentMapper.deleteById(5L)).thenReturn(1);
+        when(enrollmentMapper.delete(any(LambdaQueryWrapper.class))).thenReturn(1);
         when(classStudentMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
         lenient().when(nameResolver.getStudentName(anyLong())).thenReturn("学员A");
         lenient().when(nameResolver.getCourseName(anyLong())).thenReturn("课程A");
@@ -415,9 +415,28 @@ class EnrollmentServiceMockTest {
         boolean result = enrollmentService.delete(5L);
 
         assertThat(result).isTrue();
-        verify(enrollmentMapper).deleteById(5L);
+        verify(enrollmentMapper).delete(any(LambdaQueryWrapper.class));
         verify(classStudentMapper).update(any(), any(LambdaUpdateWrapper.class));
         verify(operationLogService).log(anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("delete - 并发状态变更导致条件删除 0 行时返回 409")
+    void delete_concurrentStatusChange_shouldConflict() {
+        Enrollment enrollment = new Enrollment();
+        enrollment.setId(8L);
+        enrollment.setStudentId(10L);
+        enrollment.setCourseId(20L);
+        enrollment.setStatus(1);
+        when(enrollmentMapper.selectById(8L)).thenReturn(enrollment);
+        when(paymentRecordMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
+        when(refundRecordMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(0L);
+        when(enrollmentMapper.delete(any(LambdaQueryWrapper.class))).thenReturn(0);
+
+        assertThatThrownBy(() -> enrollmentService.delete(8L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("报名状态已变更")
+                .satisfies(ex -> assertThat(((BusinessException) ex).getCode()).isEqualTo(409));
     }
 
     @Test
@@ -434,7 +453,7 @@ class EnrollmentServiceMockTest {
                 .hasMessageContaining("缴费记录")
                 .satisfies(ex -> assertThat(((BusinessException) ex).getCode()).isEqualTo(409));
 
-        verify(enrollmentMapper, never()).deleteById(anyLong());
+        verify(enrollmentMapper, never()).delete(any(LambdaQueryWrapper.class));
     }
 
     @Test
@@ -452,7 +471,36 @@ class EnrollmentServiceMockTest {
                 .hasMessageContaining("退费记录")
                 .satisfies(ex -> assertThat(((BusinessException) ex).getCode()).isEqualTo(409));
 
-        verify(enrollmentMapper, never()).deleteById(anyLong());
+        verify(enrollmentMapper, never()).delete(any(LambdaQueryWrapper.class));
+    }
+
+    // ========== updateClassId() ==========
+
+    @Test
+    @DisplayName("V52：改班时报名状态并发变更导致条件更新 0 行返回 409")
+    void updateClassId_concurrentStatusChange_returns409() {
+        Enrollment enrollment = new Enrollment();
+        enrollment.setId(9L);
+        enrollment.setStudentId(10L);
+        enrollment.setCourseId(20L);
+        enrollment.setClassId(10L);
+        enrollment.setStatus(1);
+        com.pzhu.eduadmin.modules.course.entity.ClassGroup target =
+                new com.pzhu.eduadmin.modules.course.entity.ClassGroup();
+        target.setId(11L);
+        target.setCourseId(20L);
+        target.setStatus(1);
+        target.setMaxStudentCount(10);
+        when(enrollmentMapper.selectById(9L)).thenReturn(enrollment);
+        when(classGroupMapper.selectById(11L)).thenReturn(target);
+        when(classStudentMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of());
+        when(enrollmentMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of());
+        when(enrollmentMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(0);
+
+        assertThatThrownBy(() -> enrollmentService.updateClassId(9L, 11L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("报名状态已变更")
+                .satisfies(ex -> assertThat(((BusinessException) ex).getCode()).isEqualTo(409));
     }
 
     // ========== expirePendingEnrollments() ==========

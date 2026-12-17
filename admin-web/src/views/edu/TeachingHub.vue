@@ -224,6 +224,7 @@
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import axios from 'axios'
 import { normalizeProtectedFileUrl } from '@/utils/protectedFile'
+import { parseDateTimeValue } from '@/utils/date'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { teachingHubApi, classApi, teacherApi, scheduleApi } from '@/api/edu'
 import { showError } from '@/utils/error'
@@ -416,7 +417,7 @@ const homeworkRules = {
     {
       validator: (_rule: unknown, value: string, callback: (e?: Error) => void) => {
         if (!value) return callback(new Error('请选择截止时间'))
-        const ts = new Date(String(value).replace(/-/g, '/')).getTime()
+        const ts = parseDateTimeValue(String(value))
         if (Number.isNaN(ts) || ts < Date.now()) return callback(new Error('截止时间不能早于当前时间'))
         callback()
       },

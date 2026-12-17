@@ -25,6 +25,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DuplicateKeyException;
 
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -67,6 +68,40 @@ class LeaveRequestServiceMockTest {
         // INC-162：撤销审批前查补课安排，wrapper 需要 MakeupLesson 的列缓存
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(configuration, ""),
                 com.pzhu.eduadmin.modules.student.entity.MakeupLesson.class);
+    }
+
+    // ============ audit ============
+
+    @Test
+    @DisplayName("V52：请假审批插考勤撞唯一键且回读为空时抛 409，不静默漏处理")
+    void audit_duplicateAttendanceAndNullConflict_returns409() {
+        LeaveRequest lr = new LeaveRequest();
+        lr.setId(50L);
+        lr.setStudentId(10L);
+        lr.setScheduleId(100L);
+        lr.setStatus(1);
+        lr.setLessonDate(LocalDate.now().plusDays(2));
+        ScheduleLesson lesson = new ScheduleLesson();
+        lesson.setId(100L);
+        lesson.setClassId(30L);
+        lesson.setTeacherId(101L);
+        lesson.setLessonDate(LocalDate.now().plusDays(2));
+        lesson.setStartTime(java.time.LocalTime.of(14, 0));
+        lesson.setEndTime(java.time.LocalTime.of(15, 0));
+        lesson.setStatus(1);
+
+        when(leaveRequestMapper.selectById(50L)).thenReturn(lr);
+        when(leaveRequestMapper.update(any(), any(LambdaUpdateWrapper.class))).thenReturn(1);
+        when(scheduleLessonMapper.selectById(100L)).thenReturn(lesson);
+        when(classStudentMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(1L);
+        when(attendanceMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(null);
+        when(attendanceMapper.insert(any(Attendance.class)))
+                .thenThrow(new DuplicateKeyException("uk_attendance_lesson_student"));
+
+        assertThatThrownBy(() -> leaveRequestService.audit(50L, 2, 1L, "同意"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("考勤状态已变更")
+                .satisfies(ex -> assertThat(((BusinessException) ex).getCode()).isEqualTo(409));
     }
 
     // ============ submitLeaveRequest ============

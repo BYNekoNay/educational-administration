@@ -59,6 +59,7 @@ class EnrollmentContractDeleteTest {
         contract.setEnrollmentId(66L);
         contract.setStatus(1);
         when(contractMapper.selectById(88L)).thenReturn(contract);
+        when(contractMapper.delete(any())).thenReturn(1);
 
         EnrollmentContractService service = new EnrollmentContractService(contractMapper, enrollmentMapper,
                 studentMapper, parentStudentMapper, fileAssetService, fileStorageService,
@@ -66,7 +67,7 @@ class EnrollmentContractDeleteTest {
 
         service.delete(66L, 88L);
 
-        verify(contractMapper).deleteById(88L);
+        verify(contractMapper).delete(any());
         verify(fileAssetService).releaseBiz(FileAssetService.BIZ_ENROLLMENT_CONTRACT, 88L);
     }
 }

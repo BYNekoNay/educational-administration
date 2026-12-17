@@ -337,7 +337,12 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
                     new LambdaQueryWrapper<Attendance>()
                             .eq(Attendance::getLessonId, lesson.getId())
                             .eq(Attendance::getStudentId, lr.getStudentId()));
-            if (conflicted != null && conflicted.getStatus() != null
+            if (conflicted == null) {
+                // REPEATABLE READ 下可能读不到对方事务刚提交的考勤；不可静默当成已处理，
+                // 否则假条会被标记通过而考勤仍停在已扣课，造成口径不一致。
+                throw new BusinessException(409, "考勤状态已变更，请重试");
+            }
+            if (conflicted.getStatus() != null
                     && (conflicted.getStatus() == 1 || conflicted.getStatus() == 2 || conflicted.getStatus() == 4)) {
                 if (conflicted.getDeductLessons() != null
                         && conflicted.getDeductLessons().compareTo(BigDecimal.ZERO) > 0) {

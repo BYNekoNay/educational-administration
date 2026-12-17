@@ -807,11 +807,15 @@ public class FinanceServiceImpl implements FinanceService {
             BigDecimal settle = owed.min(available);
             if (settle.compareTo(BigDecimal.ZERO) <= 0) continue;
             BigDecimal remainingArrear = owed.subtract(settle);
-            attendanceMapper.update(null,
+            int arrearRows = attendanceMapper.update(null,
                     new LambdaUpdateWrapper<Attendance>()
                             .eq(Attendance::getId, arrear.getId())
+                            .eq(Attendance::getArrearLessons, owed)
                             .set(Attendance::getArrearLessons, remainingArrear)
                             .setSql("deduct_lessons = deduct_lessons + " + settle.toPlainString()));
+            if (arrearRows == 0) {
+                throw new BusinessException(409, "欠费核销失败：考勤欠费数据已变更，请重试");
+            }
             available = available.subtract(settle);
             totalSettled = totalSettled.add(settle);
         }
@@ -2257,6 +2261,14 @@ public class FinanceServiceImpl implements FinanceService {
         if (request == null || request.getStudentId() == null || request.getCourseId() == null) {
             throw new BusinessException(400, "学员与课程不能为空");
         }
+        // V52：续费幂等键必填，防报名已是 status=3 时 3->3 CAS 失效导致双击双倍入账
+        if (request.getBizNo() == null || request.getBizNo().isBlank()) {
+            throw new BusinessException(400, "续费请求流水号不能为空，请刷新后重试");
+        }
+        if (request.getBizNo().trim().length() > 64) {
+            throw new BusinessException(400, "续费请求流水号长度不能超过64");
+        }
+        request.setBizNo(request.getBizNo().trim());
         // V23：选套餐/券时课时由计价引擎推导（套餐按套餐课时，券只影响金额/赠课）
         boolean priced = request.getPackageId() != null
                 || (request.getPromotionCode() != null && !request.getPromotionCode().isBlank());
@@ -2334,16 +2346,17 @@ public class FinanceServiceImpl implements FinanceService {
                     ? BigDecimal.valueOf(request.getLessons()) : null);
             record.setRemark("家长一键续费（" + method + "模拟支付，套餐/优惠券）");
         }
-        // 同类调用：外层 parentRenewal 事务已开启，内层 @Transactional 注解失效但语义一致
-        createPayment(record);
+        // 同类调用：外层 parentRenewal 事务已开启，内层 @Transactional 注解失效但语义一致。
+        // 必须接住返回值：重复 bizNo 幂等命中时返回的是原缴费记录，而不是入参 record。
+        PaymentRecord saved = createPayment(record);
         // 7. 续费后余额
         LessonAccount after = lessonAccountMapper.selectOne(new LambdaQueryWrapper<LessonAccount>()
                 .eq(LessonAccount::getStudentId, request.getStudentId())
                 .eq(LessonAccount::getCourseId, request.getCourseId()));
         return ParentRenewalResult.builder()
-                .paymentId(record.getId())
-                .receiptNo(record.getReceiptNo())
-                .amount(record.getAmount())
+                .paymentId(saved.getId())
+                .receiptNo(saved.getReceiptNo())
+                .amount(saved.getAmount())
                 .remainingLessons(after != null ? after.getRemainingLessons() : null)
                 .courseName(course.getName())
                 .build();

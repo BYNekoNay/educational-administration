@@ -1,6 +1,8 @@
 package com.pzhu.eduadmin.modules.finance.dto;
 
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 /**
@@ -34,6 +36,8 @@ public class ParentRenewalRequest {
     /** 优惠码（V23，可选） */
     private String promotionCode;
 
-    /** 客户端幂等键（V23，可选；重复提交直接返回原缴费记录） */
+    /** 客户端幂等键（V52 起必填；同一笔续费双击/重试必须复用，重复提交返回原缴费记录） */
+    @NotBlank(message = "续费请求流水号不能为空")
+    @Size(max = 64, message = "续费请求流水号长度不能超过64")
     private String bizNo;
 }

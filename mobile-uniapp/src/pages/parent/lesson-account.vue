@@ -283,6 +283,8 @@ const selectedPackageId = ref(null)
 const promoCode = ref('')
 const quote = ref(null)
 const quoteLoading = ref(false)
+// 同一笔续费的幂等键：打开弹窗时生成，失败重试/误触连点复用同一个值；成功后清空
+const renewBizNo = ref('')
 let quoteSeq = 0
 let previewTimer = null
 
@@ -312,6 +314,7 @@ function openRenew(a) {
   selectedPackageId.value = null
   promoCode.value = ''
   quote.value = null
+  renewBizNo.value = newBizNo()
   loadPackages(a)
   requestPreview()
 }
@@ -377,7 +380,7 @@ watch(studentId, () => { if (renewTarget.value) requestPreview() })
 
 async function doRenew() {
   const a = renewTarget.value
-  if (!a) return
+  if (!a || renewing.value) return
   if (!quote.value) {
     return uni.showToast({ title: '请先生成计价预览', icon: 'none' })
   }
@@ -387,6 +390,7 @@ async function doRenew() {
   }
   renewing.value = true
   try {
+    if (!renewBizNo.value) renewBizNo.value = newBizNo()
     const r = await api({
       url: '/api/finance/parent/renewals',
       method: 'POST',
@@ -396,10 +400,11 @@ async function doRenew() {
         lessons: selectedPackageId.value == null ? n : undefined,
         packageId: selectedPackageId.value,
         promotionCode: promoCode.value.trim() || undefined,
-        bizNo: newBizNo(),
+        bizNo: renewBizNo.value,
         payMethod: 'WECHAT',
       }
     })
+    renewBizNo.value = ''
     uni.showToast({ title: '续费成功', icon: 'success' })
     renewTarget.value = null
     await loadData()

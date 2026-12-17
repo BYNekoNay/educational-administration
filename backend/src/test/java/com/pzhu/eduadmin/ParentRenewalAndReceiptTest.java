@@ -162,6 +162,7 @@ class ParentRenewalAndReceiptTest {
         r.setStudentId(5L);
         r.setCourseId(10L);
         r.setLessons(lessons);
+        r.setBizNo("renew-biz-" + lessons);
         r.setPayMethod("WECHAT");
         return r;
     }
@@ -214,6 +215,45 @@ class ParentRenewalAndReceiptTest {
         assertThatThrownBy(() -> service.parentRenewal(7L, request(201)))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("1~200");
+    }
+
+    @Test
+    @DisplayName("V52：缺少幂等流水号直接拒绝，避免续费双击双倍入账")
+    void parentRenewal_missingBizNoRejected() {
+        ParentRenewalRequest req = request(10);
+        req.setBizNo(" ");
+
+        assertThatThrownBy(() -> service.parentRenewal(7L, req))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("流水号不能为空");
+        org.mockito.Mockito.verify(paymentRecordMapper, org.mockito.Mockito.never())
+                .insert(any(PaymentRecord.class));
+    }
+
+    @Test
+    @DisplayName("V52：同一 bizNo 重复续费幂等返回原缴费记录，不重复入账")
+    void parentRenewal_sameBizNoReturnsExisting() {
+        PaymentRecord existing = new PaymentRecord();
+        existing.setId(77L);
+        existing.setStudentId(5L);
+        existing.setCourseId(10L);
+        existing.setLessonCount(new BigDecimal("10.00"));
+        existing.setAmount(new BigDecimal("1000.00"));
+        existing.setReceiptNo("RCPT-00000077");
+        existing.setBizNo("renew-biz-10");
+        when(paymentRecordMapper.selectOne(any())).thenReturn(existing);
+        LessonAccount before = account(new BigDecimal("3.00"));
+        when(lessonAccountMapper.selectOne(any())).thenReturn(before);
+
+        ParentRenewalResult result = service.parentRenewal(7L, request(10));
+
+        assertThat(result.getPaymentId()).isEqualTo(77L);
+        assertThat(result.getReceiptNo()).isEqualTo("RCPT-00000077");
+        assertThat(result.getAmount()).isEqualByComparingTo("1000.00");
+        org.mockito.Mockito.verify(paymentRecordMapper, org.mockito.Mockito.never())
+                .insert(any(PaymentRecord.class));
+        org.mockito.Mockito.verify(lessonFlowMapper, org.mockito.Mockito.never())
+                .insert(any(LessonFlow.class));
     }
 
     @Test

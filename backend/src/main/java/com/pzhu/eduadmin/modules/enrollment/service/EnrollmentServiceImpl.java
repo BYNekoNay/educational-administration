@@ -431,10 +431,20 @@ public class EnrollmentServiceImpl implements EnrollmentService {
                     ? "目标班级为1对1班型，仅允许1名在班学员，无法改班"
                     : "目标班级已满，无法改班");
         }
-        // 仅更新 classId，避免 updateById 覆盖并发修改的其他字段
-        enrollmentMapper.update(null, new LambdaUpdateWrapper<Enrollment>()
+        // 仅更新 classId，避免 updateById 覆盖并发修改的其他字段；
+        // V52：带原状态条件，防止并发审核把待审核/待缴费报名改成已完成/已驳回后仍被改班
+        LambdaUpdateWrapper<Enrollment> classUpdate = new LambdaUpdateWrapper<Enrollment>()
                 .eq(Enrollment::getId, id)
-                .set(Enrollment::getClassId, classId));
+                .set(Enrollment::getClassId, classId);
+        if (enrollment.getStatus() == null) {
+            classUpdate.isNull(Enrollment::getStatus);
+        } else {
+            classUpdate.eq(Enrollment::getStatus, enrollment.getStatus());
+        }
+        int classRows = enrollmentMapper.update(null, classUpdate);
+        if (classRows == 0) {
+            throw new BusinessException(409, "报名状态已变更，请刷新后重试");
+        }
     }
 
     /**
@@ -499,8 +509,19 @@ public class EnrollmentServiceImpl implements EnrollmentService {
         if (refundCount > 0) {
             throw new BusinessException(409, "该报名已有退费记录，无法删除");
         }
-        boolean deleted = enrollmentMapper.deleteById(id) > 0;
-        if (deleted && enrollment.getClassId() != null) {
+        // V52：删除条件纳入读取时的 status，避免并发审核通过/缴费后把有效报名删掉
+        LambdaQueryWrapper<Enrollment> deleteWrapper = new LambdaQueryWrapper<Enrollment>()
+                .eq(Enrollment::getId, id);
+        if (enrollment.getStatus() == null) {
+            deleteWrapper.isNull(Enrollment::getStatus);
+        } else {
+            deleteWrapper.eq(Enrollment::getStatus, enrollment.getStatus());
+        }
+        boolean deleted = enrollmentMapper.delete(deleteWrapper) > 0;
+        if (!deleted) {
+            throw new BusinessException(409, "报名状态已变更，请刷新后重试");
+        }
+        if (enrollment.getClassId() != null) {
             // 置 status=3（已退出）而非逻辑删除，保留记录供流失统计（与 removeStudentFromClass 一致）。
             // deleteById/@TableLogic 会隐藏记录，导致按 status=3 计数的流失统计永远漏计。
             classStudentMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ClassStudent>()
@@ -1142,10 +1163,11 @@ public class EnrollmentServiceImpl implements EnrollmentService {
         if (versionToken == null || versionToken.isBlank()) {
             throw new BusinessException(409, "报名快照已失效或过期，请刷新后重试");
         }
-        ParentSnapshotRecord snapshotRecord = parentSnapshotRecords.get(versionToken);
+        // V52：原子消费快照令牌（get+remove 合并为一次 remove），
+        // 并发双击时只有一个请求能拿到记录，另一个得到 null 并返回 409，不会重复生成待审报名
+        ParentSnapshotRecord snapshotRecord = parentSnapshotRecords.remove(versionToken);
         LocalDateTime now = LocalDateTime.now(parentSnapshotClock);
         if (snapshotRecord == null || !snapshotRecord.expiresAt().isAfter(now)) {
-            parentSnapshotRecords.remove(versionToken);
             throw new BusinessException(409, "报名快照已失效或过期，请刷新后重试");
         }
         if (!Objects.equals(snapshotRecord.parentUserId(), parentUserId)
@@ -1157,7 +1179,6 @@ public class EnrollmentServiceImpl implements EnrollmentService {
         List<ParentEnrollmentSnapshotVO.CourseDecision> currentDecisions =
                 buildParentEnrollmentDecisions(enrollment.getStudentId());
         if (!snapshotRecord.fingerprint().equals(snapshotFingerprint(currentDecisions))) {
-            parentSnapshotRecords.remove(versionToken);
             throw new BusinessException(409, "报名快照状态已变化，请刷新后重试");
         }
 
@@ -1182,7 +1203,6 @@ public class EnrollmentServiceImpl implements EnrollmentService {
         }
 
         Enrollment created = create(enrollment);
-        parentSnapshotRecords.remove(versionToken);
         return created;
     }
 

@@ -1,6 +1,7 @@
 package com.pzhu.eduadmin.modules.enrollment.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.pzhu.eduadmin.common.BusinessException;
 import com.pzhu.eduadmin.modules.enrollment.dto.ContractSignRequest;
 import com.pzhu.eduadmin.modules.enrollment.dto.EnrollmentContractRequest;
@@ -122,10 +123,11 @@ public class EnrollmentContractService {
         if (contract == null || !enrollmentId.equals(contract.getEnrollmentId())) {
             throw new BusinessException(404, "合同不存在");
         }
+        Integer originalStatus = contract.getStatus();
         if (request != null) {
             if (request.getStatus() != null) {
                 int target = validateStatus(request.getStatus());
-                int current = contract.getStatus() == null ? 1 : contract.getStatus();
+                int current = originalStatus == null ? 1 : originalStatus;
                 // INC-29：状态机单向流转，禁止回退/跳跃：
                 // 1待签署 → 2已签署 → 3已归档；2 → 4已终止（退费自动终止，也允许手工终止）。
                 // 3/4 为终态，任何变更一律拒绝；跨级（1→3/4）同样拒绝。
@@ -144,7 +146,20 @@ public class EnrollmentContractService {
             }
             if (request.getRemark() != null) contract.setRemark(request.getRemark());
         }
-        contractMapper.updateById(contract);
+        // V52：带读取时状态做 CAS，避免并发签署/归档/终止后覆盖对方结果
+        LambdaUpdateWrapper<EnrollmentContract> contractUpdate = new LambdaUpdateWrapper<EnrollmentContract>()
+                .eq(EnrollmentContract::getId, contractId)
+                .set(EnrollmentContract::getStatus, contract.getStatus())
+                .set(EnrollmentContract::getSignedTime, contract.getSignedTime())
+                .set(EnrollmentContract::getRemark, contract.getRemark());
+        if (originalStatus == null) {
+            contractUpdate.isNull(EnrollmentContract::getStatus);
+        } else {
+            contractUpdate.eq(EnrollmentContract::getStatus, originalStatus);
+        }
+        if (contractMapper.update(null, contractUpdate) == 0) {
+            throw new BusinessException(409, "合同状态已变更，请刷新后重试");
+        }
         return getWithDisplay(contract);
     }
 
@@ -158,7 +173,14 @@ public class EnrollmentContractService {
         if (contract.getStatus() != null && contract.getStatus() >= 2) {
             throw new BusinessException(409, "已签署/已归档的合同不可删除，如需作废请改为「已终止」");
         }
-        contractMapper.deleteById(contractId);
+        // V52：条件删除，避免并发签署把待签合同置为已签署后仍被物理删除
+        LambdaQueryWrapper<EnrollmentContract> deleteWrapper = new LambdaQueryWrapper<EnrollmentContract>()
+                .eq(EnrollmentContract::getId, contractId)
+                .and(w -> w.isNull(EnrollmentContract::getStatus)
+                        .or().lt(EnrollmentContract::getStatus, 2));
+        if (contractMapper.delete(deleteWrapper) == 0) {
+            throw new BusinessException(409, "合同状态已变更，无法删除");
+        }
         // 删除待签合同后同步释放其上传附件归属，避免文件永久占用上传配额与磁盘
         fileAssetService.releaseBiz(FileAssetService.BIZ_ENROLLMENT_CONTRACT, contractId);
     }
@@ -338,7 +360,13 @@ public class EnrollmentContractService {
             throw new BusinessException(409, "仅已签署合同可归档");
         }
         contract.setStatus(3);
-        contractMapper.updateById(contract);
+        int rows = contractMapper.update(null, new LambdaUpdateWrapper<EnrollmentContract>()
+                .eq(EnrollmentContract::getId, contractId)
+                .eq(EnrollmentContract::getStatus, 2)
+                .set(EnrollmentContract::getStatus, 3));
+        if (rows == 0) {
+            throw new BusinessException(409, "合同状态已变更，请刷新后重试");
+        }
         operationLogService.log("报名合同", "归档合同（合同ID=" + contractId + "）",
                 "ENROLLMENT_CONTRACT", contractId);
         return getWithDisplay(contract);
@@ -361,7 +389,14 @@ public class EnrollmentContractService {
         String suffix = "合同终止" + (StringUtils.hasText(reason) ? "：" + reason.trim() : "");
         contract.setRemark(StringUtils.hasText(contract.getRemark())
                 ? contract.getRemark() + "；" + suffix : suffix);
-        contractMapper.updateById(contract);
+        int rows = contractMapper.update(null, new LambdaUpdateWrapper<EnrollmentContract>()
+                .eq(EnrollmentContract::getId, contractId)
+                .eq(EnrollmentContract::getStatus, 2)
+                .set(EnrollmentContract::getStatus, 4)
+                .set(EnrollmentContract::getRemark, contract.getRemark()));
+        if (rows == 0) {
+            throw new BusinessException(409, "合同状态已变更，请刷新后重试");
+        }
         operationLogService.log("报名合同",
                 "终止合同（合同ID=" + contractId + "，原因=" + (StringUtils.hasText(reason) ? reason : "未填写") + "）",
                 "ENROLLMENT_CONTRACT", contractId);
