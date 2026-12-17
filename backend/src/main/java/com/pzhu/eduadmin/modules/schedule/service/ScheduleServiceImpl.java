@@ -519,6 +519,8 @@ public class ScheduleServiceImpl implements ScheduleService {
         before.setTeacherId(existing.getTeacherId());
         before.setClassroomId(existing.getClassroomId());
         before.setClassId(existing.getClassId());
+        before.setPeriodId(existing.getPeriodId());
+        before.setPeriodCount(existing.getPeriodCount());
 
         if (hasAttendance) {
             // 已产生考勤的历史课次禁止改动排课要素：考勤冲销按课次当前 classId 定位账户，
@@ -528,7 +530,9 @@ public class ScheduleServiceImpl implements ScheduleService {
                     || differs(lesson.getEndTime(), existing.getEndTime())
                     || differs(lesson.getTeacherId(), existing.getTeacherId())
                     || differs(lesson.getClassroomId(), existing.getClassroomId())
-                    || differs(lesson.getClassId(), existing.getClassId());
+                    || differs(lesson.getClassId(), existing.getClassId())
+                    || differs(lesson.getPeriodId(), existing.getPeriodId())
+                    || differs(lesson.getPeriodCount(), existing.getPeriodCount());
             if (fieldChanged) {
                 throw new BusinessException(409, "该课次已产生有效考勤，排课信息不可修改（仅可确认结课）");
             }
@@ -542,6 +546,9 @@ public class ScheduleServiceImpl implements ScheduleService {
         if (lesson.getTeacherId() != null) existing.setTeacherId(lesson.getTeacherId());
         if (lesson.getClassroomId() != null) existing.setClassroomId(lesson.getClassroomId());
         if (lesson.getClassId() != null) existing.setClassId(lesson.getClassId());
+        // V56：periodId/periodCount 此前只校验未合并落库，导致接口返回 200 但数据未保存
+        if (lesson.getPeriodId() != null) existing.setPeriodId(lesson.getPeriodId());
+        if (lesson.getPeriodCount() != null) existing.setPeriodCount(lesson.getPeriodCount());
         if (targetStatus != null) existing.setStatus(targetStatus);
 
         // 变更教室时校验新教室存在（仅当请求携带 classroomId，避免误伤引用已删除教室的历史课次）
@@ -582,7 +589,9 @@ public class ScheduleServiceImpl implements ScheduleService {
                 || !java.util.Objects.equals(before.getEndTime(), updated.getEndTime())
                 || !java.util.Objects.equals(before.getTeacherId(), updated.getTeacherId())
                 || !java.util.Objects.equals(before.getClassroomId(), updated.getClassroomId())
-                || !java.util.Objects.equals(before.getClassId(), updated.getClassId());
+                || !java.util.Objects.equals(before.getClassId(), updated.getClassId())
+                || !java.util.Objects.equals(before.getPeriodId(), updated.getPeriodId())
+                || !java.util.Objects.equals(before.getPeriodCount(), updated.getPeriodCount());
         if (scheduleChanged) {
             // V43：课次时间/教室/教师/班级发生变更后，挂在原课次上的待审申请/待补课/已确认试听同步失效
             if (lessonCompletionService != null) {

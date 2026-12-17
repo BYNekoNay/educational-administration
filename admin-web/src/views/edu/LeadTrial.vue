@@ -396,6 +396,7 @@ async function loadCourses() {
   } catch (e) { showError(e, '课程列表加载失败') }
 }
 function courseNameOf(courseId?: number) {
+  if (courseId == null) return '-'
   return courseList.value.find(c => c.id === courseId)?.name || '课程#' + courseId
 }
 

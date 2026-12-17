@@ -171,7 +171,7 @@ class SubstituteExecutorTest {
     }
 
     @Test
-    @DisplayName("新链路生成的代课课次可被 SalaryServiceImpl 计入 substituteAmount（> 0）")
+    @DisplayName("新链路生成的代课课次可被 SalaryServiceImpl 计入 substituteAmount，并按连堂数累计课时与课时费")
     void generatedSubstituteLesson_countsInSalary() {
         initExecutor();
         when(userMapper.selectById(16L)).thenReturn(targetTeacher(16L));
@@ -230,8 +230,9 @@ class SubstituteExecutorTest {
 
         TeacherSalary salary = salaryService.calculateSalary("2026-12", 16L, BigDecimal.ZERO);
 
-        assertThat(salary.getSubstituteCount()).isEqualByComparingTo(BigDecimal.ONE);
-        assertThat(salary.getSubstituteAmount()).isEqualByComparingTo(new BigDecimal("80.00"));
+        // 原课次 periodCount=2，代课课次继承连堂数：100 × 0.80 × 2 = 160，累计 2 课时
+        assertThat(salary.getSubstituteCount()).isEqualByComparingTo(new BigDecimal("2"));
+        assertThat(salary.getSubstituteAmount()).isEqualByComparingTo(new BigDecimal("160.00"));
         assertThat(salary.getSubstituteAmount()).isGreaterThan(BigDecimal.ZERO);
     }
 }

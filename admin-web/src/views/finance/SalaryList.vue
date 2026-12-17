@@ -434,6 +434,8 @@ function showRuleDialog(row: SalaryRule | null) {
   ruleVisible.value = true
 }
 async function saveRule() {
+  if (!ruleForm.teacherId) { ElMessage.warning('请选择教师'); return }
+  if (!ruleForm.courseId) { ElMessage.warning('请选择课程'); return }
   ruleSaving.value = true
   try {
     if (editingRule.value?.id) {

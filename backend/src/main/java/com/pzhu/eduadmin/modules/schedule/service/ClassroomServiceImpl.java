@@ -9,9 +9,11 @@ import com.pzhu.eduadmin.common.TimeRules;
 import com.pzhu.eduadmin.modules.schedule.entity.Classroom;
 import com.pzhu.eduadmin.modules.schedule.entity.RoomBooking;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
+import com.pzhu.eduadmin.modules.schedule.entity.ScheduleTemplateItem;
 import com.pzhu.eduadmin.modules.schedule.mapper.ClassroomMapper;
 import com.pzhu.eduadmin.modules.schedule.mapper.RoomBookingMapper;
 import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
+import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleTemplateItemMapper;
 import com.pzhu.eduadmin.modules.statistics.service.OperationLogService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -35,6 +37,9 @@ public class ClassroomServiceImpl implements ClassroomService {
     private final RoomBookingMapper roomBookingMapper;
     private final ScheduleLessonMapper scheduleLessonMapper;
     private final OperationLogService operationLogService;
+    /** V56：删除教室前检查排课模板引用；可选注入便于既有单测构造。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ScheduleTemplateItemMapper scheduleTemplateItemMapper;
 
     private static final Map<String, SFunction<Classroom, ?>> ROOM_SORT_MAP = Map.of(
             "id", Classroom::getId,
@@ -86,13 +91,18 @@ public class ClassroomServiceImpl implements ClassroomService {
 
     @Override
     public boolean deleteClassroom(Long id) {
-        // 检查该教室是否有未来排课，防止删除后产生孤立记录
-        long futureLessons = scheduleLessonMapper.selectCount(new LambdaQueryWrapper<ScheduleLesson>()
+        // 检查该教室是否有未结课课次（含历史未结课，防止删除后考勤/课次悬空）
+        long unfinishedLessons = scheduleLessonMapper.selectCount(new LambdaQueryWrapper<ScheduleLesson>()
                 .eq(ScheduleLesson::getClassroomId, id)
-                .ge(ScheduleLesson::getLessonDate, LocalDate.now())
                 .in(ScheduleLesson::getStatus, 1, 2));
-        if (futureLessons > 0) {
-            throw new BusinessException(409, "该教室有未来排课，无法删除");
+        if (unfinishedLessons > 0) {
+            throw new BusinessException(409, "该教室仍有未结课或待上课课次，无法删除");
+        }
+        // V56：排课模板固定节次引用教室时同样拦截，否则模板生成课次会落到已删除教室
+        if (scheduleTemplateItemMapper != null
+                && scheduleTemplateItemMapper.selectCount(new LambdaQueryWrapper<ScheduleTemplateItem>()
+                        .eq(ScheduleTemplateItem::getClassroomId, id)) > 0) {
+            throw new BusinessException(409, "该教室仍被排课模板引用，无法删除");
         }
         // 未来预约也需拦截，否则删除教室后孤立预约仍按 classroomId 阻塞排课冲突检测
         long futureBookings = roomBookingMapper.selectCount(new LambdaQueryWrapper<RoomBooking>()

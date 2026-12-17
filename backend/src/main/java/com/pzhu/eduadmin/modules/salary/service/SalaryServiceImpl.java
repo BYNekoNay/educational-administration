@@ -453,9 +453,13 @@ public class SalaryServiceImpl implements SalaryService {
         int allLeaveMainCount = 0;
         for (ScheduleLesson lesson : mainLessons) {
             if (lessonAttendanceMap.containsKey(lesson.getId()) || allLeaveLessonIds.contains(lesson.getId())) {
-                mainLessonCount = mainLessonCount.add(BigDecimal.ONE);
+                // V56：连堂课按 periodCount 累计课时与课时费，与考勤扣课时口径保持一致
+                int periods = lesson.getPeriodCount() != null && lesson.getPeriodCount() > 0
+                        ? lesson.getPeriodCount() : 1;
+                BigDecimal periodMultiplier = BigDecimal.valueOf(periods);
+                mainLessonCount = mainLessonCount.add(periodMultiplier);
                 SalaryRule r = resolveRule.apply(lesson.getClassId());
-                baseAmount = baseAmount.add(r.getLessonUnitPrice());
+                baseAmount = baseAmount.add(r.getLessonUnitPrice().multiply(periodMultiplier));
                 if (allLeaveLessonIds.contains(lesson.getId())) allLeaveMainCount++;
             }
         }
@@ -466,11 +470,14 @@ public class SalaryServiceImpl implements SalaryService {
         int allLeaveSubCount = 0;
         for (ScheduleLesson lesson : substituteLessons) {
             if (lessonAttendanceMap.containsKey(lesson.getId()) || allLeaveLessonIds.contains(lesson.getId())) {
-                substituteCount = substituteCount.add(BigDecimal.ONE);
+                int periods = lesson.getPeriodCount() != null && lesson.getPeriodCount() > 0
+                        ? lesson.getPeriodCount() : 1;
+                BigDecimal periodMultiplier = BigDecimal.valueOf(periods);
+                substituteCount = substituteCount.add(periodMultiplier);
                 SalaryRule r = resolveRule.apply(lesson.getClassId());
                 BigDecimal unitPrice = r.getLessonUnitPrice();
                 BigDecimal rate = r.getSubstituteRate() != null ? r.getSubstituteRate() : BigDecimal.ONE;
-                substituteAmount = substituteAmount.add(unitPrice.multiply(rate));
+                substituteAmount = substituteAmount.add(unitPrice.multiply(rate).multiply(periodMultiplier));
                 if (allLeaveLessonIds.contains(lesson.getId())) allLeaveSubCount++;
             }
         }

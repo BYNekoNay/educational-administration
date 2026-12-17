@@ -34,11 +34,11 @@
 
       <el-tab-pane label="教室预约" name="bookings">
         <div style="margin-bottom:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <el-select v-model="bookingClassroomFilter" placeholder="全部教室" clearable filterable style="width:180px" @change="loadBookings">
+          <el-select v-model="bookingClassroomFilter" placeholder="全部教室" clearable filterable style="width:180px" @change="handleBookingFilterChange">
             <el-option v-for="r in roomOptions" :key="r.id" :label="r.name" :value="r.id" />
           </el-select>
-          <el-input v-model="bookingKeyword" placeholder="搜索预约用途" clearable style="width:200px" @keyup.enter="loadBookings" />
-          <el-button type="primary" @click="loadBookings">搜索</el-button>
+          <el-input v-model="bookingKeyword" placeholder="搜索预约用途" clearable style="width:200px" @keyup.enter="handleBookingFilterChange" />
+          <el-button type="primary" @click="handleBookingFilterChange">搜索</el-button>
           <el-button @click="resetBookingSearch">重置</el-button>
           <el-button type="primary" style="margin-left:auto" @click="openBookingDialog">新增预约</el-button>
         </div>
@@ -164,7 +164,7 @@ async function handleSave() {
 }
 async function handleDelete(row: Classroom) {
   try { await ElMessageBox.confirm('确定删除？', '提示', { type: 'warning' }) } catch { return }
-  try { await classroomApi.delete(row.id!); ElMessage.success('已删除'); loadData(); loadRoomOptions() } catch (e) { showError(e, '删除失败') }
+  try { await classroomApi.delete(row.id!); ElMessage.success('已删除'); if (tableData.value.length === 1 && pageNum.value > 1) pageNum.value--; loadData(); loadRoomOptions() } catch (e) { showError(e, '删除失败') }
 }
 
 function roomName(id?: number | null) {
@@ -184,6 +184,11 @@ async function loadBookings() {
     bookings.value = r.data?.records || []
     bookingTotal.value = r.data?.total || 0
   } catch (e) { showError(e, '加载教室预约失败') } finally { bookingLoading.value = false }
+}
+
+function handleBookingFilterChange() {
+  bookingPageNum.value = 1
+  loadBookings()
 }
 
 function resetBookingSearch() {

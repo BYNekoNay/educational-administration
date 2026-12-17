@@ -336,7 +336,7 @@ function goBack() { router.push('/edu/students') }
 const ENROLL_STATUS: Record<number, string> = { 1: '待审核', 2: '待缴费', 3: '已完成', 4: '已拒绝', 5: '已失效', 6: '已退费', 7: '已撤回' }
 const FLOW_TYPE: Record<number, string> = { 1: '充值', 2: '考勤消费', 3: '回冲', 4: '退费', 5: '人工调整', 6: '欠费核销' }
 const ATT_STATUS: Record<number, string> = { 1: '到课', 2: '迟到', 3: '请假', 4: '缺勤', 5: '已作废' }
-const LEAVE_STATUS: Record<number, string> = { 1: '待审核', 2: '已通过', 3: '已拒绝' }
+const LEAVE_STATUS: Record<number, string> = { 1: '待审核', 2: '已通过', 3: '已拒绝', 4: '已撤回', 5: '已失效' }
 const CHANGE_TYPE: Record<number, string> = { 1: '停课', 2: '复课', 3: '转班' }
 
 function statusText(s?: number) {
@@ -367,8 +367,11 @@ function attStatusType(s?: number): 'success' | 'warning' | 'info' | 'danger' {
 function leaveStatusText(s?: number) {
   return s != null ? LEAVE_STATUS[s] ?? '未知' : '未知'
 }
-function leaveStatusType(s?: number): 'warning' | 'success' | 'danger' {
-  return s === 1 ? 'warning' : s === 2 ? 'success' : 'danger'
+function leaveStatusType(s?: number): 'warning' | 'success' | 'danger' | 'info' {
+  if (s === 1) return 'warning'
+  if (s === 2) return 'success'
+  if (s === 4 || s === 5) return 'info'
+  return 'danger'
 }
 function changeTypeText(t?: number) {
   return t != null ? CHANGE_TYPE[t] ?? '异动' : '异动'

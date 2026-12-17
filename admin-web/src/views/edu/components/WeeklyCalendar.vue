@@ -63,7 +63,7 @@ function statusLabel(status: number | undefined): string {
 }
 function statusType(status: number | undefined): string {
   const map: Record<number, string> = { 1: 'warning', 2: 'success', 3: 'info', 4: 'danger' }
-  return map[status as number] || ''
+  return map[status as number] || 'info'
 }
 </script>
 

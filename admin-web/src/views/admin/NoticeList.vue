@@ -184,10 +184,11 @@ function tagStyle(v: number | null | undefined): string {
 }
 
 function receiverTypeLabel(v: string | number | null | undefined): string {
-  const map: Record<string, string> = { 'ALL': '全体', 'TEACHER': '教师', 'PARENT': '家长' }
+  if (v === null || v === undefined || v === '') return '全体'
+  const map: Record<string, string> = { 'ALL': '全体', 'TEACHER': '教师', 'PARENT': '家长', 'STUDENT': '学员' }
   // 兼容历史存为数字的情况
-  const numMap: Record<string, string> = { '1': '全体', '2': '教师', '3': '家长' }
-  return map[String(v)] || numMap[String(v)] || String(v) || '全体'
+  const numMap: Record<string, string> = { '1': '全体', '2': '教师', '3': '家长', '4': '学员' }
+  return map[String(v)] || numMap[String(v)] || String(v)
 }
 
 // ---- 数据加载 ----
@@ -259,7 +260,9 @@ async function handleDelete(id: number) {
     await ElMessageBox.confirm('确认删除？', '提示', { confirmButtonText: '确认', type: 'warning' })
   } catch { return } // 用户取消
   try {
-    await noticeApi.delete(id); ElMessage.success('已删除'); loadData()
+    await noticeApi.delete(id); ElMessage.success('已删除')
+    if (tableData.value.length === 1 && pageNum.value > 1) pageNum.value--
+    loadData()
   } catch (e) { showError(e, '删除失败') }
 }
 

@@ -15,13 +15,19 @@ import com.pzhu.eduadmin.modules.course.mapper.ClassStudentMapper;
 import com.pzhu.eduadmin.modules.course.mapper.CourseMapper;
 import com.pzhu.eduadmin.modules.enrollment.entity.Enrollment;
 import com.pzhu.eduadmin.modules.enrollment.mapper.EnrollmentMapper;
+import com.pzhu.eduadmin.modules.finance.entity.CoursePackage;
 import com.pzhu.eduadmin.modules.finance.entity.LessonAccount;
 import com.pzhu.eduadmin.modules.finance.entity.PaymentRecord;
 import com.pzhu.eduadmin.modules.finance.entity.RefundRecord;
+import com.pzhu.eduadmin.modules.finance.mapper.CoursePackageMapper;
 import com.pzhu.eduadmin.modules.finance.mapper.PaymentRecordMapper;
 import com.pzhu.eduadmin.modules.finance.mapper.RefundRecordMapper;
+import com.pzhu.eduadmin.modules.salary.entity.SalaryRule;
+import com.pzhu.eduadmin.modules.salary.mapper.SalaryRuleMapper;
 import com.pzhu.eduadmin.modules.schedule.entity.ScheduleLesson;
+import com.pzhu.eduadmin.modules.schedule.entity.ScheduleTemplate;
 import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleLessonMapper;
+import com.pzhu.eduadmin.modules.schedule.mapper.ScheduleTemplateMapper;
 import com.pzhu.eduadmin.modules.schedule.service.ScheduleConflictService;
 import com.pzhu.eduadmin.common.EntityNameResolver;
 import com.pzhu.eduadmin.modules.statistics.service.OperationLogService;
@@ -82,6 +88,13 @@ public class CourseServiceImpl implements CourseService {
     /** V43：移出班级时终止关联合同（可选依赖，单测为 null 时跳过）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.pzhu.eduadmin.modules.enrollment.mapper.EnrollmentContractMapper enrollmentContractMapper;
+    /** V56：删课/删班前检查排课模板、薪资规则与课程套餐引用（可选依赖，单测为 null 时跳过）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ScheduleTemplateMapper scheduleTemplateMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SalaryRuleMapper salaryRuleMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CoursePackageMapper coursePackageMapper;
 
     /**
      * INC-96：教师改派需要通知原教师/新教师/家长。
@@ -112,6 +125,8 @@ public class CourseServiceImpl implements CourseService {
 
     @Override
     public Course createCourse(Course course) {
+        // V56：新建入口强制清空主键，避免前端残留编辑行 id 导致主键冲突 500
+        course.setId(null);
         if (course.getName() == null || course.getName().isBlank()) {
             throw new BusinessException(400, "课程名称不能为空");
         }
@@ -271,6 +286,17 @@ public class CourseServiceImpl implements CourseService {
                 .and(w -> w.ne(ClassGroup::getStatus, 0).or().isNull(ClassGroup::getStatus)));
         if (classCount > 0) {
             throw new BusinessException(409, "该课程下存在活跃班级，无法删除");
+        }
+        // V56：课程被薪资规则或课程套餐引用时禁止删除，避免规则/套餐变成悬空引用
+        if (salaryRuleMapper != null
+                && salaryRuleMapper.selectCount(new LambdaQueryWrapper<SalaryRule>()
+                        .eq(SalaryRule::getCourseId, id)) > 0) {
+            throw new BusinessException(409, "该课程仍被薪资规则引用，请先删除或调整相关薪资规则");
+        }
+        if (coursePackageMapper != null
+                && coursePackageMapper.selectCount(new LambdaQueryWrapper<CoursePackage>()
+                        .eq(CoursePackage::getCourseId, id)) > 0) {
+            throw new BusinessException(409, "该课程仍被课程套餐引用，请先删除或调整相关套餐");
         }
         // 检查是否有未来的排课（ScheduleLesson 只有 classId，需先取课程下的班级ID）
         Set<Long> courseClassIds = classGroupMapper.selectList(
@@ -666,6 +692,12 @@ public class CourseServiceImpl implements CourseService {
         if (activeEnrollmentCount > 0) {
             throw new BusinessException(409, "该班级仍有 " + activeEnrollmentCount
                     + " 条报名记录指向它，请先处理报名（退班/改班）再删除");
+        }
+        // V56：排课模板引用班级时禁止删除，否则模板生成课次会落到不存在的班级
+        if (scheduleTemplateMapper != null
+                && scheduleTemplateMapper.selectCount(new LambdaQueryWrapper<ScheduleTemplate>()
+                        .eq(ScheduleTemplate::getClassId, id)) > 0) {
+            throw new BusinessException(409, "该班级仍被排课模板引用，请先删除相关排课模板");
         }
         ClassGroup classGroup = classGroupMapper.selectById(id);
         if (classGroup == null) {

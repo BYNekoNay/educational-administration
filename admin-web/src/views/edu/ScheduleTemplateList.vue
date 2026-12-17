@@ -105,7 +105,7 @@
               </el-table-column>
               <el-table-column label="连堂" width="80">
                 <template #default="{ row }">
-                  <el-input-number v-model="row.periodCount" :min="1" :max="10" size="small" controls-position="right" style="width:100%" />
+                  <el-input-number v-model="row.periodCount" :min="1" :max="8" size="small" controls-position="right" style="width:100%" />
                 </template>
               </el-table-column>
               <el-table-column label="操作" width="70">
@@ -305,6 +305,7 @@ async function handleDelete(row: ScheduleTemplate) {
   try {
     await scheduleTemplateApi.delete(row.id!)
     ElMessage.success('已删除')
+    if (tableData.value.length === 1 && pageNum.value > 1) pageNum.value--
     loadData()
   } catch (e) { showError(e, '删除失败') }
 }

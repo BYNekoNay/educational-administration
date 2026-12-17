@@ -212,8 +212,8 @@ public class TeacherAdminServiceImpl implements TeacherAdminService {
         Long futureLessons = scheduleLessonMapper.selectCount(new LambdaQueryWrapper<ScheduleLesson>()
                 .eq(ScheduleLesson::getTeacherId, teacherId)
                 // V43：仅待上课(status=1)才算未交接；当天已上完(status=2)的课次不阻挠当天离职/停用
-                .eq(ScheduleLesson::getStatus, 1)
-                .ge(ScheduleLesson::getLessonDate, LocalDate.now()));
+                // V56：去掉 lessonDate >= today，历史遗留未结课次同样必须交接
+                .eq(ScheduleLesson::getStatus, 1));
         if (futureLessons != null && futureLessons > 0) {
             throw new BusinessException(409, "该教师还有 " + futureLessons
                     + " 节未完成课次，请先改派教师（调课/代课）后再" + actionText);

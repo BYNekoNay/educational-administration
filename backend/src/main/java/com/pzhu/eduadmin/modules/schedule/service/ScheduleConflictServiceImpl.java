@@ -143,6 +143,8 @@ public class ScheduleConflictServiceImpl implements ScheduleConflictService {
 
         // 检查同一天这些班级是否有课次，且时间交叉
         for (ScheduleLesson existing : existingLessons) {
+            // V56：编辑课次时 existingLessons 会包含自身，跳过自身避免误报自冲突
+            if (lesson.getId() != null && lesson.getId().equals(existing.getId())) continue;
             if (existing.getClassId() == null) continue;
             if (!otherClassIds.contains(existing.getClassId())) continue;
 

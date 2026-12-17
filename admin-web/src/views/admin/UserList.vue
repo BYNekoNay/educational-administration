@@ -319,8 +319,9 @@ function roleTagType(code: string): string {
     FINANCE: 'success',
     TEACHER: 'primary',
     PARENT: 'info',
+    ADMIN: 'info',
   }
-  return map[code] || ''
+  return map[code] || 'info'
 }
 
 // ====== 数据状态 ======

@@ -50,10 +50,10 @@
 
       <el-tab-pane label="报名管理" name="signups">
         <div style="margin-bottom: 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
-          <el-select v-model="filterExamId" placeholder="考级项目" clearable @change="loadSignups" style="width: 200px">
-            <el-option v-for="l in levels" :key="l.id" :label="l.name" :value="l.id" />
+          <el-select v-model="filterExamId" placeholder="考级项目" clearable @change="handleSignupFilterChange" style="width: 200px">
+            <el-option v-for="l in levelOptions" :key="l.id" :label="l.name" :value="l.id" />
           </el-select>
-          <el-button type="primary" @click="showSignupDialog">新增报名</el-button>
+          <el-button type="primary" @click="showSignupDialog(null)">新增报名</el-button>
           <el-button type="success" :disabled="!selectedSignups.length" @click="openBatchScore">
             批量录成绩（{{ selectedSignups.length }}）
           </el-button>
@@ -92,7 +92,7 @@
           <el-table-column label="操作" width="300">
             <template #default="{ row }">
               <div style="display: flex; gap: 4px; white-space: nowrap; align-items: center">
-                <el-button size="small" @click="showSignupDialog(row)">编辑</el-button>
+                <el-button v-if="row.status !== 3 && row.certificateStatus !== 1" size="small" @click="showSignupDialog(row)">编辑</el-button>
                 <el-button size="small" type="success" @click="showCertDialog(row)">证书</el-button>
                 <el-button v-if="row.status === 3" size="small" type="warning" @click="revokeCertificate(row)">撤销发证</el-button>
                 <el-tooltip :content="signupCancelReason(row)" :disabled="!signupCancelReason(row)">
@@ -117,7 +117,7 @@
             <el-form-item label="考级项目" prop="examId">
               <!-- 后端 updateExamSignup 剥离 examId/studentId（创建后不可变更），编辑态禁用避免"改了不生效" -->
               <el-select v-model="signupForm.examId" style="width:100%" :disabled="!!editingSignup?.id">
-                <el-option v-for="l in levels" :key="l.id" :label="l.name + (l.levelName ? ' - ' + l.levelName : '')" :value="l.id" />
+                <el-option v-for="l in levelOptions" :key="l.id" :label="l.name + (l.levelName ? ' - ' + l.levelName : '')" :value="l.id" />
               </el-select>
             </el-form-item>
             <el-form-item label="学员" prop="studentId">
@@ -129,14 +129,11 @@
                  新增态展示这些控件只会静默丢弃用户输入（上传的证书还会变成孤儿文件），仅编辑态可见 -->
             <template v-if="editingSignup?.id">
               <el-form-item label="成绩" prop="score"><el-input-number v-model="signupForm.score" :min="0" :max="100" /></el-form-item>
-              <el-form-item label="证书编号"><el-input v-model="signupForm.certificateNo" /></el-form-item>
-              <el-form-item label="证书文件">
-                <UploadFile v-model="certificateFiles" action="/files/upload" accept=".jpg,.jpeg,.png,.pdf" :limit="1" tip="支持图片或 PDF，最大 10MB" />
-              </el-form-item>
+              <!-- V56：证书编号/证书文件由「证书」弹窗统一收口，普通编辑保存会被后端剥离 -->
               <el-form-item label="状态">
-                <!-- 状态机仅允许 1→2/1→3，已有结论的记录锁定状态；3=已发证 走「证书」按钮颁发更规范 -->
-                <el-select v-model="signupForm.status" :disabled="signupForm.status !== 1">
-                  <el-option :value="1" label="已报名" /><el-option :value="2" label="已考试" /><el-option :value="3" label="已发证" />
+                <!-- 状态机仅允许 1→2，已有结论的记录锁定状态；3=已发证 走「证书」按钮颁发更规范 -->
+                <el-select v-model="signupForm.status" :disabled="editingSignup?.status !== 1">
+                  <el-option :value="1" label="已报名" /><el-option :value="2" label="已考试" />
                 </el-select>
               </el-form-item>
             </template>
@@ -171,7 +168,7 @@
             <el-button @click="certVisible = false">取消</el-button>
             <el-button
               type="primary" :loading="certIssuing"
-              :disabled="certTarget?.status === 1"
+              :disabled="certTarget?.status === 1 || certTarget?.score == null || Number(certTarget?.score) < 60"
               @click="issueCertificate"
             >{{ certTarget?.status === 3 ? '更新证书' : '颁发证书' }}</el-button>
           </template>
@@ -239,6 +236,8 @@ const activeTab = ref('levels')
 // ---- 考级项目 ----
 const levelKeyword = ref(''), levelSortField = ref(''), levelSortOrder = ref('')
 const levels = ref<ExamLevel[]>([]), levelsLoading = ref(false), levelsPage = ref(1), levelsPageSize = ref(10), levelsTotal = ref(0)
+// V56：下拉选项独立全量加载，避免考级项目超过一页（默认 10 条）时翻页后选不到
+const levelOptions = ref<ExamLevel[]>([])
 const levelVisible = ref(false), levelSaving = ref(false)
 const editingLevel = ref<ExamLevel | null>(null)
 const levelForm = reactive<Partial<ExamLevel>>({ name: '', levelName: '', examDate: '', fee: 0 })
@@ -265,6 +264,12 @@ async function loadLevels() {
     levelsLoading.value = false
   }
 }
+async function loadLevelOptions() {
+  try {
+    const res = await examApi.levels({ pageNum: 1, pageSize: 200 })
+    levelOptions.value = res.data?.records || []
+  } catch (e) { showError(e, '加载考级项目选项失败') }
+}
 function handleLevelSearch() { levelsPage.value = 1; loadLevels() }
 function resetLevelSearch() { levelKeyword.value = ''; levelSortField.value = ''; levelSortOrder.value = ''; levelsPage.value = 1; loadLevels() }
 function handleLevelSortChange({ prop, order }: { prop: string; order: string | null }) {
@@ -290,16 +295,17 @@ async function saveLevel() {
     } else {
       await examApi.createLevel(payload)
     }
-    ElMessage.success('保存成功'); levelVisible.value = false; loadLevels()
+    ElMessage.success('保存成功'); levelVisible.value = false; loadLevels(); loadLevelOptions()
   } catch (e) { showError(e, '保存失败') } finally { levelSaving.value = false }
 }
 async function deleteLevel(id: number) {
   ElMessageBox.confirm('确认删除？', '删除确认', { confirmButtonText: '确认', type: 'warning' }).then(async () => {
     try {
-      await examApi.deleteLevel(id)
-      ElMessage.success('已删除')
-      loadLevels()
-    } catch (e) {
+        await examApi.deleteLevel(id)
+        ElMessage.success('已删除')
+        if (levels.value.length === 1 && levelsPage.value > 1) levelsPage.value--
+        loadLevels(); loadLevelOptions()
+      } catch (e) {
       showError(e, '删除失败')
     }
   }).catch(() => {})
@@ -313,7 +319,6 @@ const signupVisible = ref(false), signupSaving = ref(false)
 const editingSignup = ref<ExamSignup | null>(null)
 const studentList = ref<Student[]>([])
 const signupForm = reactive<ExamSignupForm>({ examId: null, studentId: null, score: null, certificateNo: '', status: 1 })
-const certificateFiles = ref<string[]>([])
 const signupFormRef = ref()
 function validateScore(_rule: unknown, value: unknown, callback: (e?: Error) => void) {
   if (value == null || value === '') return callback()
@@ -342,6 +347,11 @@ async function loadSignups() {
     signupsLoading.value = false
   }
 }
+function handleSignupFilterChange() {
+  signupsPage.value = 1
+  loadSignups()
+}
+
 function handleSignupSortChange({ prop, order }: { prop: string; order: string | null }) {
   signupSortField.value = order ? prop : ''
   signupSortOrder.value = order === 'ascending' ? 'asc' : order === 'descending' ? 'desc' : ''
@@ -407,9 +417,11 @@ const batchCertIds = ref<number[]>([])
 const batchCertFiles = ref<string[]>([])
 
 function handleBatchCertificate() {
-  const rows = selectedSignups.value.filter(r => r.status === 2 && r.id != null && r.certificateStatus !== 2)
+  // V56：批量发证后端要求成绩已录入且 >= 60，前端同步过滤避免整批 409
+  const rows = selectedSignups.value.filter(r => r.status === 2 && r.id != null
+    && r.certificateStatus !== 2 && r.score != null && Number(r.score) >= 60)
   const ids = rows.map(r => r.id as number)
-  if (!ids.length) { ElMessage.warning('请勾选状态为「已考试」的报名记录'); return }
+  if (!ids.length) { ElMessage.warning('请勾选状态为「已考试」且成绩已录入并达到 60 分的报名记录'); return }
   if (ids.length < selectedSignups.value.length) {
     ElMessage.info(`已忽略 ${selectedSignups.value.length - ids.length} 条状态不符记录`)
   }
@@ -435,11 +447,9 @@ async function submitBatchCertificate() {
 function showSignupDialog(row: ExamSignup | null) {
   editingSignup.value = row
   if (row) {
-    Object.assign(signupForm, { examId: row.examId, studentId: row.studentId, score: row.score, certificateNo: row.certificateNo || '', status: row.status })
-    certificateFiles.value = row.certificateFileUrl ? [row.certificateFileUrl] : []
+    Object.assign(signupForm, { examId: row.examId, studentId: row.studentId, score: row.score, certificateNo: '', status: row.status })
   } else {
     Object.assign(signupForm, { examId: null, studentId: null, score: null, certificateNo: '', status: 1 })
-    certificateFiles.value = []
   }
   signupFormRef.value?.clearValidate()
   signupVisible.value = true
@@ -477,7 +487,6 @@ async function saveSignup() {
       ...signupForm,
       examId: signupForm.examId!,
       studentId: signupForm.studentId!,
-      certificateFileUrl: certificateFiles.value[0] || null,
     }
     if (editingSignup.value?.id) {
       await examApi.score(editingSignup.value.id, payload)
@@ -505,6 +514,7 @@ async function cancelSignup(row: ExamSignup) {
   try {
     await examApi.deleteSignup(row.id as number)
     ElMessage.success('报名已撤销')
+    if (signups.value.length === 1 && signupsPage.value > 1) signupsPage.value--
     loadSignups()
   } catch (e) { showError(e, '撤销失败') }
 }
@@ -540,6 +550,14 @@ function showCertDialog(row: ExamSignup) {
 async function issueCertificate() {
   const target = certTarget.value
   if (!target?.id) return
+  if (target?.status === 1) {
+    ElMessage.warning('请先录入成绩并将状态改为「已考试」后再发证')
+    return
+  }
+  if (target?.score == null || Number(target.score) < 60) {
+    ElMessage.warning('成绩未录入或未达到 60 分，不能发证')
+    return
+  }
   const fileUrl = certFiles.value[0] || null
   if (!certForm.certificateNo.trim() && !fileUrl) {
     ElMessage.warning('证书编号与证书文件至少填写一项')
@@ -568,5 +586,5 @@ async function loadStudents() {
   } catch (e) { showError(e, '加载学员列表失败') }
 }
 
-onMounted(() => { loadLevels(); loadSignups(); loadStudents() })
+onMounted(() => { loadLevels(); loadLevelOptions(); loadSignups(); loadStudents() })
 </script>

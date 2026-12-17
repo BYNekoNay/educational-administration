@@ -65,7 +65,7 @@
         <el-form-item label="总课时"><el-input-number v-model="form.totalLessons" :min="1" /></el-form-item>
         <!-- 后端 updateCourse 白名单不含 lessonDuration，编辑态禁用避免假成功 -->
         <el-form-item label="时长(分钟)"><el-input-number v-model="form.lessonDuration" :min="1" :disabled="isEdit" /></el-form-item>
-        <el-form-item label="价格"><el-input-number v-model="form.price" :min="0" :precision="2" /></el-form-item>
+        <el-form-item label="价格"><el-input-number v-model="form.price" :min="0.01" :precision="2" /></el-form-item>
         <el-form-item label="状态">
           <el-select v-model="form.status"><el-option :value="1" label="启用" /><el-option :value="0" label="停用" /></el-select>
         </el-form-item>
@@ -119,7 +119,8 @@ function handleSortChange({ prop, order }: { prop: string; order: string | null 
 function openDialog(row: Course | null) {
   isEdit.value = !!row
   if (row) Object.assign(form, row)
-  else Object.assign(form, { name: '', category: '', totalLessons: 1, lessonDuration: 45, price: 0, status: 1 })
+  // V56：新建必须清空 id，避免先点编辑再点新增时残留旧主键导致后端主键冲突 500
+  else Object.assign(form, { id: undefined, name: '', category: '', totalLessons: 1, lessonDuration: 45, price: 0.01, status: 1 })
   loadCategoryOptions()
   dialogVisible.value = true
 }
@@ -137,6 +138,8 @@ async function loadCategoryOptions() {
 }
 
 async function handleSave() {
+  if (!form.name || !form.name.trim()) { ElMessage.warning('请输入课程名称'); return }
+  if (form.price == null || Number(form.price) <= 0) { ElMessage.warning('课程价格必须大于 0'); return }
   saving.value = true
   try {
     if (isEdit.value) {
@@ -159,6 +162,7 @@ async function handleDelete(row: Course) {
     await ElMessageBox.confirm('确定删除该课程？', '提示', { type: 'warning' })
     await courseApi.delete(row.id!)
     ElMessage.success('已删除')
+    if (tableData.value.length === 1 && pageNum.value > 1) pageNum.value--
     loadData()
   } catch (e) {
     if (e === 'cancel' || e === 'close') return
