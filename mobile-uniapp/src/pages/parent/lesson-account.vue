@@ -150,8 +150,8 @@
           <text class="amount-tip">金额由机构统一计价引擎核算，模拟支付不产生真实扣款</text>
         </scroll-view>
         <view class="renew-actions">
-          <button class="btn-primary" :disabled="renewing" @click="doRenew">
-            {{ renewing ? '支付中...' : '确认并模拟支付' }}
+          <button class="btn-primary" :disabled="renewing || quoteLoading" @click="doRenew">
+            {{ renewing ? '支付中...' : quoteLoading ? '计价中...' : '确认并模拟支付' }}
           </button>
         </view>
       </view>
@@ -220,13 +220,13 @@ const {
 }, { pageSize: PAGE_SIZE })
 
 const totalRemaining = computed(() => {
-  return accounts.value.reduce((sum, a) => sum + (Number(a.remainingLessons) || 0), 0)
+  return Number(accounts.value.reduce((sum, a) => sum + (Number(a.remainingLessons) || 0), 0).toFixed(2))
 })
 
 function calcConsumed(a) {
   const total = Number(a.totalLessons) || 0
   const remaining = Number(a.remainingLessons) || 0
-  return Math.max(0, total - remaining)
+  return Math.max(0, Number((total - remaining).toFixed(2)))
 }
 
 function calcPercent(a) {
@@ -348,7 +348,7 @@ async function requestPreview() {
   const a = renewTarget.value
   if (!a) return
   const n = Number(lessons.value)
-  if (selectedPackageId.value == null && (!Number.isFinite(n) || n < 1 || n > 200)) {
+  if (selectedPackageId.value == null && (!Number.isFinite(n) || !Number.isInteger(n) || n < 1 || n > 200)) {
     quote.value = null
     return
   }
@@ -380,12 +380,12 @@ watch(studentId, () => { if (renewTarget.value) requestPreview() })
 
 async function doRenew() {
   const a = renewTarget.value
-  if (!a || renewing.value) return
+  if (!a || renewing.value || quoteLoading.value) return
   if (!quote.value) {
     return uni.showToast({ title: '请先生成计价预览', icon: 'none' })
   }
   const n = Number(lessons.value)
-  if (selectedPackageId.value == null && (!Number.isFinite(n) || n < 1 || n > 200)) {
+  if (selectedPackageId.value == null && (!Number.isFinite(n) || !Number.isInteger(n) || n < 1 || n > 200)) {
     return uni.showToast({ title: '课时数须为 1~200 的整数', icon: 'none' })
   }
   renewing.value = true

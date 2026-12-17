@@ -86,6 +86,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { onReachBottom } from '@dcloudio/uni-app'
 import { api, getCurrentStudentId } from '@/utils/request'
+import { parseDate } from '@/utils/date'
 import { getErrorMessage } from '@/utils/error'
 import { useInfiniteList, fetchAllPages, normalizePage } from '@/utils/pagination'
 import StudentSwitcher from '@/components/StudentSwitcher.vue'
@@ -114,7 +115,7 @@ const {
 }, { pageSize: PAGE_SIZE })
 
 const remainingLessons = computed(() =>
-  accounts.value.reduce((sum, a) => sum + (Number(a.remainingLessons) || 0), 0)
+  Number(accounts.value.reduce((sum, a) => sum + (Number(a.remainingLessons) || 0), 0).toFixed(2))
 )
 
 const expireDateText = computed(() => {
@@ -163,8 +164,8 @@ function formatAmount(amount) {
 
 function formatTime(t) {
   if (!t) return '-'
-  const d = new Date(t)
-  if (isNaN(d.getTime())) return t
+  const d = parseDate(t)
+  if (!d) return t
   const pad = (n) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }

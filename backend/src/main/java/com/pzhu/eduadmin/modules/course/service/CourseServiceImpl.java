@@ -129,6 +129,7 @@ public class CourseServiceImpl implements CourseService {
     }
 
     @Override
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public Course updateCourse(Course course) {
         Course existing = courseMapper.selectById(course.getId());
         if (existing == null) {

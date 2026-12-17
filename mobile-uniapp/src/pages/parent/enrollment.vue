@@ -5,7 +5,7 @@
     <text class="page-sub">浏览课程并选择合适的开班</text>
 
     <!-- 预约免费试听入口（V19） -->
-    <view class="trial-banner" @click="trialDialogVisible = true">
+    <view class="trial-banner" @click="openTrialDialog">
       <view class="trial-banner-body">
         <text class="trial-banner-title">预约免费试听</text>
         <text class="trial-banner-desc">先试听再报名，不满意随时取消</text>
@@ -358,7 +358,38 @@ const trialForm = reactive({ courseIndex: 0, courseId: null, studentName: '', pa
 const _trialNow = new Date()
 const today = `${_trialNow.getFullYear()}-${String(_trialNow.getMonth() + 1).padStart(2, '0')}-${String(_trialNow.getDate()).padStart(2, '0')}`
 
-const trialCourseNames = computed(() => courses.value.map(c => c.name))
+const trialCourseNames = computed(() => courses.value.map(c => c.name || ('课程 #' + c.id)))
+
+function syncTrialCourseSelection() {
+  const list = courses.value || []
+  if (!list.length) {
+    trialForm.courseIndex = 0
+    trialForm.courseId = null
+    return
+  }
+  const found = list.findIndex(c => c.id === trialForm.courseId)
+  const idx = found >= 0 ? found : 0
+  trialForm.courseIndex = idx
+  trialForm.courseId = list[idx].id
+}
+
+/** V53：打开试听弹窗时同步默认课程；未绑定学员/无快照课程时回退拉取公开课程列表 */
+async function openTrialDialog() {
+  trialDialogVisible.value = true
+  if (!courses.value.length) {
+    try {
+      const r = await api({ url: '/api/parent/courses' })
+      const arr = Array.isArray(r.data) ? r.data : []
+      courses.value = arr.map(c => ({
+        id: c.id,
+        name: c.name || ('课程 #' + c.id),
+      }))
+    } catch (e) {
+      if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '课程加载失败'), icon: 'none' })
+    }
+  }
+  syncTrialCourseSelection()
+}
 
 function onTrialCourseChange(e) {
   trialForm.courseIndex = Number(e.detail.value)
@@ -430,6 +461,7 @@ function applySnapshotState(state) {
   conflictsByCourseId.value = state.conflictsByCourseId
   snapshotVersionToken.value = state.versionToken
   snapshotExpiresAt.value = state.snapshotExpiresAt
+  if (trialDialogVisible.value) syncTrialCourseSelection()
 }
 
 async function fetchEnrollmentSnapshot() {

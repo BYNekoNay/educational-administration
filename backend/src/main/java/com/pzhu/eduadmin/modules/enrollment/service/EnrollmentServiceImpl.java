@@ -39,6 +39,9 @@ import com.pzhu.eduadmin.modules.user.service.TeacherPublicProfileService;
 import com.pzhu.eduadmin.modules.user.service.UserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -80,6 +83,22 @@ public class EnrollmentServiceImpl implements EnrollmentService {
     private final UserService userService;
     private final TeacherPublicProfileService teacherPublicProfileService;
     private final com.pzhu.eduadmin.modules.notification.service.ParentNotifyService parentNotifyService;
+
+    /** 可选缓存管理器：定时任务仅在确实更新了数据时清缓存，避免空跑每分钟击穿看板缓存。 */
+    @Autowired(required = false)
+    private CacheManager cacheManager;
+
+    private void evictDashboardCachesIfNeeded(int updated) {
+        if (updated <= 0 || cacheManager == null) {
+            return;
+        }
+        for (String name : new String[]{CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}) {
+            Cache cache = cacheManager.getCache(name);
+            if (cache != null) {
+                cache.clear();
+            }
+        }
+    }
 
     private static final Map<String, SFunction<Enrollment, ?>> ENROLLMENT_SORT_MAP = Map.of(
             "id", Enrollment::getId,
@@ -719,7 +738,6 @@ public class EnrollmentServiceImpl implements EnrollmentService {
      * 定时任务：每分钟扫描待缴费状态且留位已过期的报名记录，自动标记为已失效(5)
      */
     @Scheduled(fixedRate = 60000)
-    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public void expirePendingEnrollments() {
         try {
             List<Enrollment> expired = enrollmentMapper.selectList(
@@ -759,6 +777,7 @@ public class EnrollmentServiceImpl implements EnrollmentService {
             }
             if (updated > 0) {
                 log.info("定时任务：过期报名记录 {} 条已标记为已失效", updated);
+                evictDashboardCachesIfNeeded(updated);
             }
         } catch (Exception e) {
             log.error("定时任务 expirePendingEnrollments 执行异常", e);
@@ -778,7 +797,6 @@ public class EnrollmentServiceImpl implements EnrollmentService {
      * 置为 5-已失效后名额与重复报名限制同时释放。</p>
      */
     @Scheduled(fixedRate = 600000)
-    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public void expireStalePendingEnrollments() {
         try {
             int days = sysConfigService == null ? DEFAULT_PENDING_EXPIRE_DAYS
@@ -824,6 +842,7 @@ public class EnrollmentServiceImpl implements EnrollmentService {
             }
             if (updated > 0) {
                 log.info("定时任务：超时未审核报名 {} 条已自动关闭并释放名额", updated);
+                evictDashboardCachesIfNeeded(updated);
             }
         } catch (Exception e) {
             log.error("定时任务 expireStalePendingEnrollments 执行异常", e);

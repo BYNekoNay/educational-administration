@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { extractBlobErrorMessage, parseBlobMessage } from '@/utils/blobError'
 
 export function normalizeProtectedFileUrl(url: string) {
   return url.startsWith('/files/') ? `/api${url}` : url
@@ -17,12 +18,8 @@ export async function openProtectedFile(url: string) {
     // axios 不会对 200 抛错，需自行识别 JSON 错误体，否则会把错误 JSON 当文件打开
     const blob: Blob = response.data
     if (blob && blob.type && blob.type.includes('application/json')) {
-      let message = '文件加载失败'
-      try {
-        const parsed = JSON.parse(await blob.text())
-        if (parsed && typeof parsed.message === 'string' && parsed.message) message = parsed.message
-      } catch { /* 解析失败沿用默认消息 */ }
-      throw new Error(message)
+      const parsedMessage = await parseBlobMessage(blob)
+      throw new Error(parsedMessage || '文件加载失败')
     }
     const objectUrl = URL.createObjectURL(blob)
     if (popup) popup.location.href = objectUrl
@@ -30,6 +27,8 @@ export async function openProtectedFile(url: string) {
     window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000)
   } catch (error) {
     popup?.close()
-    throw error
+    // HTTP 4xx/5xx 的 response.data 是 Blob（内含 Result JSON），解析出真实 message 再抛
+    const message = await extractBlobErrorMessage(error, '文件加载失败')
+    throw new Error(message)
   }
 }

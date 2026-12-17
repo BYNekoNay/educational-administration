@@ -260,10 +260,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { showError } from '@/utils/error'
+import { todayLocalDate } from '@/utils/date'
 import { formatLessons } from '@/utils/lesson'
 import { studentApi, classApi, teacherApi } from '@/api/edu'
 import ExportButton from '@/components/ExportButton.vue'
@@ -402,9 +403,15 @@ function handleSortChange({ prop, order }: { prop: string; order: string | null 
 
 function openDialog(row: Student | null) {
   isEdit.value = !!row
-  if (row) Object.assign(form, row)
-  else Object.assign(form, { name: '', gender: 1, birthday: '', school: '', contactPhone: '' })
+  // 先清空上一次编辑/新增残留的所有字段（尤其 suspendedAt 等停课态字段），避免带到新学员
+  for (const key of Object.keys(form)) delete (form as any)[key]
+  if (row) {
+    Object.assign(form, row)
+  } else {
+    Object.assign(form, { name: '', gender: 1, birthday: '', school: '', contactPhone: '', suspendedAt: null })
+  }
   dialogVisible.value = true
+  nextTick(() => formRef.value?.clearValidate?.())
 }
 
 async function handleSave() {
@@ -529,7 +536,7 @@ const transferReason = ref('')
 function openSuspendDialog(row: Student) {
   currentStudent.value = row
   suspendReason.value = ''
-  suspendDate.value = new Date().toISOString().slice(0, 10)
+  suspendDate.value = todayLocalDate()
   suspendVisible.value = true
 }
 

@@ -140,6 +140,9 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { refundApi, paymentApi, financeOptionApi } from '@/api/finance'
 import { useRoute } from 'vue-router'
+
+// V53：useRoute() 必须在 setup 顶层读取；放在 onMounted/异步函数内会恒返回 undefined
+const route = useRoute()
 import { showError } from '@/utils/error'
 import { useAuthStore } from '@/stores/auth'
 import ExportButton from '@/components/ExportButton.vue'
@@ -299,7 +302,7 @@ const exportParams = computed(() => ({
  * 选项需异步加载，任一下拉加载失败也不阻断弹窗；缺失字段尽量从缴费/报名记录回填。
  */
 async function applyQueryPrefill() {
-  const query = useRoute()?.query || {}
+  const query = route?.query || {}
   const studentId = Number(query.studentId)
   const enrollmentId = Number(query.enrollmentId)
   const paymentId = Number(query.paymentId)
@@ -396,8 +399,7 @@ async function loadStats() {
 
 onMounted(async () => {
   // 待办工作台跳转携带 ?status=1：预置状态筛选，直达「待审核」
-  // ?. 防御：单测环境无 router 插件时 useRoute() 返回 undefined，不能让挂载崩溃
-  const qs = useRoute()?.query?.status
+  const qs = route?.query?.status
   const n = qs != null ? Number(qs) : NaN
   if (!Number.isNaN(n) && n > 0) statusFilter.value = n
   loadData(); loadStats()

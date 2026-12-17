@@ -337,6 +337,7 @@ public class StudentServiceImpl implements StudentService {
     }
 
     @Override
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public Student updateStudent(Student student) {
         Student existing = studentMapper.selectById(student.getId());
         if (existing == null) {

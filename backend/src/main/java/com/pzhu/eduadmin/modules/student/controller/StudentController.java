@@ -67,6 +67,8 @@ public class StudentController {
         // Mass assignment protection: strip server-controlled fields
         student.setId(null);
         student.setStatus(null);
+        // 停课时间只属于 status=2 的既有学员，新增时必须清空，避免前端残留字段落库
+        student.setSuspendedAt(null);
         student.setIsDeleted(null);
         student.setCreateTime(null);
         student.setUpdateTime(null);

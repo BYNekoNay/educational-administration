@@ -130,7 +130,7 @@
         <input v-model="signerName" class="sign-input" placeholder="请输入签署人姓名" maxlength="20" />
         <view class="dialog-actions">
           <button class="btn-cancel" @click="signVisible = false">取消</button>
-          <button class="btn-confirm" :loading="signing" @click="submitSign">确认签署</button>
+          <button class="btn-confirm" :loading="signing" :disabled="signing" @click="submitSign">确认签署</button>
         </view>
       </view>
     </view>
@@ -228,6 +228,7 @@ function openSign(c) {
 }
 
 async function submitSign() {
+  if (signing.value) return
   if (!signerName.value.trim()) {
     uni.showToast({ title: '请输入签署人姓名', icon: 'none' })
     return

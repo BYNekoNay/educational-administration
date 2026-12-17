@@ -9,7 +9,7 @@
     </view>
 
     <!-- Student switcher (parent only) -->
-    <StudentSwitcher v-if="isParent" @change="onStudentChange" />
+    <StudentSwitcher v-if="isParent" :key="switcherKey" @change="onStudentChange" />
 
     <!-- 查看完整课表 -->
     <view class="quick-actions">
@@ -114,6 +114,21 @@ import { filterUpcoming, groupLessonsByDate, isToday, todayPlusDays } from '@/ut
 const isParent = ref(true)
 const loading = ref(false)
 const studentId = ref(getCurrentStudentId())
+const switcherKey = ref(0)
+
+/** V53：从缓存同步当前角色，onShow 必须先执行，避免教师首次进 Tab 误走家长分支直接 return */
+function syncRole() {
+  try {
+    const stored = uni.getStorageSync('userInfo')
+    const info = typeof stored === 'string' ? JSON.parse(stored) : stored
+    isParent.value = (info?.roleCode || '') !== 'TEACHER'
+  } catch (e) {
+    isParent.value = true
+  }
+  if (isParent.value) {
+    studentId.value = getCurrentStudentId()
+  }
+}
 // 窗口内全部课次（今日 ~ 今日+7）
 const lessons = ref([])
 // 视图模式：list（今日+未来7天列表）/ grid（周一至周日网格）
@@ -216,21 +231,13 @@ function goSchedule() {
 }
 
 onMounted(() => {
-  try {
-    const stored = uni.getStorageSync('userInfo')
-    const info = typeof stored === 'string' ? JSON.parse(stored) : stored
-    isParent.value = info?.roleCode !== 'TEACHER'
-  } catch (e) {}
+  syncRole()
 })
 // tabBar 页切走再切回不会重建，用 onShow 保证每次显示都刷新，并同步切换后的学员
 onShow(() => {
-  if (isParent.value) {
-    const latestStudentId = getCurrentStudentId()
-    if (latestStudentId !== studentId.value) {
-      studentId.value = latestStudentId
-      lessons.value = []
-    }
-  }
+  syncRole()
+  // Tab 页缓存期间学员切换器不会重建：每次显示递增 key 强制重新读取最新学员列表与当前学员
+  if (isParent.value) switcherKey.value++
   loadSchedule()
 })
 </script>

@@ -265,6 +265,9 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { Plus } from '@element-plus/icons-vue'
 import { attendanceApi, scheduleApi, studentApi, leaveRequestApi, classApi, makeupApi } from '@/api/edu'
+
+// V53：useRoute() 必须在 setup 顶层读取；放在 onMounted 里时组件实例已失活，恒定返回 undefined
+const route = useRoute()
 import { showError } from '@/utils/error'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
@@ -545,8 +548,6 @@ watch(activeTab, (val) => {
 
 onMounted(async () => {
   // 待办工作台跳转携带 ?tab=leaveAudit：直接落到「请假审核」页签
-  // ?. 防御：单测环境无 router 插件时 useRoute() 返回 undefined，不能让挂载崩溃
-  const route = useRoute()
   if (route?.query?.tab === 'leaveAudit') activeTab.value = 'leaveAudit'
   // 列表先发起请求，选项加载并行进行，避免下拉接口慢时首屏空白
   loadData()

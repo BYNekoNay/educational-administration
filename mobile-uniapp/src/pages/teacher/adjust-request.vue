@@ -165,6 +165,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { onReachBottom } from '@dcloudio/uni-app'
 import { api } from '@/utils/request'
+import { parseDate } from '@/utils/date'
 import { fetchAllPages, useInfiniteList } from '@/utils/pagination'
 
 const PAGE_SIZE = 20
@@ -224,8 +225,8 @@ const filteredLessons = computed(() => {
 const filteredLessonLabels = computed(() =>
   filteredLessons.value.map(l => {
     const weekNames = ['日','一','二','三','四','五','六']
-    const d = new Date(l.lessonDate)
-    const wd = weekNames[d.getDay()]
+    const d = parseDate(l.lessonDate)
+    const wd = d ? weekNames[d.getDay()] : ''
     return `${l.lessonDate} 周${wd} ${l.startTime.slice(0,5)}-${l.endTime.slice(0,5)}`
   })
 )
@@ -246,7 +247,8 @@ function formatExpectTime(t) {
 // 格式化 createTime 为友好展示（今天/昨天/完整日期）
 function formatTime(t) {
   if (!t) return '-'
-  const d = new Date(t)
+  const d = parseDate(t)
+  if (!d) return String(t)
   const now = new Date()
   const dateStr = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`
   const nowStr = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`

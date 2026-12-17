@@ -328,18 +328,20 @@ public class UserServiceImpl implements UserService {
 
         // 通知本人。被重置的用户此刻已被踢下线，站内信只在"他还有别的设备在线"时看得到；
         // 真正必然被看到的是登录失败时的统一提示。
-        try {
-            com.pzhu.eduadmin.modules.notification.entity.Notification notice =
-                    new com.pzhu.eduadmin.modules.notification.entity.Notification();
-            notice.setUserId(id);
-            notice.setType("ACCOUNT");
-            notice.setTitle("登录密码已被重置");
-            notice.setContent("您的登录密码已被管理员重置，如非本人申请请联系机构教务。");
-            notificationService.send(id, notice);
-        } catch (Exception e) {
-            // 通知失败不影响改密本身（密码已经生效）
-            log.warn("重置密码通知发送失败: userId={}", id, e);
-        }
+        com.pzhu.eduadmin.common.AfterCommitNotifier.run(() -> {
+            try {
+                com.pzhu.eduadmin.modules.notification.entity.Notification notice =
+                        new com.pzhu.eduadmin.modules.notification.entity.Notification();
+                notice.setUserId(id);
+                notice.setType("ACCOUNT");
+                notice.setTitle("登录密码已被重置");
+                notice.setContent("您的登录密码已被管理员重置，如非本人申请请联系机构教务。");
+                notificationService.send(id, notice);
+            } catch (Exception e) {
+                // 通知失败不影响改密本身（密码已经生效）
+                log.warn("重置密码通知发送失败: userId={}", id, e);
+            }
+        });
     }
 
     // ---- 教师教学特长管理 ----

@@ -76,7 +76,7 @@
         <textarea v-model="content" class="eval-input" maxlength="500" placeholder="说说你的上课感受（选填）" />
         <view class="dialog-actions">
           <button class="btn-cancel" @click="evalVisible = false">取消</button>
-          <button class="btn-confirm" :loading="submitting" @click="submitEval">{{ editId ? '保存修改' : '提交评价' }}</button>
+          <button class="btn-confirm" :loading="submitting" :disabled="submitting" @click="submitEval">{{ editId ? '保存修改' : '提交评价' }}</button>
         </view>
       </view>
     </view>
@@ -178,6 +178,7 @@ function openEdit(e) {
 }
 
 async function submitEval() {
+  if (submitting.value) return
   if (!rating.value || rating.value < 1 || rating.value > 5) {
     uni.showToast({ title: '请选择评分', icon: 'none' })
     return

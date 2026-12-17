@@ -17,7 +17,7 @@
         <input v-model="form.confirm" password placeholder="再次输入新密码" class="cp-input" />
       </view>
 
-      <button class="cp-btn" :loading="saving" @click="submit">确认修改</button>
+      <button class="cp-btn" :loading="saving" :disabled="saving" @click="submit">确认修改</button>
 
       <text class="cp-note">
         修改成功后其他设备将退出登录，需要用新密码重新登录。
@@ -34,6 +34,7 @@ const saving = ref(false)
 const form = reactive({ oldPassword: '', newPassword: '', confirm: '' })
 
 async function submit() {
+  if (saving.value) return
   if (!form.oldPassword) {
     uni.showToast({ title: '请输入原密码', icon: 'none' })
     return

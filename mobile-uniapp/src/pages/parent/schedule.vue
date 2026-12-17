@@ -89,7 +89,7 @@
         </view>
         <view class="dialog-actions">
           <button class="btn-cancel" @click="shareVisible = false">关闭</button>
-          <button class="btn-confirm" :loading="creatingShare" @click="createShare">生成新链接</button>
+          <button class="btn-confirm" :loading="creatingShare" :disabled="creatingShare" @click="createShare">生成新链接</button>
         </view>
       </view>
     </view>
@@ -259,6 +259,7 @@ async function loadShares() {
 }
 
 async function createShare() {
+  if (creatingShare.value) return
   if (!studentId.value) return
   creatingShare.value = true
   try {

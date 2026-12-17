@@ -25,7 +25,12 @@
       </view>
       <text v-if="attFilter !== -1" class="filter-hint">筛选作用于已加载的考勤记录，可继续上拉加载更多</text>
       <view v-if="filteredAttendances.length === 0 && !attendanceLoaded" class="empty-state"><text>加载中...</text></view>
-      <view v-else-if="filteredAttendances.length === 0" class="empty-state"><text>暂无考勤记录</text></view>
+      <view v-else-if="filteredAttendances.length === 0" class="empty-state">
+        <text>暂无考勤记录</text>
+        <button v-if="attendanceHasMore" size="mini" style="margin-top:16rpx" @click="loadMoreAttendances">
+          {{ attendanceLoading ? '加载中...' : '继续加载' }}
+        </button>
+      </view>
       <view v-else class="cell-group">
         <view v-for="a in filteredAttendances" :key="a.id" class="cell">
           <view class="cell-body">

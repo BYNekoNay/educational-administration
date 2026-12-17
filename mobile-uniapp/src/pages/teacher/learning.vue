@@ -66,7 +66,7 @@
             <button class="btn-secondary attachment-btn" @click="chooseAttachment">{{ attachmentUrl ? '已选择附件' : '上传作业图片' }}</button>
           </view>
           <view class="panel-actions">
-            <button class="btn-primary" @click="publishHomework">发布作业</button>
+            <button class="btn-primary" :loading="publishing" :disabled="publishing" @click="publishHomework">发布作业</button>
           </view>
         </scroll-view>
 
@@ -85,7 +85,7 @@
             </view>
           </view>
           <view class="panel-actions">
-            <button class="btn-primary" @click="submitRecords">批量保存评语</button>
+            <button class="btn-primary" :loading="savingRecords" :disabled="savingRecords" @click="submitRecords">批量保存评语</button>
           </view>
         </scroll-view>
       </view>
@@ -108,6 +108,8 @@ const attachmentUrl = ref('')
 const deadlineDate = ref('')
 const deadlineTime = ref('23:59')
 const deadlineError = ref('')
+const publishing = ref(false)
+const savingRecords = ref(false)
 const students = ref([])
 const comments = ref({})
 const tags = ref({})
@@ -202,6 +204,7 @@ function onDeadlineTimeChange(e) {
 }
 
 async function publishHomework() {
+  if (publishing.value) return
   if (!hwContent.value && !attachmentUrl.value) return uni.showToast({ title: '请输入作业内容或上传附件', icon: 'none' })
   deadlineError.value = ''
   if (!deadlineDate.value || !deadlineTime.value) {
@@ -213,6 +216,7 @@ async function publishHomework() {
     deadlineError.value = '截止时间不能早于当前时间'
     return
   }
+  publishing.value = true
   try {
     await api({
       url: `/api/teacher/lessons/${currentLesson.value.id}/homeworks`,
@@ -235,6 +239,8 @@ async function publishHomework() {
       if (msg.includes('截止时间')) deadlineError.value = msg
       uni.showToast({ title: msg, icon: 'none' })
     }
+  } finally {
+    publishing.value = false
   }
 }
 
@@ -253,12 +259,14 @@ function chooseAttachment() {
 }
 
 async function submitRecords() {
+  if (savingRecords.value) return
   const list = (students.value || []).map(s => ({
     studentId: s.studentId,
     teacherComment: comments.value[s.studentId] || '',
     growthTag: tags.value[s.studentId] || ''
   })).filter(r => r.teacherComment || r.growthTag)
   if (!list.length) return uni.showToast({ title: '请输入评语或标签', icon: 'none' })
+  savingRecords.value = true
   try {
     const res = await api({ url: `/api/teacher/lessons/${currentLesson.value.id}/learning-records`, method: 'POST', data: list })
     const created = (res.data || []).length
@@ -272,6 +280,8 @@ async function submitRecords() {
     }
   } catch (e) {
     if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '保存失败'), icon: 'none' })
+  } finally {
+    savingRecords.value = false
   }
 }
 

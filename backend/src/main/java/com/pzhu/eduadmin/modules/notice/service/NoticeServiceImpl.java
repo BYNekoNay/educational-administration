@@ -56,7 +56,13 @@ public class NoticeServiceImpl implements NoticeService {
         if (notice == null || notice.getId() == null) {
             return null;
         }
-        return notice.getId() + ":" + (notice.getUpdateTime() != null ? notice.getUpdateTime() : "");
+        return notice.getId() + ":" + (notice.getUpdateTime() != null
+                ? notice.getUpdateTime().truncatedTo(java.time.temporal.ChronoUnit.SECONDS) : "");
+    }
+
+    /** 统一把时间截断到秒：MySQL DATETIME 不保存纳秒，内存时间与回查时间必须同精度。 */
+    private static java.time.LocalDateTime versionOf(java.time.LocalDateTime time) {
+        return time == null ? null : time.truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
     }
 
     private static final Map<String, SFunction<Notice, ?>> NOTICE_SORT_MAP = Map.of(
@@ -128,16 +134,22 @@ public class NoticeServiceImpl implements NoticeService {
             notice.setReceiverType("ALL");
         }
         noticeMapper.insert(notice);
+        // V53：回查 DB 后再投递。insert 时内存 updateTime 带纳秒，落库 DATETIME 截断到秒，
+        // 若直接用内存时间生成去重键，20~60 秒后定时任务回扫读出的秒级时间会对不上而重复推送。
+        Notice saved = noticeMapper.selectById(notice.getId());
+        if (saved == null) {
+            saved = notice;
+        }
 
         // 操作日志
         try {
-            operationLogService.log("公告管理", "发布公告（标题=" + notice.getTitle() + "）");
+            operationLogService.log("公告管理", "发布公告（标题=" + saved.getTitle() + "）");
         } catch (Exception e) {
             log.warn("操作日志记录失败: {}", e.getMessage());
         }
 
-        dispatchNotice(notice, false);
-        return notice;
+        dispatchNotice(saved, false);
+        return saved;
     }
 
     /**
@@ -165,8 +177,8 @@ public class NoticeServiceImpl implements NoticeService {
             if (targets.isEmpty()) {
                 return;
             }
-            java.time.LocalDateTime version = notice.getUpdateTime() != null
-                    ? notice.getUpdateTime() : java.time.LocalDateTime.now();
+            java.time.LocalDateTime version = versionOf(notice.getUpdateTime() != null
+                    ? notice.getUpdateTime() : java.time.LocalDateTime.now());
             String body = notice.getContent() == null ? "" : notice.getContent().trim();
             String content = republish ? "公告已更新：" + brief(body, 120) : brief(body, 300);
             String stamp = version.toString().replace(':', '-');
@@ -301,6 +313,7 @@ public class NoticeServiceImpl implements NoticeService {
         }
 
         Notice saved = noticeMapper.selectById(notice.getId());
+        saved = saved == null ? existing : saved;
         // INC-126：更新后按最新范围与正文重新投递（去重键含更新时间，正文没改不会重复打扰）
         dispatchNotice(saved, true);
         return saved;

@@ -1,5 +1,16 @@
 <script>
-export default {}
+import { enforceInitialRoute } from '@/utils/navigation-guard'
+
+export default {
+  onLaunch(options) {
+    // H5 地址栏直接打开/刷新页面不会走 uni.addInterceptor，这里做首屏路由兜底校验
+    enforceInitialRoute(options && options.path)
+  },
+  onShow() {
+    // 从后台恢复或首屏路由已就绪时再兜底一次（页面栈为空时函数内部会自动跳过）
+    enforceInitialRoute()
+  },
+}
 </script>
 
 <style>

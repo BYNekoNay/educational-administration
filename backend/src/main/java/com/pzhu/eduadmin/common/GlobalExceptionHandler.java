@@ -21,9 +21,12 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
+import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.servlet.NoHandlerFoundException;
 
 /**
@@ -139,6 +142,26 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<Result<Void>> handleMaxUploadSize(MaxUploadSizeExceededException e) {
         return fail(400, "上传文件大小超过限制");
+    }
+
+    // 上传请求缺少 multipart file 字段：应返回 400 而非落入通用 500
+    @ExceptionHandler(MissingServletRequestPartException.class)
+    public ResponseEntity<Result<Void>> handleMissingPart(MissingServletRequestPartException e) {
+        return fail(400, "缺少上传文件：" + e.getRequestPartName());
+    }
+
+    @ExceptionHandler(MultipartException.class)
+    public ResponseEntity<Result<Void>> handleMultipart(MultipartException e) {
+        return fail(400, "上传请求格式错误，请重新选择文件");
+    }
+
+    /**
+     * SSE 长连接满 30 分钟超时（AsyncRequestTimeoutException）：响应已按 text/event-stream 提交，
+     * 此时尝试写 JSON 会二次抛异常并刷 ERROR 堆栈；直接结束且不写响应体。
+     */
+    @ExceptionHandler(AsyncRequestTimeoutException.class)
+    public void handleAsyncRequestTimeout(AsyncRequestTimeoutException e) {
+        log.debug("异步请求超时（如 SSE 长连接达到上限），正常关闭连接: {}", e.getMessage());
     }
 
     // ==================== 404 处理 ====================

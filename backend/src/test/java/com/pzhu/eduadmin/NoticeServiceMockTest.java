@@ -192,7 +192,49 @@ class NoticeServiceMockTest {
         org.mockito.ArgumentCaptor<String> keys = org.mockito.ArgumentCaptor.forClass(String.class);
         // 同一版本（noticeId + updateTime）进程内已记录，第二次扫描直接跳过，不再逐人查去重表
         verify(notificationService, times(1)).sendOnce(eq(7L), any(), keys.capture());
-        assertThat(keys.getAllValues()).containsOnly("NOTICE:88:" + due.getUpdateTime().toString().replace(':', '-') + ":7");
+        assertThat(keys.getAllValues()).containsOnly("NOTICE:88:"
+                + due.getUpdateTime().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString().replace(':', '-') + ":7");
+    }
+
+    @Test
+    @DisplayName("V53：立即发布回查 DB 秒级时间，定时回扫同版本不会再推送第二次")
+    void create_immediateDispatch_usesDbTruncatedVersion_noDuplicate() {
+        com.pzhu.eduadmin.modules.notification.service.NotificationService notificationService =
+                mock(com.pzhu.eduadmin.modules.notification.service.NotificationService.class);
+        when(notificationService.sendOnce(any(), any(), anyString())).thenReturn(true);
+        org.springframework.test.util.ReflectionTestUtils.setField(noticeService, "notificationService", notificationService);
+        org.springframework.test.util.ReflectionTestUtils.setField(noticeService, "userMapper",
+                mock(com.pzhu.eduadmin.modules.user.mapper.UserMapper.class));
+
+        java.time.LocalDateTime now = java.time.LocalDateTime.now();
+        java.time.LocalDateTime dbSecond = now.truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        when(noticeMapper.insert(any(Notice.class))).thenAnswer(inv -> {
+            Notice n = inv.getArgument(0, Notice.class);
+            n.setId(101L);
+            n.setUpdateTime(now); // 模拟 MetaHandler 填入带纳秒时间
+            return 1;
+        });
+        Notice dbNotice = new Notice();
+        dbNotice.setId(101L);
+        dbNotice.setTitle("立即发布");
+        dbNotice.setContent("立即发布正文");
+        dbNotice.setReceiverId(7L);
+        dbNotice.setPublishTime(now.minusSeconds(1));
+        dbNotice.setUpdateTime(dbSecond); // 模拟 MySQL DATETIME 落库后截断到秒
+        when(noticeMapper.selectById(101L)).thenReturn(dbNotice);
+        when(noticeMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(dbNotice));
+
+        Notice req = new Notice();
+        req.setTitle("立即发布");
+        req.setContent("立即发布正文");
+        req.setReceiverId(7L);
+        req.setPublishTime(now.minusSeconds(1));
+        noticeService.create(req);
+        noticeService.dispatchDueScheduledNotices();
+
+        org.mockito.ArgumentCaptor<String> keys = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(notificationService, times(1)).sendOnce(eq(7L), any(), keys.capture());
+        assertThat(keys.getValue()).contains(dbSecond.toString().replace(':', '-'));
     }
 
     @Test

@@ -35,8 +35,10 @@ import com.pzhu.eduadmin.modules.student.mapper.ParentStudentMapper;
 import com.pzhu.eduadmin.modules.student.mapper.StudentMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -91,6 +93,15 @@ public class RiskWarningServiceImpl implements RiskWarningService {
     private final RiskRuleProperties ruleProperties;
 
     private final RiskScoringEngine scoringEngine = new RiskScoringEngine();
+
+    /** 自代理引用：page/summary/currentRisk 内部调用 listRiskWarnings 时走缓存代理。单测无 Spring 时回退 this。 */
+    @Autowired
+    @Lazy
+    private RiskWarningService selfProxy;
+
+    private RiskWarningService selfOrThis() {
+        return selfProxy != null ? selfProxy : this;
+    }
 
     /** 考勤事件（学员×班级维度） */
     private record AttendEvent(LocalDate lessonDate, Integer status, Long lessonId) {
@@ -420,7 +431,7 @@ public class RiskWarningServiceImpl implements RiskWarningService {
     @Cacheable(cacheNames = CacheNames.RISK_WARNINGS)
     public PageResult<RiskStudentVO> pageRiskWarnings(int pageNum, int pageSize, String level, Long classId,
                                                       Long courseId, String keyword, Integer followUpStatus) {
-        List<RiskStudentVO> all = listRiskWarnings(level, classId, courseId, keyword, followUpStatus);
+        List<RiskStudentVO> all = selfOrThis().listRiskWarnings(level, classId, courseId, keyword, followUpStatus);
         int total = all.size();
         int safePageNum = Math.max(1, pageNum);
         int safePageSize = Math.max(1, Math.min(pageSize, 200));
@@ -433,7 +444,7 @@ public class RiskWarningServiceImpl implements RiskWarningService {
     @Override
     @Cacheable(cacheNames = CacheNames.RISK_SUMMARY)
     public RiskSummaryVO summary() {
-        List<RiskStudentVO> all = listRiskWarnings(null, null, null, null, null);
+        List<RiskStudentVO> all = selfOrThis().listRiskWarnings(null, null, null, null, null);
         RiskSummaryVO summaryVO = new RiskSummaryVO();
         long high = all.stream().filter(v -> RiskScoreResult.LEVEL_HIGH.equals(v.getRiskLevel())).count();
         long medium = all.stream().filter(v -> RiskScoreResult.LEVEL_MEDIUM.equals(v.getRiskLevel())).count();
@@ -734,7 +745,7 @@ public class RiskWarningServiceImpl implements RiskWarningService {
 
     private RiskStudentVO currentRisk(Long studentId) {
         try {
-            return listRiskWarnings(null, null, null, null, null).stream()
+            return selfOrThis().listRiskWarnings(null, null, null, null, null).stream()
                     .filter(v -> studentId.equals(v.getStudentId()))
                     .max(Comparator.comparing(RiskStudentVO::getRiskScore,
                             Comparator.nullsLast(Integer::compareTo)))

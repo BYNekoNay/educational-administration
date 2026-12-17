@@ -133,6 +133,7 @@
 import { ref, onMounted } from 'vue'
 import { onReachBottom } from '@dcloudio/uni-app'
 import { api, getCurrentStudentId } from '@/utils/request'
+import { parseDate } from '@/utils/date'
 import { getErrorMessage } from '@/utils/error'
 import { useInfiniteList } from '@/utils/pagination'
 import StudentSwitcher from '@/components/StudentSwitcher.vue'
@@ -174,8 +175,8 @@ function formatAmount(v) {
 
 function formatTime(t) {
   if (!t) return '-'
-  const d = new Date(t)
-  if (isNaN(d.getTime())) return t
+  const d = parseDate(t)
+  if (!d) return t
   const pad = (n) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }

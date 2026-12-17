@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.pzhu.eduadmin.common.BusinessException;
+import com.pzhu.eduadmin.common.CacheNames;
 import com.pzhu.eduadmin.common.EntityNameResolver;
 import com.pzhu.eduadmin.common.TimeRules;
 import com.pzhu.eduadmin.modules.attendance.entity.Attendance;
@@ -27,6 +28,7 @@ import com.pzhu.eduadmin.modules.student.mapper.ParentStudentMapper;
 import com.pzhu.eduadmin.modules.student.entity.ParentStudent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -242,6 +244,7 @@ public class MakeupServiceImpl implements MakeupService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public MakeupVO completeMakeup(Long id, Long operatorId) {
         MakeupLesson makeup = requireMakeup(id);
         if (makeup.getStatus() == null || makeup.getStatus() != STATUS_PENDING) {
@@ -330,6 +333,7 @@ public class MakeupServiceImpl implements MakeupService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public MakeupVO revokeComplete(Long id, Long operatorId, String reason) {
         MakeupLesson makeup = requireMakeup(id);
         if (makeup.getStatus() != null && makeup.getStatus() == STATUS_PENDING) {

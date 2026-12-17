@@ -423,9 +423,8 @@ public class FinanceReportServiceImpl implements FinanceReportService {
     // ==================== 流式导出 ====================
 
     @Override
-    // 导出末尾会写审计日志，不能声明 readOnly=true，否则 MySQL 连接拒绝 insert
-    // （Connection is read-only）。导出以只读查询为主，但审计写入需要读写事务。
-    @Transactional
+    // V53：导出涉及多批查询、Excel 构建与响应流写出，不应包在一个数据库事务里占用连接；
+    // 审计日志在导出成功后独立写入（操作日志服务自身非只读）。
     public void exportReconciliation(HttpServletResponse response, String month) throws IOException {
         if (month == null || month.isBlank()) {
             throw new BusinessException(400, "month 不能为空，格式 yyyy-MM");

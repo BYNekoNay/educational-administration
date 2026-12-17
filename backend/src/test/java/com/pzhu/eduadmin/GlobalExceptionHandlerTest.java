@@ -18,6 +18,9 @@ import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
+import org.springframework.web.multipart.MultipartException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 
 import java.sql.SQLIntegrityConstraintViolationException;
 import java.util.List;
@@ -208,5 +211,30 @@ class GlobalExceptionHandlerTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
         assertThat(body(response).getCode()).isEqualTo(500);
         assertThat(body(response).getMessage()).contains("服务器内部错误");
+    }
+
+    @Test
+    @DisplayName("V53：上传缺少 file 字段返回 400 而非 500")
+    void handleMissingPart() {
+        ResponseEntity<Result<Void>> response =
+                handler.handleMissingPart(new MissingServletRequestPartException("file"));
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(body(response).getCode()).isEqualTo(400);
+        assertThat(body(response).getMessage()).contains("file");
+    }
+
+    @Test
+    @DisplayName("V53：Multipart 请求格式错误返回 400")
+    void handleMultipart() {
+        ResponseEntity<Result<Void>> response = handler.handleMultipart(new MultipartException("bad multipart"));
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(body(response).getCode()).isEqualTo(400);
+    }
+
+    @Test
+    @DisplayName("V53：SSE 异步超时处理不向 event-stream 写 JSON（无异常）")
+    void handleAsyncTimeout_noBody() {
+        org.assertj.core.api.Assertions.assertThatCode(
+                () -> handler.handleAsyncRequestTimeout(new AsyncRequestTimeoutException())).doesNotThrowAnyException();
     }
 }

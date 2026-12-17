@@ -216,11 +216,17 @@ function truncate(str, len) {
 
 async function fetchRecords() {
   const sid = studentId.value
+  // 未绑定学员时不带 studentId 调接口会被后端按越权/参数缺失拒绝（403），直接展示空列表
+  if (!sid) {
+    records.value = []
+    return
+  }
   try {
-    const res = await api({ url: `/api/parent/leave-requests${sid ? '?studentId=' + sid : ''}` })
+    const res = await api({ url: `/api/parent/leave-requests?studentId=${sid}` })
     if (sid !== studentId.value) return
     records.value = res.data || []
   } catch (e) {
+    if (sid !== studentId.value) return
     if (!e || !e._handled) uni.showToast({ title: '加载失败', icon: 'none' })
   }
 }

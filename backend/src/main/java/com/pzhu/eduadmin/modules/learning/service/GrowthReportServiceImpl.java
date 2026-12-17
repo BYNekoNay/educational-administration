@@ -218,11 +218,13 @@ public class GrowthReportServiceImpl implements GrowthReportService {
             log.warn("成长报告撤回发布日志写入失败: {}", e.getMessage());
         }
         if (parentNotifyService != null && saved != null) {
-            try {
-                parentNotifyService.notifyGrowthReportRevoked(saved, reason.trim());
-            } catch (Exception e) {
-                log.warn("成长报告撤回通知失败: id={}", id, e);
-            }
+            com.pzhu.eduadmin.common.AfterCommitNotifier.run(() -> {
+                try {
+                    parentNotifyService.notifyGrowthReportRevoked(saved, reason.trim());
+                } catch (Exception e) {
+                    log.warn("成长报告撤回通知失败: id={}", id, e);
+                }
+            });
         }
         return saved;
     }
@@ -278,11 +280,13 @@ public class GrowthReportServiceImpl implements GrowthReportService {
                 log.warn("成长报告总评修订日志写入失败: {}", e.getMessage());
             }
             if (parentNotifyService != null && saved != null) {
-                try {
-                    parentNotifyService.notifyGrowthReportUpdated(saved);
-                } catch (Exception e) {
-                    log.warn("成长报告更新通知失败: id={}", id, e);
-                }
+                com.pzhu.eduadmin.common.AfterCommitNotifier.run(() -> {
+                    try {
+                        parentNotifyService.notifyGrowthReportUpdated(saved);
+                    } catch (Exception e) {
+                        log.warn("成长报告更新通知失败: id={}", id, e);
+                    }
+                });
             }
         }
         return saved;

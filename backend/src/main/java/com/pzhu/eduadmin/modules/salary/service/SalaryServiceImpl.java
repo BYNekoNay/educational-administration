@@ -304,6 +304,7 @@ public class SalaryServiceImpl implements SalaryService {
     // ==================== 薪资自动核算 ====================
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public TeacherSalary calculateSalary(String salaryMonth, Long teacherId, BigDecimal bonusAmount) {
         return calculateSalary(salaryMonth, teacherId, bonusAmount, false);
     }

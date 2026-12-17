@@ -196,6 +196,9 @@ import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { enrollmentApi, courseApi, classApi } from '@/api/edu'
+
+// V53：useRoute() 提到 setup 顶层，避免 onMounted 中调用恒返回 undefined 吞掉待办查询参数
+const route = useRoute()
 import { showError } from '@/utils/error'
 import { openProtectedFile } from '@/utils/protectedFile'
 import UploadFile from '@/components/UploadFile.vue'
@@ -541,8 +544,7 @@ function holdText(row: Enrollment) {
 
 onMounted(() => {
   // 待办工作台跳转携带 ?status=1：预置状态筛选，直达「待审核」
-  // ?. 防御：单测环境无 router 插件时 useRoute() 返回 undefined，不能让挂载崩溃
-  const qs = useRoute()?.query?.status
+  const qs = route?.query?.status
   const n = qs != null ? Number(qs) : NaN
   if (!Number.isNaN(n) && n > 0) statusFilter.value = n
   loadData()

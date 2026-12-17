@@ -165,7 +165,7 @@
     <el-card shadow="hover" style="margin-top: 20px">
       <h3 style="margin: 0 0 12px">多维运营分析</h3>
       <el-tabs v-model="analysisTab">
-        <el-tab-pane label="教师工作量" name="teacher">
+        <el-tab-pane v-if="canSeeTeacherTab" label="教师工作量" name="teacher">
           <h4>教师工作量（本月）</h4>
           <el-table :data="teacherWorkload" border stripe>
             <el-table-column prop="teacherName" label="教师" />
@@ -239,11 +239,13 @@ echarts.use([LineChart, BarChart, GridComponent, TooltipComponent, CanvasRendere
 
 const authStore = useAuthStore()
 const router = useRouter()
-// 与后端 ExportController 的 @RequireRole({"SUPER_ADMIN","FINANCE"}) 对齐
-const canExport = computed(() => ['SUPER_ADMIN', 'FINANCE'].includes(authStore.roleCode))
-// 经营数据域：显式白名单，只有超管与财务可见；
-// 角色码尚未解析（空/未知）时一律隐藏，避免先闪现财务页签再消失。
-const canSeeFinanceTabs = computed(() => ['SUPER_ADMIN', 'FINANCE'].includes(authStore.roleCode))
+// 与后端 ExportController 的 @RequireRole({"SUPER_ADMIN","FINANCE"}) 对齐；
+// ADMIN 为全站只读角色，后端 JwtInterceptor 对其 GET/下载票据放行，前端不能误拦
+const canExport = computed(() => ['SUPER_ADMIN', 'FINANCE', 'ADMIN'].includes(authStore.roleCode))
+// 经营数据域：超管/财务/只读管理员可见；角色未解析时一律隐藏，避免先闪现财务页签再消失
+const canSeeFinanceTabs = computed(() => ['SUPER_ADMIN', 'FINANCE', 'ADMIN'].includes(authStore.roleCode))
+// 教师工作量仅 SUPER_ADMIN/FINANCE（及只读 ADMIN）可看；EDU_ADMIN 调该接口必 403，隐藏页签并默认落到流失率
+const canSeeTeacherTab = computed(() => authStore.roleCode !== 'EDU_ADMIN')
 
 // 指标卡显示值：后端返回数值，初始占位为 '--'
 const cards = reactive<Record<keyof DashboardCards, number | string>>({ activeStudents: '--', monthlyLessons: '--', monthlyRevenue: '--', attendanceRate: '--' })
@@ -251,7 +253,7 @@ const cards = reactive<Record<keyof DashboardCards, number | string>>({ activeSt
 const lessonChartRef = ref<HTMLElement>()
 const revenueChartRef = ref<HTMLElement>()
 const attendanceChartRef = ref<HTMLElement>()
-const analysisTab = ref('teacher')
+const analysisTab = ref(authStore.roleCode === 'EDU_ADMIN' ? 'loss' : 'teacher')
 const teacherWorkload = ref<Array<Record<string, unknown>>>([])
 const studentLoss = ref<Array<Record<string, unknown>>>([])
 const classActivity = ref<Array<Record<string, unknown>>>([])

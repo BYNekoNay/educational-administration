@@ -12,6 +12,7 @@ import request from '@/api/request'
 import axios from 'axios'
 import { useAuthStore } from '@/stores/auth'
 import { showError } from '@/utils/error'
+import { extractBlobErrorMessage, parseBlobMessage } from '@/utils/blobError'
 
 // POST 导出无法走 <a href> 直链（仅 GET），保留独立 axios 实例做 blob 回退：
 // 仅注入鉴权头，不挂响应拦截器，避免 blob 响应（无 code 字段）被统一拦截器误判。
@@ -85,6 +86,10 @@ async function handleExport() {
     }
     const a = document.createElement('a')
     a.href = `${endpoint}?${qs.toString()}`
+    // 新标签打开：成功时 Content-Disposition: attachment 仍只触发下载；
+    // 若端点返回 4xx/5xx JSON，也只在新标签展示，不会把整个后台 SPA 覆盖掉。
+    a.target = '_blank'
+    a.rel = 'noopener'
     document.body.appendChild(a)
     a.click()
     document.body.removeChild(a)
@@ -97,7 +102,9 @@ async function handleExport() {
       window.location.href = '/login'
       return
     }
-    showError(e, '导出失败')
+    if (e?.handled) return
+    const message = await extractBlobErrorMessage(e, '导出失败')
+    showError({ message }, '导出失败')
   } finally {
     loading.value = false
   }
@@ -109,9 +116,8 @@ async function downloadViaBlob() {
   const res = await exportAxios.post(props.url, props.params, cfg)
   const blob = res.data as Blob
   if (blob && blob.type.includes('application/json')) {
-    const text = await blob.text()
-    const json = JSON.parse(text)
-    showError({ message: json.message }, '导出失败')
+    const message = await parseBlobMessage(blob)
+    showError({ message: message || '导出失败' }, '导出失败')
     return
   }
   const disposition = (res.headers as any)?.['content-disposition'] as string | undefined

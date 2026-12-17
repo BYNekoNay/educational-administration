@@ -129,15 +129,16 @@ async function handleLogin() {
     uni.setStorageSync('token', token)
     uni.setStorageSync('userInfo', data)
 
-    // 家长登录后加载学员列表
-    if (roleCode === 'PARENT') {
-      await loadParentStudents()
-    }
-
-    // 密码非本人设置（管理员代设初始密码或重置过）：先强制改密，不进主页
+    // 密码非本人设置（管理员代设初始密码或重置过）：先强制改密，不进主页。
+// V53：必须在 loadParentStudents() 之前，否则会用未改密 token 调受保护接口触发 403 + 双 reLaunch。
     if (data.mustChangePassword) {
       uni.reLaunch({ url: '/pages/auth/change-password' })
       return
+    }
+
+    // 家长登录后加载学员列表
+    if (roleCode === 'PARENT') {
+      await loadParentStudents()
     }
 
     uni.switchTab({ url: '/pages/home/index' })

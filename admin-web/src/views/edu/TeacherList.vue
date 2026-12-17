@@ -322,6 +322,7 @@ import { useAuthStore } from '@/stores/auth'
 import { exportCsv } from '@/utils/csv'
 import { openProtectedFile } from '@/utils/protectedFile'
 import { showError } from '@/utils/error'
+import { todayLocalDate } from '@/utils/date'
 import type { TeacherDetail, TeacherInfo, TeacherListItem, TeachingClassVO } from '@/types'
 
 const loading = ref(false)
@@ -352,7 +353,7 @@ function exportSelected() {
     return
   }
   exportCsv(
-    `教师_${new Date().toISOString().slice(0, 10)}.csv`,
+    `教师_${todayLocalDate()}.csv`,
     selectedRows.value,
     [
       { label: '姓名', value: (r) => r.realName },
@@ -616,7 +617,7 @@ function transferFromDetail(classId: number) {
 
 function openResign(row: TeacherListItem) {
   resignTarget.value = row
-  resignForm.leaveDate = new Date().toISOString().slice(0, 10)
+  resignForm.leaveDate = todayLocalDate()
   resignVisible.value = true
 }
 

@@ -61,6 +61,7 @@ import { ElMessage } from 'element-plus'
 import { Download } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { showError } from '@/utils/error'
+import { extractBlobErrorMessage, parseBlobMessage } from '@/utils/blobError'
 
 export interface ImportRowError {
   rowNum: number
@@ -133,8 +134,8 @@ async function downloadTemplate() {
     const res = await http.get(props.templateUrl, { responseType: 'blob' })
     const blob = res.data as Blob
     if (blob.type.includes('application/json')) {
-      const text = await blob.text()
-      showError({ message: JSON.parse(text).message }, '模板下载失败')
+      const msg = await parseBlobMessage(blob)
+      showError({ message: msg || '模板下载失败' }, '模板下载失败')
       return
     }
     const url = window.URL.createObjectURL(blob)
@@ -146,7 +147,13 @@ async function downloadTemplate() {
     document.body.removeChild(a)
     setTimeout(() => window.URL.revokeObjectURL(url), 30000)
   } catch (e: any) {
-    showError(e, '模板下载失败')
+    if (e?.response?.status === 401) {
+      useAuthStore().logout()
+      window.location.href = '/login'
+      return
+    }
+    const message = await extractBlobErrorMessage(e, '模板下载失败')
+    showError({ message }, '模板下载失败')
   } finally {
     templateLoading.value = false
   }
@@ -170,8 +177,14 @@ async function doImport() {
     ElMessage.success(props.successText || `导入完成：成功 ${result.value.successCount} 条`)
     emit('success', result.value)
   } catch (e: any) {
-    // 后端 400（表头不匹配/超行数等）会走 axios error 分支
-    showError(e, '导入失败')
+    // 后端 400（表头不匹配/超行数等）会走 axios error 分支；Blob 响应需先转文本解析 message
+    if (e?.response?.status === 401) {
+      useAuthStore().logout()
+      window.location.href = '/login'
+      return
+    }
+    const message = await extractBlobErrorMessage(e, '导入失败')
+    showError({ message }, '导入失败')
   } finally {
     uploading.value = false
   }

@@ -34,3 +34,16 @@ export function todayLocalDate(d = new Date()) {
 export function currentYearMonth(d = new Date()) {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`
 }
+
+/**
+ * 安全解析后端日期/时间字符串（iOS Safari 不认 yyyy-MM-ddTHH:mm:ss 或 yyyy-MM-dd）。
+ * @param {string|number|Date} value
+ * @returns {Date|null}
+ */
+export function parseDate(value) {
+  if (value === null || value === undefined || value === '') return null
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value
+  const normalized = String(value).trim().replace('T', ' ').replace(/-/g, '/')
+  const d = new Date(normalized)
+  return Number.isNaN(d.getTime()) ? null : d
+}

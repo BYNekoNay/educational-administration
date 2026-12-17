@@ -254,14 +254,22 @@ onShow(() => {
     storedUser = uni.getStorageSync('userInfo')
     if (typeof storedUser === 'string') storedUser = JSON.parse(storedUser)
   } catch (e) {}
+  // V53：onShow 先于 onMounted 执行，必须在这里同步写入 userInfo，
+  // 否则首次登录教师进首页时 loadTodayLessons 读到 null 直接把今日课程清空。
+  userInfo.value = storedUser || null
   isParent.value = (storedUser?.roleCode || '') !== 'TEACHER'
   loadTodayLessons()
   if ((storedUser?.roleCode || '') !== 'PARENT') return
-  studentsCount.value = getMyStudents().length
-  if (getMyStudents().length > 0) return
+
+  const prevStudents = getMyStudents()
+  studentsCount.value = prevStudents.length
+  const sigOf = (list) => list.map(s => `${s.id || s.studentId}`).join(',')
+    + '|' + (uni.getStorageSync('currentStudentId') || '')
+  const prevSig = sigOf(prevStudents)
+  // V53：不再“已有学员就跳过”，新绑第 2 个孩子返回首页也要刷新列表与切换器 key
   refreshMyStudents().then(list => {
     studentsCount.value = list.length
-    if (list.length) switcherKey.value++
+    if (sigOf(list) !== prevSig) switcherKey.value++
   }).catch(() => {
     // 静默重试，不打扰用户
   })

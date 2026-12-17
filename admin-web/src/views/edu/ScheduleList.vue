@@ -288,7 +288,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, nextTick } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { showError } from '@/utils/error'
 import { scheduleApi, classApi, teacherApi, classroomApi, periodApi } from '@/api/edu'
@@ -446,6 +446,7 @@ function openDialog(row: ScheduleLesson | null) {
     form.endTime = ''
   }
   dialogVisible.value = true
+  nextTick(() => formRef.value?.clearValidate?.())
 }
 
 async function handleSave() {

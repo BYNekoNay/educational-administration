@@ -21,6 +21,8 @@ import com.pzhu.eduadmin.security.LoginUser;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -80,9 +82,24 @@ public class LessonCompletionService {
     @Autowired(required = false)
     private com.pzhu.eduadmin.modules.lead.mapper.TrialBookingMapper trialBookingMapper;
 
+    /** 可选缓存管理器：定时结课仅在有课次实际结课时清缓存，空跑不击穿 60s TTL 缓存。 */
+    @Autowired(required = false)
+    private CacheManager cacheManager;
+
+    private void evictDashboardCachesIfNeeded(int updated) {
+        if (updated <= 0 || cacheManager == null) {
+            return;
+        }
+        for (String name : new String[]{CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}) {
+            Cache cache = cacheManager.getCache(name);
+            if (cache != null) {
+                cache.clear();
+            }
+        }
+    }
+
     /** 每 5 分钟扫描一次已结束仍待上课的课次，自动结课。 */
     @Scheduled(cron = "0 */5 * * * ?", zone = "Asia/Shanghai")
-    @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public void autoCompletePastLessons() {
         LocalDate today = LocalDate.now();
         LocalTime now = LocalTime.now();
@@ -121,6 +138,7 @@ public class LessonCompletionService {
             }
             if (updated > 0) {
                 log.info("定时结课：{} 条已过结束时间的待上课课次自动置为已完成", updated);
+                evictDashboardCachesIfNeeded(updated);
             }
         } catch (Exception e) {
             log.error("定时结课任务执行异常", e);
