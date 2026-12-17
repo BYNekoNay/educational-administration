@@ -42,6 +42,7 @@ export function currentYearMonth(d = new Date()) {
  */
 export function parseDate(value) {
   if (value === null || value === undefined || value === '') return null
+  if (typeof value === 'number') return Number.isFinite(value) ? new Date(value) : null
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value
   const normalized = String(value).trim().replace('T', ' ').replace(/-/g, '/')
   const d = new Date(normalized)

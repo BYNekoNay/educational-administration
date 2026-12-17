@@ -295,9 +295,9 @@ const TODO_FALLBACK_LABELS: Record<string, string> = {
 // 加载失败静默降级隐藏区块（老后端无此接口不阻塞看板）
 const funnel = ref<LeadFunnel | null>(null)
 const funnelVisible = computed(() => !!funnel.value)
-// 后端 /admin/statistics/lead-funnel 仅放行 SUPER_ADMIN / EDU_ADMIN，
+// 后端 /admin/statistics/lead-funnel 允许 SUPER_ADMIN / EDU_ADMIN，只读 ADMIN 通过控制台只读视图放行；
 // FINANCE 请求必然 403。按角色门控请求，避免每次进看板都产生一次静默失败。
-const canSeeFunnel = computed(() => ['SUPER_ADMIN', 'EDU_ADMIN'].includes(authStore.roleCode))
+const canSeeFunnel = computed(() => ['SUPER_ADMIN', 'EDU_ADMIN', 'ADMIN'].includes(authStore.roleCode))
 
 const funnelSourceText = computed(() => {
   const d = funnel.value?.sourceDistribution

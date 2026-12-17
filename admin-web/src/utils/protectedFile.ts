@@ -27,6 +27,10 @@ export async function openProtectedFile(url: string) {
     window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000)
   } catch (error) {
     popup?.close()
+    // HTTP 200 + JSON 错误体已在 try 内转成普通 Error（无 response），保留其真实 message
+    if (!(error as any)?.response && (error as any)?.message) {
+      throw new Error((error as any).message)
+    }
     // HTTP 4xx/5xx 的 response.data 是 Blob（内含 Result JSON），解析出真实 message 再抛
     const message = await extractBlobErrorMessage(error, '文件加载失败')
     throw new Error(message)

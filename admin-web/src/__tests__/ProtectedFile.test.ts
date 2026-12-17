@@ -39,4 +39,18 @@ describe('protected file helper', () => {
     }))
     expect(popup.location.href).toBe('blob:protected')
   })
+
+  it('surfaces backend JSON message when an HTTP 200 blob body is an error result', async () => {
+    const popup = { location: { href: '' }, close: vi.fn() }
+    vi.spyOn(window, 'open').mockReturnValue(popup as any)
+    get.mockResolvedValue({
+      data: {
+        type: 'application/json',
+        text: async () => JSON.stringify({ message: '文件不存在或已被清理' })
+      }
+    })
+
+    await expect(openProtectedFile('/files/missing.pdf')).rejects.toThrow('文件不存在或已被清理')
+    expect(popup.close).toHaveBeenCalled()
+  })
 })

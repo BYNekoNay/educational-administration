@@ -45,14 +45,14 @@ UPDATE schedule_adjust_request r
 JOIN schedule_lesson l ON l.id = r.lesson_id
 SET r.status = 4,
     r.audit_remark = '课次已结束，历史待审申请批量失效（V43）'
-WHERE r.status = 1 AND l.is_deleted = 0 AND (l.status = 2 OR l.lesson_date < CURDATE());
+WHERE r.status = 1 AND r.is_deleted = 0 AND l.is_deleted = 0 AND (l.status = 2 OR l.lesson_date < CURDATE());
 
 -- 5) 关联课次结束/过期的待审请假 → 5 已失效
 UPDATE leave_request lr
 JOIN schedule_lesson l ON l.id = lr.schedule_id
 SET lr.status = 5,
     lr.audit_remark = '课次已结束，历史待审请假批量失效（V43）'
-WHERE lr.status = 1 AND lr.is_deleted = 0 AND (l.status = 2 OR l.lesson_date < CURDATE());
+WHERE lr.status = 1 AND l.is_deleted = 0 AND (l.status = 2 OR l.lesson_date < CURDATE());
 
 -- 6) 无关联课次的过期待审请假 → 5 已失效
 UPDATE leave_request

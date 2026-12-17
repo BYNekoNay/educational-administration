@@ -100,7 +100,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import StudentSwitcher from '@/components/StudentSwitcher.vue'
-import { api, getMyStudents, refreshMyStudents, clearSession } from '@/utils/request'
+import { api, getMyStudents, getCurrentStudentId, refreshMyStudents, clearSession } from '@/utils/request'
 import { todayLocalDate } from '@/utils/date'
 import { formatBadge, shouldShowBadge } from '@/utils/unread-count'
 
@@ -108,6 +108,11 @@ const userInfo = ref(null)
 const isParent = ref(true)
 // 学员列表刷新后递增至 key，强制 StudentSwitcher 重新读取
 const switcherKey = ref(0)
+const sigOfStudents = (list) => list.map(s => `${s.id || s.studentId}`).join(',')
+  + '|' + (getCurrentStudentId() || '')
+// 记录 <StudentSwitcher> 上次渲染时的缓存签名；绑定页/其他 Tab 提前改了缓存时，
+// 回到首页要用它和当前缓存比对，不能只和 onShow 当下的缓存比（那样永远相等）。
+let lastSwitcherSig = sigOfStudents(getMyStudents())
 // 绑定状态：为 0 时展示"去绑定孩子"引导卡
 const studentsCount = ref(getMyStudents().length)
 // 首页未读聚合卡片（与 tabBar 角标同源，复用 unread-count 的 formatBadge 规则）
@@ -185,7 +190,10 @@ const greetingText = computed(() => {
   return '晚上好'
 })
 
-function onStudentChange() {}
+function onStudentChange() {
+  // 家长在首页切换器内主动切换时，缓存已是新值，同步已渲染签名避免下次 onShow 无谓重挂
+  lastSwitcherSig = sigOfStudents(getMyStudents())
+}
 
 function navTo(url) {
   // tabBar 页面必须用 switchTab；navigateTo 打开 tabBar 页会静默失败
@@ -269,13 +277,20 @@ onShow(() => {
 
   const prevStudents = getMyStudents()
   studentsCount.value = prevStudents.length
-  const sigOf = (list) => list.map(s => `${s.id || s.studentId}`).join(',')
-    + '|' + (uni.getStorageSync('currentStudentId') || '')
-  const prevSig = sigOf(prevStudents)
+  // V56：先拿当前缓存与上次渲染签名比对，绑定页/其他 Tab 已改缓存时立即刷新切换器
+  const cachedSig = sigOfStudents(prevStudents)
+  if (cachedSig !== lastSwitcherSig) {
+    switcherKey.value++
+    lastSwitcherSig = cachedSig
+  }
   // V53：不再“已有学员就跳过”，新绑第 2 个孩子返回首页也要刷新列表与切换器 key
   refreshMyStudents().then(list => {
     studentsCount.value = list.length
-    if (sigOf(list) !== prevSig) switcherKey.value++
+    const nextSig = sigOfStudents(list)
+    if (nextSig !== lastSwitcherSig) {
+      switcherKey.value++
+      lastSwitcherSig = nextSig
+    }
   }).catch(() => {
     // 静默重试，不打扰用户
   })
