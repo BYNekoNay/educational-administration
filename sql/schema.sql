@@ -781,7 +781,9 @@ VALUES
   ('reminder.lesson_ahead_min_minutes', '30', 'INT', 'BUSINESS', '上课提醒最近提前分钟数', 1),
   ('refund.self_audit_allowed', '0', 'BOOLEAN', 'FINANCE', '是否允许退费申请人与审核人为同一人（生产保持0，仅单人机构/演示环境放开）', 1),
   ('user.force_disable_teacher', 'false', 'BOOLEAN', 'SECURITY', '是否允许超级管理员跳过交接守卫强制停用在职教师（默认关闭，须先改派课次与班级）', 1),
-  ('contract.version', 'v1.0', 'STRING', 'BUSINESS', '报名合同模板版本号，家长端签署时展示并写入合同记录', 1);
+  ('contract.version', 'v1.0', 'STRING', 'BUSINESS', '报名合同模板版本号，家长端签署时展示并写入合同记录', 1),
+  ('notification.outbound_channel', 'SMS', 'STRING', 'BUSINESS', '通知外发通道：NONE/SMS/WECHAT（未配置真实凭据时以 [模拟] 标注）', 1),
+  ('enrollment.contract_required', 'false', 'BOOLEAN', 'BUSINESS', '开启后未签署报名合同禁止排课与上课', 1);
 
 -- ------------------------------------------------------------
 -- 8. 机构配置（超级管理员维护，单行/少量配置项表）

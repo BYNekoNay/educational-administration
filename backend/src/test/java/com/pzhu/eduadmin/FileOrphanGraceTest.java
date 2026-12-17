@@ -118,12 +118,61 @@ class FileOrphanGraceTest {
     }
 
     @Test
+    @DisplayName("V50：超期未绑定业务的上传登记标软删并进入释放保留期")
+    void expiredUnboundUpload_softDeletedAndGraceKept() throws IOException {
+        Path file = tenDaysOldFile("abandoned_form.png");
+        when(fileStorageService.getUploadRoot()).thenReturn(uploadRoot);
+        FileAsset unbound = new FileAsset();
+        unbound.setId(99L);
+        unbound.setStoredName("abandoned_form.png");
+        unbound.setBizType(null);
+        unbound.setCreateTime(LocalDateTime.now().minusDays(10));
+        unbound.setIsDeleted(0);
+        when(fileAssetMapper.selectList(any()))
+                .thenReturn(List.of(unbound))
+                .thenReturn(List.of());
+        when(fileAssetMapper.update(any(), any(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class)))
+                .thenReturn(1);
+
+        cleaner().cleanOrphanFiles();
+
+        org.mockito.Mockito.verify(fileAssetMapper)
+                .update(any(), any(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class));
+        // 先软删释放配额，磁盘文件按释放后保留期暂留
+        assertThat(Files.exists(file)).isTrue();
+    }
+
+    @Test
+    @DisplayName("仍在宽限期内的未绑定上传不软删、不删除")
+    void unboundWithinGrace_kept() throws IOException {
+        Path file = tenDaysOldFile("fresh_form.png");
+        when(fileStorageService.getUploadRoot()).thenReturn(uploadRoot);
+        FileAsset unbound = new FileAsset();
+        unbound.setId(100L);
+        unbound.setStoredName("fresh_form.png");
+        unbound.setBizType(null);
+        unbound.setCreateTime(LocalDateTime.now().minusDays(2));
+        unbound.setIsDeleted(0);
+        when(fileAssetMapper.selectList(any()))
+                .thenReturn(List.of(unbound))
+                .thenReturn(List.of());
+
+        cleaner().cleanOrphanFiles();
+
+        org.mockito.Mockito.verify(fileAssetMapper, org.mockito.Mockito.never())
+                .update(any(), any(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class));
+        assertThat(Files.exists(file)).isTrue();
+    }
+
+    @Test
     @DisplayName("仍在有效期内的登记文件不动（mtime 再旧也保留）")
     void stillRegistered_kept() throws IOException {
         Path file = tenDaysOldFile("homework_photo.jpg");
         when(fileStorageService.getUploadRoot()).thenReturn(uploadRoot);
         FileAsset active = new FileAsset();
         active.setStoredName("homework_photo.jpg");
+        active.setBizType(com.pzhu.eduadmin.modules.file.service.FileAssetService.BIZ_HOMEWORK);
+        active.setCreateTime(LocalDateTime.now().minusDays(10));
         active.setIsDeleted(0);
         when(fileAssetMapper.selectList(any()))
                 .thenReturn(List.of(active))

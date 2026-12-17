@@ -149,6 +149,19 @@ class LessonCompletionInvalidateTest {
     }
 
     @Test
+    @DisplayName("V50：正常结课（status=2）不取消待补课记录")
+    void invalidate_completedLessonKeepsPendingMakeups() {
+        ScheduleLesson completed = lesson();
+        completed.setStatus(2);
+        when(scheduleAdjustRequestMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(leaveRequestMapper.selectList(any())).thenReturn(Collections.emptyList());
+
+        service().invalidatePendingRequests(completed, "课次已结束");
+
+        verify(makeupLessonMapper, never()).update(any(), any(LambdaUpdateWrapper.class));
+    }
+
+    @Test
     @DisplayName("缺依赖时静默跳过，不影响结课主流程")
     void invalidate_withoutOptionalDeps_isNoop() {
         LessonCompletionService s = new LessonCompletionService(scheduleLessonMapper, operationLogService,

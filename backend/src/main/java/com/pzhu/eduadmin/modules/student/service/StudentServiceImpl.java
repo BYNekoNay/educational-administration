@@ -32,7 +32,6 @@ import com.pzhu.eduadmin.modules.student.mapper.StudentMapper;
 import com.pzhu.eduadmin.modules.user.entity.User;
 import com.pzhu.eduadmin.modules.user.mapper.UserMapper;
 import com.pzhu.eduadmin.security.CurrentUserHolder;
-import com.pzhu.eduadmin.common.CacheNames;
 import com.pzhu.eduadmin.modules.student.dto.ResumeRequest;
 import com.pzhu.eduadmin.modules.student.dto.SuspendRequest;
 import com.pzhu.eduadmin.modules.student.dto.TransferRequest;

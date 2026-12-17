@@ -1,6 +1,7 @@
 package com.pzhu.eduadmin.modules.file.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.pzhu.eduadmin.modules.file.entity.FileAsset;
 import com.pzhu.eduadmin.modules.file.mapper.FileAssetMapper;
 import lombok.RequiredArgsConstructor;
@@ -12,7 +13,11 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -49,16 +54,34 @@ public class FileOrphanCleaner {
             return;
         }
         Set<String> registered;
+        List<FileAsset> expiredUnbound;
         java.util.Map<String, Instant> releasedAt;
+        LocalDateTime expireBefore = LocalDateTime.now().minusDays(GRACE_DAYS);
         try {
-            // INC-111：只把「仍有效的登记行」算作在用。FileAsset 没有配 @TableLogic，
-            // 原先 selectList 会把已释放归属（is_deleted=1）的行也当成注册，
-            // 于是业务对象删除后这些物理文件永远不会被清理，越积越多。
-            registered = fileAssetMapper.selectList(new LambdaQueryWrapper<FileAsset>()
-                            .select(FileAsset::getStoredName)
-                            .and(w -> w.ne(FileAsset::getIsDeleted, 1).or().isNull(FileAsset::getIsDeleted)))
-                    .stream().map(FileAsset::getStoredName).filter(Objects::nonNull)
-                    .collect(Collectors.toSet());
+            // INC-111/V50：只把「仍有效的登记行」算作在用；但上传后未绑定业务
+            // （biz_type IS NULL）的表单暂存文件超过保留期后应视为孤儿并软删，
+            // 否则「上传后关弹窗未提交」的文件会永久占用配额。
+            registered = new HashSet<>();
+            expiredUnbound = new ArrayList<>();
+            List<FileAsset> activeAssets = fileAssetMapper.selectList(new LambdaQueryWrapper<FileAsset>()
+                    .select(FileAsset::getId, FileAsset::getStoredName, FileAsset::getBizType,
+                            FileAsset::getCreateTime, FileAsset::getUpdateTime)
+                    .and(w -> w.ne(FileAsset::getIsDeleted, 1).or().isNull(FileAsset::getIsDeleted)));
+            if (activeAssets != null) {
+                for (FileAsset asset : activeAssets) {
+                    if (asset.getStoredName() == null) {
+                        continue;
+                    }
+                    boolean unbound = asset.getBizType() == null || asset.getBizType().isBlank();
+                    LocalDateTime created = asset.getCreateTime() != null
+                            ? asset.getCreateTime() : asset.getUpdateTime();
+                    if (unbound && created != null && created.isBefore(expireBefore)) {
+                        expiredUnbound.add(asset);
+                    } else {
+                        registered.add(asset.getStoredName());
+                    }
+                }
+            }
             // INC-155：已释放归属的文件需要一个「释放后保留期」，不能只看磁盘 mtime。
             // 上传于 8 天前的合同附件，今天才因退班被 releaseBiz 释放，归属行被置 is_deleted=1，
             // 而 03:30 的清理只看 mtime（已超 7 天）就会当晚把它删掉；随后
@@ -81,6 +104,34 @@ public class FileOrphanCleaner {
             // 查不到登记表就不动手，宁可留着也不能误删在用附件
             log.warn("孤儿文件清理跳过：读取 file_asset 失败 {}", e.getMessage());
             return;
+        }
+        // V50：超期未绑定业务的暂存上传先标软删（释放配额），磁盘文件按释放保留期再清理
+        int softDeleted = 0;
+        for (FileAsset asset : expiredUnbound) {
+            try {
+                LambdaUpdateWrapper<FileAsset> update = new LambdaUpdateWrapper<FileAsset>()
+                        .isNull(FileAsset::getBizType)
+                        .and(w -> w.ne(FileAsset::getIsDeleted, 1).or().isNull(FileAsset::getIsDeleted))
+                        .set(FileAsset::getIsDeleted, 1)
+                        .set(FileAsset::getUpdateTime, LocalDateTime.now());
+                if (asset.getId() != null) {
+                    update.eq(FileAsset::getId, asset.getId());
+                } else if (asset.getStoredName() != null) {
+                    update.eq(FileAsset::getStoredName, asset.getStoredName());
+                } else {
+                    continue;
+                }
+                if (fileAssetMapper.update(null, update) > 0) {
+                    softDeleted++;
+                    if (asset.getStoredName() != null) {
+                        Instant nowInstant = Instant.now();
+                        releasedAt.merge(asset.getStoredName(), nowInstant,
+                                (a, b) -> a.isAfter(b) ? a : b);
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("软删超期未绑定上传登记失败: {} → {}", asset.getStoredName(), e.getMessage());
+            }
         }
         Instant threshold = Instant.now().minus(GRACE_DAYS, ChronoUnit.DAYS);
         int removed = 0;
@@ -110,9 +161,10 @@ public class FileOrphanCleaner {
             log.warn("扫描上传目录失败: {}", e.getMessage());
             return;
         }
-        if (removed > 0 || keptInGrace > 0) {
-            log.info("孤儿文件清理完成：删除 {} 个未登记且超过 {} 天的文件，{} 个因处于释放保留期暂留",
-                    removed, GRACE_DAYS, keptInGrace);
+        if (removed > 0 || keptInGrace > 0 || softDeleted > 0) {
+            log.info("孤儿文件清理完成：删除 {} 个未登记且超过 {} 天的文件，{} 个因处于释放保留期暂留，"
+                            + "{} 条超期未绑定业务的暂存上传已软删",
+                    removed, GRACE_DAYS, keptInGrace, softDeleted);
         }
     }
 }

@@ -293,9 +293,40 @@ class NewFeaturesIntegrationTest extends IntegrationTestSupport {
         attendance.setCheckTime(LocalDateTime.now());
         attendanceMapper.insert(attendance);
 
-        // 可评价列表能查到该课次
+        // V50：缺勤/未点名的已结课课次不能出现在可评价列表（与 create 考勤守卫同口径）
+        ScheduleLesson absentLesson = new ScheduleLesson();
+        absentLesson.setClassId(group.getId());
+        absentLesson.setTeacherId(teacherId);
+        absentLesson.setClassroomId(1L);
+        absentLesson.setLessonDate(LocalDate.now().minusDays(2));
+        absentLesson.setStartTime(LocalTime.of(10, 0));
+        absentLesson.setEndTime(LocalTime.of(11, 0));
+        absentLesson.setStatus(2);
+        scheduleLessonMapper.insert(absentLesson);
+        Attendance absentAttendance = new Attendance();
+        absentAttendance.setLessonId(absentLesson.getId());
+        absentAttendance.setStudentId(studentId);
+        absentAttendance.setStatus(3);
+        absentAttendance.setDeductLessons(java.math.BigDecimal.ZERO);
+        absentAttendance.setRequiredLessons(java.math.BigDecimal.ONE);
+        absentAttendance.setArrearLessons(java.math.BigDecimal.ZERO);
+        attendanceMapper.insert(absentAttendance);
+
+        ScheduleLesson uncheckedLesson = new ScheduleLesson();
+        uncheckedLesson.setClassId(group.getId());
+        uncheckedLesson.setTeacherId(teacherId);
+        uncheckedLesson.setClassroomId(1L);
+        uncheckedLesson.setLessonDate(LocalDate.now().minusDays(3));
+        uncheckedLesson.setStartTime(LocalTime.of(10, 0));
+        uncheckedLesson.setEndTime(LocalTime.of(11, 0));
+        uncheckedLesson.setStatus(2);
+        scheduleLessonMapper.insert(uncheckedLesson);
+
+        // 可评价列表只返回实际到课（到课/迟到）的课次
         List<EvaluableLessonVO> evaluable = evaluationService.evaluableLessons(parentUserId, studentId);
         assertThat(evaluable).anyMatch(v -> v.getLessonId().equals(lesson.getId()));
+        assertThat(evaluable).noneMatch(v -> v.getLessonId().equals(absentLesson.getId()));
+        assertThat(evaluable).noneMatch(v -> v.getLessonId().equals(uncheckedLesson.getId()));
 
         EvaluationCreateRequest request = new EvaluationCreateRequest();
         request.setEvaluationType(1);

@@ -248,6 +248,21 @@ class FileAssetServiceTest {
     }
 
     @Test
+    @DisplayName("V50：解绑软删时同步刷新 update_time，保证释放保留期计算正确")
+    void unbind_SetsIsDeletedAndUpdateTime() {
+        FileAsset bound = asset(PARENT_ID, FileAssetService.BIZ_HOMEWORK, 100L);
+        when(fileAssetMapper.selectOne(any())).thenReturn(bound);
+
+        service.unbind("/api/files/0123456789abcdef0123456789abcdef.png",
+                FileAssetService.BIZ_HOMEWORK, 100L);
+
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<FileAsset>> cap =
+                org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper.class);
+        verify(fileAssetMapper).update(any(), cap.capture());
+        assertThat(cap.getValue().getSqlSet()).contains("is_deleted").contains("update_time");
+    }
+
+    @Test
     @DisplayName("绑定回填：已有业务归属时不覆盖")
     void bind_DoesNotOverrideExistingBiz() {
         when(fileAssetMapper.selectOne(any()))

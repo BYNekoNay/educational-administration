@@ -384,7 +384,7 @@ public class FinanceServiceImpl implements FinanceService {
         lessonFlowMapper.insert(flow);
 
         // P1 欠费核销：本次缴费到账后，优先核销该学员该课程的历史欠费课时（先欠先销）
-        settleArrears(record, account);
+        settleArrears(record, account, false);
 
         if (enrollment.getClassId() != null) {
             ClassGroup classGroup = classGroupMapper.selectByIdForUpdate(enrollment.getClassId());
@@ -506,7 +506,8 @@ public class FinanceServiceImpl implements FinanceService {
         BigDecimal lessonCount = record.getLessonCount() != null ? record.getLessonCount() : BigDecimal.ZERO;
         BigDecimal before = account.getRemainingLessons() != null ? account.getRemainingLessons() : BigDecimal.ZERO;
         // V43：若该笔缴费此前自动核销过欠费，作废时需同步回冲欠费核销（恢复欠费、回退已核销课时）
-        BigDecimal settledByThisPayment = sumArrearsSettledByPayment(id);
+        BigDecimal settledByThisPayment = sumArrearsSettledByPayment(
+                id, record.getStudentId(), account.getId());
         BigDecimal netLessonDelta = lessonCount.subtract(settledByThisPayment);
         if (netLessonDelta.compareTo(BigDecimal.ZERO) < 0) netLessonDelta = BigDecimal.ZERO;
         if (before.compareTo(netLessonDelta) < 0) {
@@ -768,7 +769,7 @@ public class FinanceServiceImpl implements FinanceService {
      * 同步累加 attendance.deduct_lessons（表示该次课最终已扣足），并写 source_type=6
      * （欠费核销）的课时流水作为结算凭据。账龄报表只统计 arrear_lessons&gt;0，因此核销后自动出账。</p>
      */
-    private void settleArrears(PaymentRecord record, LessonAccount account) {
+    private void settleArrears(PaymentRecord record, LessonAccount account, boolean manualAdjust) {
         if (attendanceMapper == null || scheduleLessonMapper == null || account == null) {
             return;
         }
@@ -837,7 +838,8 @@ public class FinanceServiceImpl implements FinanceService {
         flow.setChangeType(2);
         flow.setBeforeBalance(creditedRemaining);
         flow.setAfterBalance(available);
-        flow.setRemark("缴费自动核销历史欠费 " + totalSettled.stripTrailingZeros().toPlainString() + " 课时");
+        flow.setRemark((manualAdjust ? "人工调整加课自动核销历史欠费 " : "缴费自动核销历史欠费 ")
+                + totalSettled.stripTrailingZeros().toPlainString() + " 课时");
         lessonFlowMapper.insert(flow);
 
         account.setRemainingLessons(available);
@@ -846,7 +848,7 @@ public class FinanceServiceImpl implements FinanceService {
             operationLogService.log("财务管理", "欠费自动核销（学员="
                     + nameResolver.getStudentName(record.getStudentId())
                     + "，核销=" + totalSettled.stripTrailingZeros().toPlainString()
-                    + "，缴费id=" + record.getId() + "）");
+                    + "，" + (manualAdjust ? "人工调整流水id=" : "缴费id=") + record.getId() + "）");
         } catch (Exception e) {
             log.warn("欠费核销日志写入失败", e);
         }
@@ -1776,15 +1778,23 @@ public class FinanceServiceImpl implements FinanceService {
         revokePromotionRedemption(paymentId, reason, lessonsUntouched);
     }
 
-    /** V43：统计某笔缴费已自动核销的欠费课时（source_type=6 的负向流水）。 */
-    private BigDecimal sumArrearsSettledByPayment(Long paymentId) {
+    /**
+     * V43/V50：统计某笔缴费已自动核销的欠费课时（source_type=6 的负向流水）。
+     * 必须按学员 + 账户过滤，并排除人工加课触发的核销流水（source_id 记的是调课流水 id，
+     * 可能与另一笔 payment_record.id 撞号），避免作废收款时把别人的/其他业务的核销算进来。
+     */
+    private BigDecimal sumArrearsSettledByPayment(Long paymentId, Long studentId, Long accountId) {
         if (paymentId == null || lessonFlowMapper == null) {
             return BigDecimal.ZERO;
         }
         try {
             List<LessonFlow> flows = lessonFlowMapper.selectList(new LambdaQueryWrapper<LessonFlow>()
                     .eq(LessonFlow::getSourceType, 6)
-                    .eq(LessonFlow::getSourceId, paymentId));
+                    .eq(LessonFlow::getSourceId, paymentId)
+                    .eq(studentId != null, LessonFlow::getStudentId, studentId)
+                    .eq(accountId != null, LessonFlow::getAccountId, accountId)
+                    .and(w -> w.isNull(LessonFlow::getRemark)
+                            .or().notLike(LessonFlow::getRemark, "人工调整加课自动核销%")));
             if (flows == null) {
                 return BigDecimal.ZERO;
             }
@@ -2126,7 +2136,7 @@ public class FinanceServiceImpl implements FinanceService {
             pseudo.setId(flow.getId());
             pseudo.setStudentId(account.getStudentId());
             pseudo.setCourseId(account.getCourseId());
-            settleArrears(pseudo, account);
+            settleArrears(pseudo, account, true);
             after = account.getRemainingLessons();
             flow.setAfterBalance(after);
         }

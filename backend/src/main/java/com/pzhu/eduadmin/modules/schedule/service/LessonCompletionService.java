@@ -192,9 +192,9 @@ public class LessonCompletionService {
                 }
             }
         }
-        // INC-150：挂在该课次上的待补课记录同样失去意义——补课指向一个已取消/已结束的课次，
-        // 教务点「补课完成」时会扣课时、写考勤，学员却没在这节课出现过。
-        if (makeupLessonMapper != null) {
+        // INC-150：挂在该课次上的待补课记录在课次失效时取消；但正常结课（status=2）后
+        // 目标课次仍是补课完成的合法落点（MakeupServiceImpl 允许 status=1/2），不能连带取消。
+        if (makeupLessonMapper != null && !Integer.valueOf(2).equals(lesson.getStatus())) {
             try {
                 int cancelled = makeupLessonMapper.update(null,
                         new LambdaUpdateWrapper<com.pzhu.eduadmin.modules.student.entity.MakeupLesson>()

@@ -91,6 +91,16 @@ public class LessonEvaluationService {
         if (lessons.isEmpty()) {
             return List.of();
         }
+        // 与 create() 的考勤守卫保持同口径：仅实际到课（到课/迟到）的学员可评价。
+        Set<Long> attendedLessonIds = null;
+        if (attendanceMapper != null) {
+            attendedLessonIds = attendanceMapper.selectList(new LambdaQueryWrapper<Attendance>()
+                            .eq(Attendance::getStudentId, studentId)
+                            .in(Attendance::getLessonId, lessons.stream().map(ScheduleLesson::getId).toList())
+                            .in(Attendance::getStatus, 1, 2))
+                    .stream().map(Attendance::getLessonId).filter(Objects::nonNull).collect(Collectors.toSet());
+        }
+        final Set<Long> attended = attendedLessonIds;
         Set<Long> evaluatedLessonIds = evaluationMapper.selectList(
                         new LambdaQueryWrapper<LessonEvaluation>()
                                 .eq(LessonEvaluation::getParentUserId, parentUserId)
@@ -118,6 +128,7 @@ public class LessonEvaluationService {
                         u -> u.getRealName() != null ? u.getRealName() : u.getUsername(), (a, b) -> a));
 
         return lessons.stream()
+                .filter(l -> attended == null || attended.contains(l.getId()))
                 .filter(l -> !evaluatedLessonIds.contains(l.getId()))
                 .map(l -> {
                     ClassGroup group = classes.get(l.getClassId());

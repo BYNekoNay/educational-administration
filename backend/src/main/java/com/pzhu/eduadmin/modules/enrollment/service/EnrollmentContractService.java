@@ -161,6 +161,8 @@ public class EnrollmentContractService {
             throw new BusinessException(409, "已签署/已归档的合同不可删除，如需作废请改为「已终止」");
         }
         contractMapper.deleteById(contractId);
+        // 删除待签合同后同步释放其上传附件归属，避免文件永久占用上传配额与磁盘
+        fileAssetService.releaseBiz(FileAssetService.BIZ_ENROLLMENT_CONTRACT, contractId);
     }
 
     /**

@@ -94,6 +94,60 @@ class ReversalActionsIntegrationTest extends IntegrationTestSupport {
     }
 
     @Test
+    @DisplayName("V50：作废收费只认本学员本账户的真实缴费核销，不受撞号与调课核销干扰")
+    void voidPaymentIgnoresCollidingOtherStudentAndManualAdjustSettlementFlows() {
+        Long studentA = givenStudent("撞号学员A");
+        Course courseA = givenCourse("钢琴A", 24, "2400");
+        ClassGroup groupA = givenClassGroup(courseA.getId(), 10);
+        PaymentRecord paymentA = givenPaidEnrollment(studentA, courseA, groupA, 10, "1000");
+
+        Long studentB = givenStudent("撞号学员B");
+        Course courseB = givenCourse("钢琴B", 24, "2400");
+        ClassGroup groupB = givenClassGroup(courseB.getId(), 10);
+        PaymentRecord paymentB = givenPaidEnrollment(studentB, courseB, groupB, 10, "1000");
+
+        LessonAccount accountA = accountOf(studentA, courseA.getId());
+        LessonAccount accountB = accountOf(studentB, courseB.getId());
+
+        // 其他学员 A 的核销流水 source_id 撞上 paymentB.id
+        LessonFlow foreign = new LessonFlow();
+        foreign.setAccountId(accountA.getId());
+        foreign.setStudentId(studentA);
+        foreign.setSourceType(6);
+        foreign.setSourceId(paymentB.getId());
+        foreign.setChangeAmount(new BigDecimal("-3"));
+        foreign.setChangeType(2);
+        foreign.setBeforeBalance(new BigDecimal("10"));
+        foreign.setAfterBalance(new BigDecimal("7"));
+        foreign.setRemark("缴费自动核销历史欠费 3 课时");
+        lessonFlowMapper.insert(foreign);
+
+        // 同账户但属于人工调课加课触发的核销（source_id 记的是调课流水 id，同样撞号）
+        LessonFlow manual = new LessonFlow();
+        manual.setAccountId(accountB.getId());
+        manual.setStudentId(studentB);
+        manual.setSourceType(6);
+        manual.setSourceId(paymentB.getId());
+        manual.setChangeAmount(new BigDecimal("-2"));
+        manual.setChangeType(2);
+        manual.setBeforeBalance(new BigDecimal("10"));
+        manual.setAfterBalance(new BigDecimal("8"));
+        manual.setRemark("人工调整加课自动核销历史欠费 2 课时");
+        lessonFlowMapper.insert(manual);
+
+        loginAs("FINANCE");
+        financeService.voidPayment(paymentB.getId(), AUDITOR_ID, "撞号核销验证");
+
+        assertThat(accountOf(studentB, courseB.getId()).getRemainingLessons())
+                .isEqualByComparingTo("0");
+        assertThat(flowsOf(accountB.getId()))
+                .noneMatch(f -> f.getRemark() != null && f.getRemark().contains("回冲欠费核销"));
+        // 学员 A 的账户不受影响
+        assertThat(accountOf(studentA, courseA.getId()).getRemainingLessons())
+                .isEqualByComparingTo("10");
+    }
+
+    @Test
     @DisplayName("A1 存在有效退费时拒绝作废")
     void voidPaymentRejectedWhenActiveRefundExists() {
         Long studentId = givenStudent("退费中学员");
