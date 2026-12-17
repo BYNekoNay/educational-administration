@@ -237,10 +237,10 @@
             <el-table-column label="操作" width="220" fixed="right" align="center">
               <template #default="{ row }">
                 <div style="display: flex; gap: 4px; white-space: nowrap; align-items: center; justify-content: center">
-                  <el-button v-if="row.status === 1 && canSalary" size="small" type="success" link @click="handleConfirm(row.id)">确认</el-button>
-                  <el-button v-if="(row.status === 1 || row.status === 2) && canSalary" size="small" type="warning" link @click="handleVoid(row.id)">作废</el-button>
-                  <el-button v-if="(row.status === 2 || row.status === 3) && canSalary" size="small" type="primary" link @click="showAdjust(row.id)">调整</el-button>
-                  <el-button v-if="row.status === 2 && canSalary" size="small" type="success" link @click="handlePay(row.id)">发放</el-button>
+                  <el-button v-if="row.status === 1 && canSalary" size="small" type="success" link :loading="operatingId === row.id" :disabled="operatingId !== null" @click="handleConfirm(row.id)">确认</el-button>
+                  <el-button v-if="(row.status === 1 || row.status === 2) && canSalary" size="small" type="warning" link :loading="operatingId === row.id" :disabled="operatingId !== null" @click="handleVoid(row.id)">作废</el-button>
+                  <el-button v-if="(row.status === 2 || row.status === 3) && canSalary" size="small" type="primary" link :disabled="operatingId !== null" @click="showAdjust(row.id)">调整</el-button>
+                  <el-button v-if="row.status === 2 && canSalary" size="small" type="success" link :loading="operatingId === row.id" :disabled="operatingId !== null" @click="handlePay(row.id)">发放</el-button>
                   <span v-if="row.status === 3" class="muted-tip">已发放 · 终态</span>
                   <span v-if="row.status === 4" class="muted-tip">已撤销</span>
                 </div>
@@ -644,32 +644,41 @@ function goSupplement(row: { lessonId: number }) {
   router.push({ path: '/edu/attendances', query: { lessonId: String(row.lessonId) } })
 }
 
+// 行级防重锁：确认/作废/发放都是状态机写操作，双击会发重复请求
+const operatingId = ref<number | null>(null)
+
 async function handleConfirm(id: number) {
+  if (operatingId.value !== null) return
+  operatingId.value = id
   try {
     await salaryApi.confirm(id)
     ElMessage.success('薪资已确认'); loadSalaries()
-  } catch (e) { showError(e, '确认失败') }
+  } catch (e) { showError(e, '确认失败') } finally { operatingId.value = null }
 }
 async function handleVoid(id: number) {
+  if (operatingId.value !== null) return
+  operatingId.value = id
   try {
     await ElMessageBox.confirm('确认作废该薪资单吗？作废后该月可重新核算。', '作废确认',
       { confirmButtonText: '确认作废', cancelButtonText: '取消', type: 'warning' })
-  } catch { return /* canceled */ }
+  } catch { operatingId.value = null; return /* canceled */ }
   try {
     await salaryApi.void(id)
     ElMessage.success('已作废，可重新核算'); loadSalaries()
-  } catch (e) { showError(e, '作废失败') }
+  } catch (e) { showError(e, '作废失败') } finally { operatingId.value = null }
 }
 
 async function handlePay(id: number) {
+  if (operatingId.value !== null) return
+  operatingId.value = id
   try {
     await ElMessageBox.confirm('确认将该薪资单标记为"已发放"吗？操作不可撤回。', '发放确认',
       { confirmButtonText: '确认发放', cancelButtonText: '取消', type: 'success' })
-  } catch { return /* canceled */ }
+  } catch { operatingId.value = null; return /* canceled */ }
   try {
     await salaryApi.pay(id)
     ElMessage.success('薪资已发放，记入终态'); loadSalaries()
-  } catch (e) { showError(e, '发放失败') }
+  } catch (e) { showError(e, '发放失败') } finally { operatingId.value = null }
 }
 
 // ---- 勾选批量确认 / 批量发放 ----

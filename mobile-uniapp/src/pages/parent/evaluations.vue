@@ -124,11 +124,15 @@ function switchTab(idx) {
   else loadMine()
 }
 
+// 请求序号：快速连切孩子时，慢响应不得覆盖当前孩子的数据
+let loadSeq = 0
+
 async function loadAll() {
   if (!studentId.value) {
     uni.showToast({ title: '未找到学员', icon: 'none' })
     return
   }
+  loadSeq += 1
   loading.value = true
   try {
     await Promise.all([loadPending(), loadOptions(), loadMine()])
@@ -138,27 +142,36 @@ async function loadAll() {
 }
 
 async function loadPending() {
-  if (!studentId.value) return
+  const sid = studentId.value
+  if (!sid) return
+  const seq = loadSeq
   try {
-    const res = await api({ url: `/api/parent/evaluations/evaluable-lessons?studentId=${studentId.value}` })
+    const res = await api({ url: `/api/parent/evaluations/evaluable-lessons?studentId=${sid}` })
+    if (seq !== loadSeq || sid !== studentId.value) return
     pending.value = res.data || []
-  } catch { pending.value = [] }
+  } catch { if (seq === loadSeq && sid === studentId.value) pending.value = [] }
 }
 
 async function loadOptions() {
-  if (!studentId.value) return
+  const sid = studentId.value
+  if (!sid) return
+  const seq = loadSeq
   try {
-    const res = await api({ url: `/api/parent/evaluations/course-options?studentId=${studentId.value}` })
+    const res = await api({ url: `/api/parent/evaluations/course-options?studentId=${sid}` })
+    if (seq !== loadSeq || sid !== studentId.value) return
     options.value = res.data || []
-  } catch { options.value = [] }
+  } catch { if (seq === loadSeq && sid === studentId.value) options.value = [] }
 }
 
 async function loadMine() {
-  if (!studentId.value) return
+  const sid = studentId.value
+  if (!sid) return
+  const seq = loadSeq
   try {
-    const res = await api({ url: `/api/parent/evaluations?studentId=${studentId.value}` })
+    const res = await api({ url: `/api/parent/evaluations?studentId=${sid}` })
+    if (seq !== loadSeq || sid !== studentId.value) return
     mine.value = res.data || []
-  } catch { mine.value = [] }
+  } catch { if (seq === loadSeq && sid === studentId.value) mine.value = [] }
 }
 
 function openEval(target) {

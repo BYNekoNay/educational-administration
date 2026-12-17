@@ -13,7 +13,7 @@
 --                Get-Content sql\data.sql | mysql -uroot -p123456 -D edu_admin
 --   Bash:        mysql -uroot -p123456 < sql/reset.sql && mysql -uroot -p123456 -D edu_admin < sql/schema.sql && mysql -uroot -p123456 -D edu_admin < sql/data.sql
 --
--- 数据规模：22用户 12课程 12班级 12学员 15报名 232排课(含period时段) 24考勤 10时段
+-- 数据规模：23用户 12课程 12班级 12学员 15报名 232排课(含period时段) 24考勤 10时段
 -- 版本：v2.0
 -- ============================================================
 

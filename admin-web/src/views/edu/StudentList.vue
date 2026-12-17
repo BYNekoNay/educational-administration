@@ -442,6 +442,8 @@ async function handleDelete(row: Student) {
   try {
     await studentApi.delete(row.id!)
     ElMessage.success('已删除')
+    // 删掉末页最后一条时回退一页，否则会停在空白的末页
+    if (tableData.value.length === 1 && pageNum.value > 1) pageNum.value -= 1
     loadData()
   } catch (e) { showError(e, '删除失败') }
 }

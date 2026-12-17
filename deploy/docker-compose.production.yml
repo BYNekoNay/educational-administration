@@ -39,9 +39,12 @@ services:
     volumes:
       - mysql-data:/var/lib/mysql
       # SEC-02: only schema.sql is imported on first boot. sql/data.sql is a demo
-      # dataset whose 22 accounts share the weak password "123456"; never import
+      # dataset whose 23 accounts share the weak password "123456"; never import
       # it into production. See deploy/.env.example for the operator note.
-      - ${SCHEMA_SQL_PATH:-./schema.sql}:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      # 默认 ../sql/schema.sql 面向手工在 deploy/ 目录首次启动（cd deploy && docker compose up）；
+      # 若默认值写成 ./schema.sql，Docker 会把不存在的文件自动建成空目录，首次启动直接跳过建表。
+      # CI 会把 schema.sql 复制到 compose 同级目录，并通过 .env 显式传 SCHEMA_SQL_PATH=./schema.sql。
+      - ${SCHEMA_SQL_PATH:-../sql/schema.sql}:/docker-entrypoint-initdb.d/01-schema.sql:ro
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}"]
       interval: 10s

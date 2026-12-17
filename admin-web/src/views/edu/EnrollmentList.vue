@@ -163,7 +163,7 @@
         <el-table-column label="操作" width="330">
           <template #default="{ row }">
             <el-button size="small" link type="primary" @click="viewContract(row)">查看</el-button>
-            <el-button v-if="row.signedPdfUrl" size="small" link type="success" @click="openContractPdf(row.signedPdfUrl)">归档PDF</el-button>
+            <el-button v-if="row.signedPdfUrl" size="small" link type="success" data-readonly-allow @click="openContractPdf(row.signedPdfUrl)">归档PDF</el-button>
             <el-button v-if="row.status === 1" size="small" link type="success" @click="setContractStatus(row, 2)">标记签署</el-button>
             <el-button v-if="row.status === 2" size="small" link type="warning" @click="archiveContract(row)">归档</el-button>
             <el-button v-if="row.status === 2" size="small" link type="danger" @click="terminateContract(row)">终止</el-button>

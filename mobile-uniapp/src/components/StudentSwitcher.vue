@@ -58,8 +58,17 @@ function isCurrent(s) {
 }
 
 function refresh() {
+  const prevId = currentId.value
   students.value = getMyStudents()
-  currentId.value = getCurrentStudentId()
+  const nextId = getCurrentStudentId()
+  currentId.value = nextId
+  // 缓存里的当前学员被其它页面改过（如从本页跳到别页切了孩子再返回）：
+  // 顶部显示必须与页面本地 studentId 同步，否则会出现「标题是孩子 B、内容还是孩子 A」。
+  // 首次挂载（prevId 为空）不 emit，页面自身会从缓存初始化 studentId，避免重复加载。
+  if (prevId !== '' && prevId != null && nextId !== '' && nextId != null && !sameId(prevId, nextId)) {
+    const next = students.value.find(s => sameId(studentIdOf(s), nextId))
+    emit('change', nextId, next)
+  }
 }
 
 refresh()

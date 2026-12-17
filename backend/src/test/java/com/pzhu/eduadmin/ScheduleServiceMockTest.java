@@ -1,6 +1,7 @@
 package com.pzhu.eduadmin;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
@@ -522,6 +523,34 @@ class ScheduleServiceMockTest {
 
         assertThat(scheduleService.deleteClassroom(1L)).isTrue();
         verify(operationLogService).log(anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("删除教室仅拦待上课课次（status=2 已完成不拦）")
+    void deleteClassroom_CompletedLessonsDoNotBlock() {
+        when(classroomMapper.deleteById(2L)).thenReturn(1);
+
+        assertThat(scheduleService.deleteClassroom(2L)).isTrue();
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Wrapper<ScheduleLesson>> captor = ArgumentCaptor.forClass(Wrapper.class);
+        verify(scheduleLessonMapper).selectCount(captor.capture());
+        // 回归口径（v57 引入）：必须是 status = 1 单值条件。写成 IN (1,2) 会把「已完成」也算作未结课，
+        // 任何上过一节历史课的教室都会永久无法删除。
+        String segment = captor.getValue().getSqlSegment();
+        assertThat(segment).contains("status");
+        assertThat(segment).doesNotContain("IN (");
+    }
+
+    @Test
+    @DisplayName("删除教室拦截待上课课次")
+    void deleteClassroom_PendingLessonBlocks() {
+        when(scheduleLessonMapper.selectCount(any())).thenReturn(1L);
+
+        assertThatThrownBy(() -> scheduleService.deleteClassroom(3L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("待上课");
+        verify(classroomMapper, never()).deleteById(anyLong());
     }
 
     @Test

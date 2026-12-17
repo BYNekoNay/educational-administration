@@ -166,6 +166,8 @@ function closeRevoke() {
 }
 
 async function submitRevoke() {
+  // 入口防重：按钮 :disabled 要等下一帧才生效，快速双击仍会进两次
+  if (revokeSubmitting.value) return
   const target = revokeTarget.value
   if (!target) return
   if (!revokeReason.value.trim()) {
@@ -211,19 +213,25 @@ function resetFilters() {
   resetPage()
 }
 
+// 请求序号：onShow 与筛选变更可能并发触发整页拉取，慢响应不得覆盖较新的结果
+let fetchSeq = 0
+
 async function fetchRequests() {
+  const seq = ++fetchSeq
   loading.value = true
   try {
-    allRequests.value = await fetchAllPages(async ({ pageNum, pageSize }) => {
+    const rows = await fetchAllPages(async ({ pageNum, pageSize }) => {
       const res = await api({ url: `/api/teacher/leave-requests?pageNum=${pageNum}&pageSize=${pageSize}` })
       return res.data || { records: [], total: 0 }
     })
+    if (seq !== fetchSeq) return
+    allRequests.value = rows
     resetPage()
   } catch (e) {
     // 业务/HTTP 错误 api() 已弹 toast（_handled），此处仅兜底未处理异常
     if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '加载失败'), icon: 'none' })
   } finally {
-    loading.value = false
+    if (seq === fetchSeq) loading.value = false
   }
 }
 
@@ -245,6 +253,7 @@ function closeReject() {
 }
 
 async function submitReject() {
+  if (rejectSubmitting.value) return
   const target = rejectTarget.value
   if (!target) return
   if (!rejectRemark.value.trim()) {
@@ -274,6 +283,7 @@ async function submitReject() {
 }
 
 async function handleAudit(item, status) {
+  if (auditingId.value) return
   if (!canAudit(item.status)) return
   auditingId.value = item.id
   try {

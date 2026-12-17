@@ -47,7 +47,7 @@
           </el-table-column>
           <el-table-column label="操作" width="160" fixed="right">
             <template #default="{ row }">
-              <el-button size="small" type="primary" @click="openSubmissions(row)">提交明细</el-button>
+              <el-button size="small" type="primary" data-readonly-allow @click="openSubmissions(row)">提交明细</el-button>
               <el-button v-if="canBatch" size="small" @click="openEditHomework(row)">编辑</el-button>
             </template>
           </el-table-column>

@@ -255,7 +255,7 @@
       </el-form>
       <template #footer>
         <el-button @click="rejectDialogVisible = false">取消</el-button>
-        <el-button type="danger" @click="handleReject">确认拒绝</el-button>
+        <el-button type="danger" :loading="rejecting" :disabled="rejecting" @click="handleReject">确认拒绝</el-button>
       </template>
     </el-dialog>
   </div>
@@ -464,6 +464,8 @@ const leaveTotal = ref(0)
 const rejectDialogVisible = ref(false)
 const rejectRemark = ref('')
 const rejectingRow = ref<LeaveRequest | null>(null)
+// 拒绝弹窗防连点锁：审核是状态机写操作，双击会发重复请求
+const rejecting = ref(false)
 
 function leaveStatusType(s: number) {
   return s === 1 ? 'warning' : s === 2 ? 'success' : (s === 4 || s === 5) ? 'info' : 'danger'
@@ -499,19 +501,21 @@ async function handleApprove(row: LeaveRequest) {
 }
 
 function showRejectDialog(row: LeaveRequest) {
+  if (rejecting.value) return
   rejectingRow.value = row
   rejectRemark.value = ''
   rejectDialogVisible.value = true
 }
 
 async function handleReject() {
-  if (!rejectingRow.value) return
+  if (!rejectingRow.value || rejecting.value) return
+  rejecting.value = true
   try {
     await leaveRequestApi.audit(rejectingRow.value.id!, { status: 3, remark: rejectRemark.value })
     ElMessage.success('已拒绝')
     rejectDialogVisible.value = false
     loadLeaveData()
-  } catch (e) { showError(e, '审核失败') }
+  } catch (e) { showError(e, '审核失败') } finally { rejecting.value = false }
 }
 
 /** 撤销请假审批：二次确认 + 必填原因；成功后考勤回到未录、课时扣回 */

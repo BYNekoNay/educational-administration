@@ -91,12 +91,13 @@ public class ClassroomServiceImpl implements ClassroomService {
 
     @Override
     public boolean deleteClassroom(Long id) {
-        // 检查该教室是否有未结课课次（含历史未结课，防止删除后考勤/课次悬空）
+        // 检查该教室是否有未结课课次（status=2 是「已完成」，历史已结课课次不阻塞删除；
+        // 仅待上课(1)才算未结课，口径与教师交接守卫 TeacherAdminServiceImpl.assertHandoverClean 对齐）
         long unfinishedLessons = scheduleLessonMapper.selectCount(new LambdaQueryWrapper<ScheduleLesson>()
                 .eq(ScheduleLesson::getClassroomId, id)
-                .in(ScheduleLesson::getStatus, 1, 2));
+                .eq(ScheduleLesson::getStatus, 1));
         if (unfinishedLessons > 0) {
-            throw new BusinessException(409, "该教室仍有未结课或待上课课次，无法删除");
+            throw new BusinessException(409, "该教室仍有待上课课次，无法删除");
         }
         // V56：排课模板固定节次引用教室时同样拦截，否则模板生成课次会落到已删除教室
         if (scheduleTemplateItemMapper != null

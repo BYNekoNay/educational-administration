@@ -207,6 +207,8 @@ function onStudentChange(id) {
   typeFilter.value = -1
   yearFilter.value = ''
   loaded.value = false
+  // 清空旧列表：resetReports 失败时不残留上一个孩子的报告
+  reports.value = []
   loadData()
 }
 

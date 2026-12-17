@@ -89,6 +89,11 @@ const verifyError = ref('')
 
 function onStudentChange(id) {
   studentId.value = id
+  // 切换孩子先清空旧报名列表与核验结果：请求失败时不能把上一个孩子的证书挂在新孩子名下
+  signups.value = []
+  verifyNo.value = ''
+  verifyResult.value = null
+  verifyError.value = ''
   loadData()
 }
 

@@ -356,6 +356,8 @@ function onPeriodChange(e) {
 }
 
 async function submitRequest() {
+  // 入口防重：按钮 :disabled 要等下一帧才生效，快速双击仍会进两次
+  if (submitting.value) return
   const f = form.value
   if (!f.lessonId) return uni.showToast({ title: '请选择课次', icon: 'none' })
   if (!f.reason.trim()) return uni.showToast({ title: '请输入申请原因', icon: 'none' })

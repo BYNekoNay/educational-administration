@@ -193,6 +193,10 @@ public class LearningController {
             throw new BusinessException(400, "该课次未关联班级，无法校验学员归属，不能创建学情记录");
         }
         for (LearningRecord r : records) {
+            // 列表里混入 null 元素会让后续 r.getStudentId() 直接 NPE（500），先显式拒绝
+            if (r == null) {
+                throw new BusinessException(400, "学情记录列表中存在空元素");
+            }
             if (r.getStudentId() == null) {
                 throw new BusinessException(400, "学情记录中学员ID不能为空");
             }

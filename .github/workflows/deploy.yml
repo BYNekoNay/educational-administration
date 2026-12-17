@@ -266,6 +266,10 @@ jobs:
           APP_ORIGIN=$DEPLOY_ORIGIN
           BACKEND_IMAGE=$BACKEND_IMAGE:$IMAGE_TAG
           WEB_IMAGE=$WEB_IMAGE:$IMAGE_TAG
+          # 上一步已把 sql/schema.sql 复制到 $DEPLOY_PATH（与 docker-compose.yml 同级），
+          # 而 compose 默认值指向 ../sql/schema.sql（面向手工在 deploy/ 启动），这里必须显式覆盖，
+          # 否则首次启动会挂载到不存在的文件并跳过建表。
+          SCHEMA_SQL_PATH=./schema.sql
           EOF
           printf '%s' "$ACR_PASSWORD" | ssh "$DEPLOY_USER@$DEPLOY_HOST" "docker login '$ACR_REGISTRY' -u '$ACR_USERNAME' --password-stdin"
       - name: Deploy containers (non-production only)

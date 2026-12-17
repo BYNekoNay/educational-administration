@@ -27,6 +27,11 @@ export async function openProtectedFile(url: string) {
     window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000)
   } catch (error) {
     popup?.close()
+    // 401（Token 过期/被踢）：走统一登出，避免用户停留在已失效会话里反复报「文件加载失败」
+    if ((error as any)?.response?.status === 401) {
+      const { handleUnauthorized } = await import('@/api/request')
+      handleUnauthorized()
+    }
     // HTTP 200 + JSON 错误体已在 try 内转成普通 Error（无 response），保留其真实 message
     if (!(error as any)?.response && (error as any)?.message) {
       throw new Error((error as any).message)

@@ -55,7 +55,7 @@
         :total="total"
         layout="total, sizes, prev, pager, next"
         @current-change="loadLogs"
-        @size-change="loadLogs"
+        @size-change="handleSizeChange"
         background
         size="small"
       />
@@ -121,6 +121,12 @@ async function loadOperators() {
     // 下拉数据源失败不阻塞日志列表本身
     operatorUsers.value = []
   }
+}
+
+/** 切换每页条数后必须回到第 1 页，否则当前页码可能超出新的总页数，列表直接空白 */
+function handleSizeChange() {
+  currentPage.value = 1
+  loadLogs()
 }
 
 async function loadLogs() {

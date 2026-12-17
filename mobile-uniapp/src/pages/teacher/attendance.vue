@@ -6,7 +6,7 @@
     <!-- INC-62：支持选历史日期补录考勤，之前写死只能看今天，漏点名无法补 -->
     <view class="date-bar">
       <text class="date-bar-label">课次日期</text>
-      <picker mode="date" :value="selectedDate" :end="today" @change="onDateChange">
+      <picker mode="date" :value="selectedDate" :end="pickerEnd" @change="onDateChange">
         <view class="date-bar-value">{{ selectedDate === today ? `今天（${selectedDate}）` : selectedDate }}</view>
       </picker>
       <text v-if="selectedDate !== today" class="date-bar-back" @click="resetToday">回到今天</text>
@@ -117,7 +117,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { api } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
@@ -137,13 +137,22 @@ const makeupStudents = ref([])
 const makeupSubmitting = ref(false)
 // 提交防重锁：涉课时扣减，提交进行中禁止重复触发
 const submitting = ref(false)
-/** 首页「今日课程」直达时携带的 lessonId，课次列表加载后自动打开 */
+/** 首页「今日课程」/课表页直达时携带的 lessonId，课次列表加载后自动打开 */
 const pendingLessonId = ref(null)
 
 onLoad((options) => {
   const id = Number(options?.lessonId)
   if (id) pendingLessonId.value = id
+  // 课表页点的是周/月视图里的课次，可能不是今天：按携带的 lessonDate 定位日期，
+  // 否则只拉 today 的课次会找不到目标课次、点击静默失效
+  const date = String(options?.lessonDate || '').slice(0, 10)
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    selectedDate.value = date
+  }
 })
+
+// 选择器上限：默认今天；从课表跳到未来课次时放开到该日期，避免选中值超出 end 被清空
+const pickerEnd = computed(() => (selectedDate.value > today ? selectedDate.value : today))
 
 // 联系家长弹层：只展示姓名与电话，不提供批量导出
 const contactVisible = ref(false)
@@ -340,9 +349,12 @@ onMounted(async () => {
   await loadLessons()
   if (pendingLessonId.value) {
     const target = lessons.value.find(l => Number(l.id) === pendingLessonId.value)
+    // 无论是否命中都要清空，避免残留 id 影响后续日期切换
+    pendingLessonId.value = null
     if (target) {
-      pendingLessonId.value = null
       await openAttendance(target)
+    } else {
+      uni.showToast({ title: '未找到该课次，请手动选择日期', icon: 'none' })
     }
   }
 })

@@ -127,6 +127,7 @@ public class ScheduleTemplateService {
         return get(id);
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public void delete(Long id) {
         ScheduleTemplate template = templateMapper.selectById(id);
         if (template == null) {

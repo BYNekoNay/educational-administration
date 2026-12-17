@@ -135,6 +135,10 @@ const dateLessons = computed(() => lessons.value.filter((l) =>
 function onStudentChange(id) {
   studentId.value = id
   form.scheduleId = null
+  // 清空旧列表：任一请求失败时不残留上一个孩子的请假/补课/课次数据
+  records.value = []
+  makeups.value = []
+  lessons.value = []
   fetchRecords()
   fetchMakeups()
   fetchLessons()

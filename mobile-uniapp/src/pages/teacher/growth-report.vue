@@ -428,14 +428,19 @@ async function loadStudents() {
   }
 }
 
+// 请求序号：切换学员/生成后刷新会并发触发，慢响应不得覆盖当前学员的报告列表
+let reportsSeq = 0
+
 async function loadReports() {
   const student = currentStudent()
   if (!student) return
+  const seq = ++reportsSeq
   try {
     const res = await api({ url: `/api/teacher/growth-reports?studentId=${student.studentId}` })
+    if (seq !== reportsSeq) return
     reports.value = res.data || []
   } catch (e) {
-    if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '加载报告失败'), icon: 'none' })
+    if (seq === reportsSeq && (!e || !e._handled)) uni.showToast({ title: getErrorMessage(e, '加载报告失败'), icon: 'none' })
   }
 }
 

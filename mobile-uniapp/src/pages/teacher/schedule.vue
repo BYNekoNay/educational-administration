@@ -194,10 +194,11 @@ async function loadMoreLessons() {
   }
 }
 
-// 仅"待上课"课次可跳转考勤
+// 仅"待上课"课次可跳转考勤；带上 lessonDate，点名页才能定位到非今天的课次
 function onLessonClick(lesson) {
   if (lesson.status !== 1) return
-  uni.navigateTo({ url: `/pages/teacher/attendance?lessonId=${lesson.id}` })
+  const date = lesson.lessonDate ? `&lessonDate=${lesson.lessonDate}` : ''
+  uni.navigateTo({ url: `/pages/teacher/attendance?lessonId=${lesson.id}${date}` })
 }
 
 // 课次开始后才允许教师确认结课

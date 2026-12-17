@@ -23,11 +23,11 @@
     <view v-if="lessons.length === 0" class="empty-state"><text>暂无课次</text></view>
 
     <!-- 弹窗 -->
-    <view v-if="currentLesson" class="overlay" @click="currentLesson = null">
+    <view v-if="currentLesson" class="overlay" @click="closePanel">
       <view class="mgmt-panel" @click.stop>
         <view class="mgmt-header">
           <text class="mgmt-title">{{ currentLesson.lessonDate }} {{ currentLesson.startTime?.slice(0,5) }}-{{ currentLesson.endTime?.slice(0,5) }}</text>
-          <view class="ic ic-sm ic-close mgmt-close" @click="currentLesson = null"></view>
+          <view class="ic ic-sm ic-close mgmt-close" @click="closePanel"></view>
         </view>
         <text class="mgmt-class">{{ currentLesson.courseName || '' }}{{ currentLesson.courseName && currentLesson.className ? ' · ' : '' }}{{ currentLesson.className || '' }}</text>
 
@@ -113,6 +113,12 @@ const savingRecords = ref(false)
 const students = ref([])
 const comments = ref({})
 const tags = ref({})
+
+/** 关闭弹窗：发布/保存进行中禁止关闭，否则 await 之后读取 currentLesson 会抛 TypeError */
+function closePanel() {
+  if (publishing.value || savingRecords.value) return
+  currentLesson.value = null
+}
 
 async function openLesson(lesson) {
   currentLesson.value = lesson
@@ -210,6 +216,9 @@ function onDeadlineTimeChange(e) {
 
 async function publishHomework() {
   if (publishing.value) return
+  // 先取快照：请求期间弹窗可能被关闭，await 之后 currentLesson 可能已是 null
+  const lessonId = currentLesson.value?.id
+  if (!lessonId) return
   if (!hwContent.value && !attachmentUrl.value) return uni.showToast({ title: '请输入作业内容或上传附件', icon: 'none' })
   deadlineError.value = ''
   if (!deadlineDate.value || !deadlineTime.value) {
@@ -224,7 +233,7 @@ async function publishHomework() {
   publishing.value = true
   try {
     await api({
-      url: `/api/teacher/lessons/${currentLesson.value.id}/homeworks`,
+      url: `/api/teacher/lessons/${lessonId}/homeworks`,
       method: 'POST',
       data: { content: hwContent.value, attachmentUrl: attachmentUrl.value || null, deadline }
     })
@@ -234,7 +243,7 @@ async function publishHomework() {
     deadlineDate.value = ''
     deadlineTime.value = '23:59'
     deadlineError.value = ''
-    const r = await api({ url: `/api/teacher/homeworks/${currentLesson.value.id}` })
+    const r = await api({ url: `/api/teacher/homeworks/${lessonId}` })
     homeworks.value = await attachProtectedUrls(r.data || [])
     // 发布后重新拉取全班提交进度，避免新作业行显示为 -/-
     await loadHomeworkProgress(homeworks.value)
@@ -265,6 +274,9 @@ function chooseAttachment() {
 
 async function submitRecords() {
   if (savingRecords.value) return
+  // 同 publishHomework：先取课次快照，避免请求期间关闭弹窗后 await 读到 null
+  const lessonId = currentLesson.value?.id
+  if (!lessonId) return
   const list = (students.value || []).map(s => ({
     studentId: s.studentId,
     teacherComment: comments.value[s.studentId] || '',
@@ -273,7 +285,7 @@ async function submitRecords() {
   if (!list.length) return uni.showToast({ title: '请输入评语或标签', icon: 'none' })
   savingRecords.value = true
   try {
-    const res = await api({ url: `/api/teacher/lessons/${currentLesson.value.id}/learning-records`, method: 'POST', data: list })
+    const res = await api({ url: `/api/teacher/lessons/${lessonId}/learning-records`, method: 'POST', data: list })
     const created = (res.data || []).length
     const skipped = list.length - created
     if (created > 0 && skipped > 0) {

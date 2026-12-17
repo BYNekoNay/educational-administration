@@ -112,6 +112,8 @@ const {
 function onStudentChange(id) {
   studentId.value = id
   loaded.value = false
+  // 先清空列表再释放 blob：releaseAll() 之后旧记录的 images 全是已失效地址，继续渲染会裂图
+  moments.value = []
   releaseAll()
   loadData()
 }

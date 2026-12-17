@@ -270,6 +270,9 @@ function remainingColorClass(a) {
 function onStudentChange(id) {
   studentId.value = id
   flowsLoaded.value = false
+  // 清空旧账户与流水：resetFlows 失败时不残留上一个孩子的课时数据
+  accounts.value = []
+  flows.value = []
   loadData()
 }
 
@@ -433,10 +436,12 @@ async function loadData() {
     // 竞态守卫：加载期间切换学员时丢弃旧学员响应，避免账户/流水串号
     if (sid !== studentId.value) return
     accounts.value = aR.data || []
-    flowsLoaded.value = true
   } catch (e) {
     // request.js 已对业务/HTTP 错误弹过提示（_handled），此处仅兜底未处理异常
     if (!e || !e._handled) uni.showToast({ title: getErrorMessage(e, '加载失败'), icon: 'none' })
+  } finally {
+    // 失败也要结束加载态，否则页面会一直停在骨架屏/loading，无法重试
+    if (sid === studentId.value) flowsLoaded.value = true
   }
 }
 

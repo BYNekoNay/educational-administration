@@ -170,10 +170,19 @@ function formatTime(t) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-function onStudentChange(id) {
-  studentId.value = id
+/** 切换孩子时必须先清空旧状态：resetPayments 失败会被吞掉，否则新孩子名下会残留上一个孩子的列表与合计 */
+function resetStudentState() {
+  payments.value = []
+  accounts.value = []
+  arrears.value = { arrearLessons: 0, arrearAmount: 0, hasArrears: false }
   summary.value = null
   firstLoaded.value = false
+}
+
+function onStudentChange(id) {
+  if (String(id) === String(studentId.value)) return
+  studentId.value = id
+  resetStudentState()
   loadData()
 }
 
@@ -197,10 +206,13 @@ async function loadSummary(sid) {
 
 async function loadData() {
   if (!studentId.value) {
+    resetStudentState()
     firstLoaded.value = true
     return
   }
   const sid = studentId.value
+  // 列表/合计先清空：任何一个子请求失败都不会让上一个孩子的数据继续挂在新孩子名下
+  resetStudentState()
   const [, accountRes, arrearRes] = await Promise.all([
     resetPayments().catch(() => null),
     api({ url: `/api/finance/parent/students/${sid}/lesson-account` }).catch(() => null),

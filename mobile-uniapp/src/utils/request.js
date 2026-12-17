@@ -206,7 +206,8 @@ export function downloadProtectedFile(url) {
   const includeAuth = !isAbsolute || sameOrigin
   return new Promise((resolve, reject) => {
     uni.downloadFile({
-      url: BASE_URL + protectedUrl,
+      // 外部绝对 URL 原样使用，拼接 BASE_URL 会把第三方地址变成非法路径
+      url: isAbsolute ? protectedUrl : BASE_URL + protectedUrl,
       header: includeAuth && token ? { Authorization: `Bearer ${token}` } : {},
       success(result) {
         const headers = result.header || {}
@@ -262,7 +263,8 @@ export async function refreshMyStudents() {
   const list = res.data || []
   uni.setStorageSync('students', list)
   const saved = uni.getStorageSync('currentStudentId')
-  if (!saved || !list.some(s => (s.id || s.studentId) === saved)) {
+  // 存储里可能是字符串、接口给的是数字，统一按字符串比较避免误判「已不在列表中」
+  if (!saved || !list.some(s => String(s.id || s.studentId) === String(saved))) {
     uni.removeStorageSync('currentStudentId')
   }
   return list
@@ -277,7 +279,7 @@ export function getCurrentStudentId() {
   const students = getMyStudents()
   if (students.length === 0) return null
   const saved = uni.getStorageSync('currentStudentId')
-  if (saved && students.some(s => (s.id || s.studentId) === saved)) {
+  if (saved && students.some(s => String(s.id || s.studentId) === String(saved))) {
     return saved
   }
   const first = students[0].id || students[0].studentId
