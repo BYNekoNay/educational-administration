@@ -114,6 +114,9 @@ public class ScheduleController {
         if (lessons.size() > 200) {
             throw new BusinessException(400, "单次批量排课不能超过200条");
         }
+        if (lessons.stream().anyMatch(java.util.Objects::isNull)) {
+            throw new BusinessException(400, "排课列表不能包含空记录");
+        }
         // Mass assignment protection: strip server-controlled fields
         lessons.forEach(lesson -> {
             lesson.setId(null);

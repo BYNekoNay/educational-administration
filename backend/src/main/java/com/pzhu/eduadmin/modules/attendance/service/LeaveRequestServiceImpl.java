@@ -375,44 +375,48 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
 
     @Override
     public Page<LeaveRequest> pageByTeacher(Long teacherId, int pageNum, int pageSize) {
-        // 查找该教师教授的所有班级ID
-        List<Long> classIds = scheduleLessonMapper.selectList(
+        // V51：教师端只展示挂在自己课次上的请假单；历史 schedule_id 为空的数据
+        // 才按「本人班级学员 + 本人当天有课」兜底，避免把同班学员向其他教师请的假泄露过来。
+        List<ScheduleLesson> teacherLessons = scheduleLessonMapper.selectList(
                 new LambdaQueryWrapper<ScheduleLesson>()
                         .eq(ScheduleLesson::getTeacherId, teacherId)
-                        .select(ScheduleLesson::getClassId))
-                .stream().map(ScheduleLesson::getClassId).distinct().collect(Collectors.toList());
-
-        // 教师没有任何课次，返回空页
-        if (classIds.isEmpty()) {
-            Page<LeaveRequest> emptyPage = new Page<>(pageNum, pageSize);
-            emptyPage.setRecords(Collections.emptyList());
-            emptyPage.setTotal(0);
-            return emptyPage;
+                        .select(ScheduleLesson::getId, ScheduleLesson::getClassId, ScheduleLesson::getLessonDate));
+        Set<Long> lessonIds = teacherLessons.stream().map(ScheduleLesson::getId)
+                .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        if (lessonIds.isEmpty()) {
+            return emptyPage(pageNum, pageSize);
         }
+        Set<Long> classIds = teacherLessons.stream().map(ScheduleLesson::getClassId)
+                .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        Set<LocalDate> lessonDates = teacherLessons.stream().map(ScheduleLesson::getLessonDate)
+                .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
+        List<Long> studentIds = classIds.isEmpty() ? Collections.emptyList()
+                : classStudentMapper.selectList(new LambdaQueryWrapper<ClassStudent>()
+                                .in(ClassStudent::getClassId, classIds)
+                                .eq(ClassStudent::getStatus, 1)
+                                .select(ClassStudent::getStudentId))
+                        .stream().map(ClassStudent::getStudentId).filter(java.util.Objects::nonNull).distinct().toList();
 
-        // 查找这些班级中的所有在班学员ID
-        List<Long> studentIds = classStudentMapper.selectList(
-                new LambdaQueryWrapper<ClassStudent>()
-                        .in(ClassStudent::getClassId, classIds)
-                        .eq(ClassStudent::getStatus, 1)
-                        .select(ClassStudent::getStudentId))
-                .stream().map(ClassStudent::getStudentId).distinct().collect(Collectors.toList());
-
-        // 班级中没有学员，返回空页
-        if (studentIds.isEmpty()) {
-            Page<LeaveRequest> emptyPage = new Page<>(pageNum, pageSize);
-            emptyPage.setRecords(Collections.emptyList());
-            emptyPage.setTotal(0);
-            return emptyPage;
-        }
-
-        // 按学员ID查询请假申请
-        LambdaQueryWrapper<LeaveRequest> wrapper = new LambdaQueryWrapper<LeaveRequest>()
-                .in(LeaveRequest::getStudentId, studentIds)
-                .orderByDesc(LeaveRequest::getCreateTime);
+        LambdaQueryWrapper<LeaveRequest> wrapper = new LambdaQueryWrapper<>();
+        wrapper.and(w -> {
+            w.in(LeaveRequest::getScheduleId, lessonIds);
+            if (!studentIds.isEmpty() && !lessonDates.isEmpty()) {
+                w.or(x -> x.isNull(LeaveRequest::getScheduleId)
+                        .in(LeaveRequest::getStudentId, studentIds)
+                        .in(LeaveRequest::getLessonDate, lessonDates));
+            }
+        });
+        wrapper.orderByDesc(LeaveRequest::getCreateTime);
         Page<LeaveRequest> page = leaveRequestMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
         populateNames(page.getRecords());
         return page;
+    }
+
+    private Page<LeaveRequest> emptyPage(int pageNum, int pageSize) {
+        Page<LeaveRequest> emptyPage = new Page<>(pageNum, pageSize);
+        emptyPage.setRecords(Collections.emptyList());
+        emptyPage.setTotal(0);
+        return emptyPage;
     }
 
     @Override
@@ -425,20 +429,21 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
         return audit(id, status, auditUserId, remark);
     }
 
-    /** 校验教师是否有权审批/撤销该学员的请假申请（课次归属或班级链路） */
+    /** 校验教师是否有权审批/撤销该学员的请假申请 */
     private void assertTeacherAuthorized(LeaveRequest lr, Long teacherId) {
-        boolean authorized = false;
-
-        // 快速路径：如果 scheduleId 已填充（已审批过的记录），直接校验课次归属
+        // V51：已关联课次的请假单严格按课次归属判定，绝不回落到「同一天还教过该学员」的日期兜底，
+        // 否则教师 A 可借同一天自己班的课越权审批教师 B 课次的请假单并改写考勤/扣课。
         if (lr.getScheduleId() != null) {
             ScheduleLesson lesson = scheduleLessonMapper.selectById(lr.getScheduleId());
-            if (lesson != null && teacherId.equals(lesson.getTeacherId())) {
-                authorized = true;
+            if (lesson == null || teacherId == null || !teacherId.equals(lesson.getTeacherId())) {
+                throw new BusinessException(403, "该请假课次不属于您的授课范围，无法审批");
             }
+            return;
         }
 
-        // 通用路径：通过 学员 -> 班级 -> 教师 链路校验
-        if (!authorized) {
+        // 历史记录（schedule_id 为空）才走 学员 -> 班级 -> 当天本人授课 链路兜底
+        boolean authorized = false;
+        if (lr.getLessonDate() != null && lr.getStudentId() != null) {
             List<ClassStudent> enrollments = classStudentMapper.selectList(
                     new LambdaQueryWrapper<ClassStudent>()
                             .eq(ClassStudent::getStudentId, lr.getStudentId())
@@ -446,8 +451,6 @@ public class LeaveRequestServiceImpl implements LeaveRequestService {
             if (!enrollments.isEmpty()) {
                 List<Long> classIds = enrollments.stream()
                         .map(ClassStudent::getClassId).collect(Collectors.toList());
-                // 限定到请假日期对应的课次，防止教师审批无关班级的请假
-                // 仅匹配有效状态的课次（排除已调课/已取消）
                 Long matchCount = scheduleLessonMapper.selectCount(
                         new LambdaQueryWrapper<ScheduleLesson>()
                                 .in(ScheduleLesson::getClassId, classIds)

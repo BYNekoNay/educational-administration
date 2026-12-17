@@ -222,6 +222,40 @@ class ScheduleServiceMockTest {
     }
 
     @Test
+    @DisplayName("V51：连堂数 periodCount 超出 1-8 — 400 且不落库")
+    void createLesson_InvalidPeriodCountRejected() {
+        ScheduleLesson zero = new ScheduleLesson();
+        zero.setLessonDate(LocalDate.now().plusDays(7));
+        zero.setStartTime(LocalTime.of(14, 0));
+        zero.setEndTime(LocalTime.of(15, 30));
+        zero.setPeriodCount(0);
+        assertThatThrownBy(() -> scheduleService.createLesson(zero))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("连堂数仅支持 1-8");
+
+        ScheduleLesson tooLarge = new ScheduleLesson();
+        tooLarge.setLessonDate(LocalDate.now().plusDays(7));
+        tooLarge.setStartTime(LocalTime.of(14, 0));
+        tooLarge.setEndTime(LocalTime.of(15, 30));
+        tooLarge.setPeriodCount(9);
+        assertThatThrownBy(() -> scheduleService.createLesson(tooLarge))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("连堂数仅支持 1-8");
+        verify(scheduleLessonMapper, never()).insert(any(ScheduleLesson.class));
+    }
+
+    @Test
+    @DisplayName("V51：批量排课包含空记录 — 400 而非 NPE")
+    void batchCreate_NullLessonRejected() {
+        List<ScheduleLesson> lessons = new java.util.ArrayList<>();
+        lessons.add(null);
+        assertThatThrownBy(() -> scheduleService.batchCreate(lessons))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("不能为空");
+        verify(scheduleLessonMapper, never()).insert(any(ScheduleLesson.class));
+    }
+
+    @Test
     @DisplayName("创建课次日期早于今天 — 400 且不落库（A1 时间公共件）")
     void createLesson_PastDateRejected() {
         ScheduleLesson sl = new ScheduleLesson();

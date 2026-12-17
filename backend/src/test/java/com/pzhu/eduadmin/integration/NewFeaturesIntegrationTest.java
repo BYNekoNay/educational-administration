@@ -249,6 +249,36 @@ class NewFeaturesIntegrationTest extends IntegrationTestSupport {
                 .hasMessageContaining("停用");
     }
 
+    @Test
+    @DisplayName("V51：排课模板连堂数超出 1-8 被拒绝")
+    void scheduleTemplateRejectsInvalidPeriodCount() {
+        Long teacherId = createTeacher("template-period-teacher");
+        Course course = givenCourse("小组课2", 20, "3000.00");
+        ClassGroup group = givenClassGroup(course.getId(), 6);
+        group.setTeacherId(teacherId);
+        classGroupMapper.updateById(group);
+        Long classroomId = createClassroom();
+
+        ScheduleTemplateRequest request = new ScheduleTemplateRequest();
+        request.setTemplateName("非法连堂模板");
+        request.setClassId(group.getId());
+        ScheduleTemplateRequest.Item item = new ScheduleTemplateRequest.Item();
+        item.setWeekday(1);
+        item.setStartTime(LocalTime.of(18, 0));
+        item.setEndTime(LocalTime.of(19, 0));
+        item.setTeacherId(teacherId);
+        item.setClassroomId(classroomId);
+        item.setPeriodCount(0);
+
+        assertThatThrownBy(() -> scheduleTemplateService.create(requestWith(request, item)))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("连堂数仅支持 1-8");
+        item.setPeriodCount(9);
+        assertThatThrownBy(() -> scheduleTemplateService.create(requestWith(request, item)))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("连堂数仅支持 1-8");
+    }
+
     private ScheduleTemplateRequest requestWith(ScheduleTemplateRequest base, ScheduleTemplateRequest.Item item) {
         base.setItems(List.of(item));
         return base;

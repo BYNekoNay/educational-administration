@@ -78,7 +78,7 @@ public class ClassMomentServiceImpl implements ClassMomentService {
         String clientToken = request.getClientToken() != null && !request.getClientToken().isBlank()
                 ? request.getClientToken().trim() : null;
         if (clientToken != null) {
-            ClassMoment existing = findByClientToken(clientToken);
+            ClassMoment existing = findByClientToken(clientToken, user);
             if (existing != null) {
                 fillDisplayNames(List.of(existing));
                 return existing;
@@ -96,8 +96,8 @@ public class ClassMomentServiceImpl implements ClassMomentService {
         try {
             classMomentMapper.insert(moment);
         } catch (DuplicateKeyException e) {
-            // 并发连点：同一 client_token 已有记录，返回已存在的那条
-            ClassMoment existing = clientToken != null ? findByClientToken(clientToken) : null;
+            // 并发连点：同一 client_token 已有记录，返回已存在的那条（同样只认本人名下）
+            ClassMoment existing = clientToken != null ? findByClientToken(clientToken, user) : null;
             if (existing != null) {
                 fillDisplayNames(List.of(existing));
                 return existing;
@@ -204,9 +204,10 @@ public class ClassMomentServiceImpl implements ClassMomentService {
         return user != null && "TEACHER".equals(user.getRoleCode());
     }
 
-    private ClassMoment findByClientToken(String clientToken) {
+    private ClassMoment findByClientToken(String clientToken, LoginUser user) {
         return classMomentMapper.selectOne(new LambdaQueryWrapper<ClassMoment>()
                 .eq(ClassMoment::getClientToken, clientToken)
+                .eq(isTeacher(user), ClassMoment::getTeacherId, user != null ? user.getUserId() : null)
                 .last("LIMIT 1"));
     }
 

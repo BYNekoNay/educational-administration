@@ -7,7 +7,7 @@ BASE_URL="${1:-${JOURNEY_BASE_URL:-http://localhost}}"
 BASE_URL="${BASE_URL%/}"
 REQUEST_TIMEOUT_SECONDS="${JOURNEY_REQUEST_TIMEOUT_SECONDS:-30}"
 
-for command_name in curl python mktemp rm sed cat; do
+for command_name in curl python3 mktemp rm sed cat; do
   command -v "$command_name" >/dev/null 2>&1 || {
     printf 'ERROR: required command is unavailable: %s\n' "$command_name" >&2
     exit 1
@@ -84,7 +84,7 @@ api_json() {
     sed -n '1,20p' "$response_file" >&2
     return 1
   fi
-  if ! python - "$response_file" <<'PY'
+  if ! python3 - "$response_file" <<'PY'
 import json
 import sys
 
@@ -105,7 +105,7 @@ login() {
   local username="$1"
   local password_file response
   password_file="$temporary_directory/login-${username}.json"
-  python - "$username" "$journey_password_file" > "$password_file" <<'PY'
+  python3 - "$username" "$journey_password_file" > "$password_file" <<'PY'
 import json
 import sys
 
@@ -114,7 +114,7 @@ with open(sys.argv[2], encoding="utf-8") as source:
 json.dump({"username": sys.argv[1], "password": password}, sys.stdout)
 PY
   response="$(api_json POST '/api/auth/login' '' "$password_file")"
-  printf '%s' "$response" | python -c '
+  printf '%s' "$response" | python3 -c '
 import json, sys
 payload = json.load(sys.stdin)
 token = (payload.get("data") or {}).get("token")
@@ -163,7 +163,7 @@ parent_token="$(login "$PARENT_USERNAME")"
 pass_step 'five role accounts authenticated'
 
 students_response="$(api_json GET '/api/parent/students' "$parent_token")"
-student_id="$(printf '%s' "$students_response" | python -c '
+student_id="$(printf '%s' "$students_response" | python3 -c '
 import json, sys
 rows = json.load(sys.stdin).get("data") or []
 if not rows:
@@ -172,7 +172,7 @@ print(rows[0]["id"])
 ')"
 
 snapshot_response="$(api_json GET "/api/parent/enrollments/snapshot?studentId=$student_id" "$parent_token")"
-candidate="$(printf '%s' "$snapshot_response" | python -c '
+candidate="$(printf '%s' "$snapshot_response" | python3 -c '
 import json, sys
 payload = json.load(sys.stdin)
 snapshot = payload["data"]
@@ -199,7 +199,7 @@ IFS=$'\t' read -r student_id course_id class_id lesson_count course_price snapsh
 pass_step 'parent enrollment snapshot selected a conflict-free class'
 
 enrollment_body="$temporary_directory/enrollment.json"
-python - "$student_id" "$course_id" "$class_id" > "$enrollment_body" <<'PY'
+python3 - "$student_id" "$course_id" "$class_id" > "$enrollment_body" <<'PY'
 import json
 import sys
 
@@ -211,7 +211,7 @@ json.dump({
 PY
 enrollment_response="$(api_json POST '/api/parent/enrollments' "$parent_token" \
   "$enrollment_body" "If-Match: $snapshot_token")"
-enrollment_id="$(printf '%s' "$enrollment_response" | python -c '
+enrollment_id="$(printf '%s' "$enrollment_response" | python3 -c '
 import json, sys
 data = json.load(sys.stdin)["data"]
 if data.get("status") != 1:
@@ -221,7 +221,7 @@ print(data["id"])
 pass_step 'parent submitted enrollment with the displayed snapshot version'
 
 audit_response="$(api_json PUT "/api/edu/enrollments/$enrollment_id/audit?status=2&remark=ci-journey-approved" "$edu_token")"
-printf '%s' "$audit_response" | python -c '
+printf '%s' "$audit_response" | python3 -c '
 import json, sys
 if json.load(sys.stdin)["data"].get("status") != 2:
     raise SystemExit("academic approval did not move enrollment to pending payment")
@@ -229,7 +229,7 @@ if json.load(sys.stdin)["data"].get("status") != 2:
 pass_step 'academic administrator approved the enrollment'
 
 payment_body="$temporary_directory/payment.json"
-python - "$enrollment_id" "$lesson_count" "$course_price" > "$payment_body" <<'PY'
+python3 - "$enrollment_id" "$lesson_count" "$course_price" > "$payment_body" <<'PY'
 import json
 import sys
 
@@ -242,14 +242,14 @@ json.dump({
 }, sys.stdout)
 PY
 payment_response="$(api_json POST '/api/finance/payments' "$finance_token" "$payment_body")"
-printf '%s' "$payment_response" | python -c '
+printf '%s' "$payment_response" | python3 -c '
 import json, sys
 data = json.load(sys.stdin)["data"]
 if not data.get("id") or float(data.get("amount") or 0) <= 0:
     raise SystemExit("payment was not persisted")
 '
 paid_enrollment="$(api_json GET "/api/edu/enrollments/$enrollment_id" "$edu_token")"
-printf '%s' "$paid_enrollment" | python -c '
+printf '%s' "$paid_enrollment" | python3 -c '
 import json, sys
 if json.load(sys.stdin)["data"].get("status") != 3:
     raise SystemExit("payment did not complete the enrollment")
@@ -257,14 +257,14 @@ if json.load(sys.stdin)["data"].get("status") != 3:
 pass_step 'finance recorded payment and completed the enrollment'
 
 refund_body="$temporary_directory/refund.json"
-python - "$enrollment_id" > "$refund_body" <<'PY'
+python3 - "$enrollment_id" > "$refund_body" <<'PY'
 import json
 import sys
 
 json.dump({"enrollmentId": int(sys.argv[1])}, sys.stdout)
 PY
 refund_response="$(api_json POST '/api/parent/refunds' "$parent_token" "$refund_body")"
-refund_candidate="$(printf '%s' "$refund_response" | python -c '
+refund_candidate="$(printf '%s' "$refund_response" | python3 -c '
 import json, sys
 data = json.load(sys.stdin)["data"]
 if data.get("status") != 1 or float(data.get("amount") or 0) <= 0:
@@ -274,7 +274,7 @@ print(data["id"], data["amount"], sep="\t")
 IFS=$'\t' read -r refund_id refund_amount <<< "$refund_candidate"
 
 refund_audit_body="$temporary_directory/refund-audit.json"
-python - "$refund_amount" > "$refund_audit_body" <<'PY'
+python3 - "$refund_amount" > "$refund_audit_body" <<'PY'
 import json
 import sys
 
@@ -282,7 +282,7 @@ json.dump({"status": 2, "refundAmount": float(sys.argv[1])}, sys.stdout)
 PY
 refund_audit_response="$(api_json PUT "/api/finance/refunds/$refund_id/audit" \
   "$finance_token" "$refund_audit_body")"
-printf '%s' "$refund_audit_response" | python -c '
+printf '%s' "$refund_audit_response" | python3 -c '
 import json, sys
 if json.load(sys.stdin)["data"].get("status") != 2:
     raise SystemExit("finance did not approve the refund")
@@ -294,7 +294,7 @@ teacher_adjustments="$(api_json GET '/api/teacher/adjust-requests?pageNum=1&page
 candidate_lesson_ids="$temporary_directory/candidate-lessons.txt"
 printf '%s' "$teacher_lessons" > "$temporary_directory/teacher-lessons.json"
 printf '%s' "$teacher_adjustments" > "$temporary_directory/teacher-adjustments.json"
-python - "$candidate_lesson_ids" "$temporary_directory/teacher-lessons.json" \
+python3 - "$candidate_lesson_ids" "$temporary_directory/teacher-lessons.json" \
   "$temporary_directory/teacher-adjustments.json" <<'PY'
 import json
 import sys
@@ -323,7 +323,7 @@ attendance_student_id=""
 while IFS= read -r lesson_id; do
   [[ -n "$lesson_id" ]] || continue
   lesson_students="$(api_json GET "/api/teacher/lessons/$lesson_id/students" "$teacher_token")"
-  student_candidate="$(printf '%s' "$lesson_students" | python -c '
+  student_candidate="$(printf '%s' "$lesson_students" | python3 -c '
 import json, sys
 rows = json.load(sys.stdin).get("data") or []
 active = next((row for row in rows if row.get("status") == 1 and row.get("studentId")), None)
@@ -341,7 +341,7 @@ done < "$candidate_lesson_ids"
 }
 
 attendance_body="$temporary_directory/attendance.json"
-python - "$attendance_student_id" > "$attendance_body" <<'PY'
+python3 - "$attendance_student_id" > "$attendance_body" <<'PY'
 import json
 import sys
 
@@ -354,7 +354,7 @@ json.dump([{
 PY
 attendance_response="$(api_json POST "/api/teacher/lessons/$teacher_lesson_id/attendances" \
   "$teacher_token" "$attendance_body")"
-printf '%s' "$attendance_response" | python -c '
+printf '%s' "$attendance_response" | python3 -c '
 import json, sys
 rows = json.load(sys.stdin).get("data") or []
 if len(rows) != 1 or rows[0].get("status") != 1:
@@ -363,7 +363,7 @@ if len(rows) != 1 or rows[0].get("status") != 1:
 pass_step 'teacher recorded attendance through the owned lesson boundary'
 
 adjustment_body="$temporary_directory/adjustment.json"
-python > "$adjustment_body" <<'PY'
+python3 > "$adjustment_body" <<'PY'
 import json
 import sys
 
@@ -371,7 +371,7 @@ json.dump({"reason": "ci-critical-journey"}, sys.stdout)
 PY
 adjustment_response="$(api_json POST "/api/teacher/lessons/$teacher_lesson_id/adjust-requests" \
   "$teacher_token" "$adjustment_body")"
-adjustment_id="$(printf '%s' "$adjustment_response" | python -c '
+adjustment_id="$(printf '%s' "$adjustment_response" | python3 -c '
 import json, sys
 data = json.load(sys.stdin)["data"]
 if data.get("status") != 1:
@@ -379,7 +379,7 @@ if data.get("status") != 1:
 print(data["id"])
 ')"
 adjustment_audit_response="$(api_json PUT "/api/edu/schedule-adjust-requests/$adjustment_id/audit?status=3&remark=ci-journey-rejected" "$edu_token")"
-printf '%s' "$adjustment_audit_response" | python -c '
+printf '%s' "$adjustment_audit_response" | python3 -c '
 import json, sys
 if json.load(sys.stdin)["data"].get("status") != 3:
     raise SystemExit("academic administrator did not reject the adjustment request")
@@ -387,7 +387,7 @@ if json.load(sys.stdin)["data"].get("status") != 3:
 pass_step 'teacher requested a schedule change and academic administration audited it'
 
 roles_response="$(api_json GET '/api/admin/roles' "$admin_token")"
-mutated_role_id="$(printf '%s' "$roles_response" | python -c '
+mutated_role_id="$(printf '%s' "$roles_response" | python3 -c '
 import json, sys
 roles = json.load(sys.stdin).get("data") or []
 role = next((item for item in roles if item.get("roleCode") == "PARENT"), None)
@@ -396,7 +396,7 @@ if role is None:
 print(role["id"])
 ')"
 permissions_response="$(api_json GET "/api/admin/roles/$mutated_role_id/permissions" "$admin_token")"
-printf '%s' "$permissions_response" | python -c '
+printf '%s' "$permissions_response" | python3 -c '
 import json, sys
 json.dump((json.load(sys.stdin).get("data") or {}).get("permissionCodes") or [], sys.stdout)
 ' > "$original_permissions_file"
@@ -404,7 +404,7 @@ json.dump((json.load(sys.stdin).get("data") or {}).get("permissionCodes") or [],
 all_permissions_response="$(api_json GET '/api/admin/permissions' "$admin_token")"
 printf '%s' "$all_permissions_response" > "$temporary_directory/all-permissions-response.json"
 mutated_permissions_file="$temporary_directory/mutated-permissions.json"
-python - "$original_permissions_file" "$temporary_directory/all-permissions-response.json" \
+python3 - "$original_permissions_file" "$temporary_directory/all-permissions-response.json" \
   "$mutated_permissions_file" <<'PY'
 import json
 import sys
@@ -437,7 +437,7 @@ api_json PUT "/api/admin/roles/$mutated_role_id/permissions" \
 permissions_mutated=1
 mutated_permissions_response="$(api_json GET "/api/admin/roles/$mutated_role_id/permissions" "$admin_token")"
 printf '%s' "$mutated_permissions_response" > "$temporary_directory/mutated-permissions-response.json"
-python - "$mutated_permissions_file" "$temporary_directory/mutated-permissions-response.json" <<'PY'
+python3 - "$mutated_permissions_file" "$temporary_directory/mutated-permissions-response.json" <<'PY'
 import json
 import sys
 
@@ -452,7 +452,7 @@ PY
 restore_permissions
 restored_permissions_response="$(api_json GET "/api/admin/roles/$mutated_role_id/permissions" "$admin_token")"
 printf '%s' "$restored_permissions_response" > "$temporary_directory/restored-permissions-response.json"
-python - "$original_permissions_file" "$temporary_directory/restored-permissions-response.json" <<'PY'
+python3 - "$original_permissions_file" "$temporary_directory/restored-permissions-response.json" <<'PY'
 import json
 import sys
 

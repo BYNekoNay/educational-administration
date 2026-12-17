@@ -74,6 +74,12 @@ public class LeadServiceImpl implements LeadService {
     @Override
     public Page<LeadInfo> pageLeads(int pageNum, int pageSize, Integer status, Integer sourceChannel,
                                     Long courseId, String keyword, Boolean followUpDue) {
+        if (status != null && (status < STATUS_NEW || status > STATUS_CLOSED)) {
+            throw new BusinessException(400, "线索状态仅支持 0-5");
+        }
+        if (sourceChannel != null && (sourceChannel < 1 || sourceChannel > 4)) {
+            throw new BusinessException(400, "来源渠道仅支持 1-4");
+        }
         LambdaQueryWrapper<LeadInfo> wrapper = new LambdaQueryWrapper<>();
         if (status != null) {
             wrapper.eq(LeadInfo::getStatus, status);
@@ -104,6 +110,17 @@ public class LeadServiceImpl implements LeadService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public LeadInfo createLead(LeadInfo lead, Long operatorId) {
+        if (lead == null || !StringUtils.hasText(lead.getStudentName())) {
+            throw new BusinessException(400, "学员姓名不能为空");
+        }
+        if (!StringUtils.hasText(lead.getParentPhone())) {
+            throw new BusinessException(400, "联系电话不能为空");
+        }
+        if (lead.getSourceChannel() != null && (lead.getSourceChannel() < 1 || lead.getSourceChannel() > 4)) {
+            throw new BusinessException(400, "来源渠道仅支持 1-4");
+        }
+        lead.setStudentName(lead.getStudentName().trim());
+        lead.setParentPhone(lead.getParentPhone().trim());
         // 受控字段剥离：id/状态/转化回填只由专门动作写入
         lead.setId(null);
         lead.setStatus(STATUS_NEW);
@@ -125,6 +142,21 @@ public class LeadServiceImpl implements LeadService {
         LeadInfo existing = leadInfoMapper.selectById(id);
         if (existing == null) {
             throw new BusinessException(404, "线索不存在");
+        }
+        if (lead.getStudentName() != null && !StringUtils.hasText(lead.getStudentName())) {
+            throw new BusinessException(400, "学员姓名不能为空");
+        }
+        if (lead.getParentPhone() != null && !StringUtils.hasText(lead.getParentPhone())) {
+            throw new BusinessException(400, "联系电话不能为空");
+        }
+        if (lead.getSourceChannel() != null && (lead.getSourceChannel() < 1 || lead.getSourceChannel() > 4)) {
+            throw new BusinessException(400, "来源渠道仅支持 1-4");
+        }
+        if (lead.getStudentName() != null) {
+            lead.setStudentName(lead.getStudentName().trim());
+        }
+        if (lead.getParentPhone() != null) {
+            lead.setParentPhone(lead.getParentPhone().trim());
         }
         // 只允许编辑基本信息；status/converted_*/source 频道由专门动作维护
         lead.setId(id);

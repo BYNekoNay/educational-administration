@@ -226,6 +226,9 @@ public class ScheduleTemplateService {
         if (request.getItems() == null || request.getItems().isEmpty()) {
             throw new BusinessException(400, "请至少配置一个固定节次");
         }
+        if (request.getItems().stream().anyMatch(Objects::isNull)) {
+            throw new BusinessException(400, "固定节次配置不能包含空记录");
+        }
         // 只校验「每个节次都指定了教师」：同一教师一周可以上多节课，不能拿去重后的教师数与原 item 数比对
         if (request.getItems().stream().anyMatch(item -> item.getTeacherId() == null)) {
             throw new BusinessException(400, "每个固定节次都必须指定教师");
@@ -243,6 +246,12 @@ public class ScheduleTemplateService {
             }
         }
         for (ScheduleTemplateRequest.Item item : request.getItems()) {
+            if (item == null) {
+                throw new BusinessException(400, "固定节次配置不能包含空记录");
+            }
+            if (item.getPeriodCount() != null && (item.getPeriodCount() < 1 || item.getPeriodCount() > 8)) {
+                throw new BusinessException(400, "连堂数仅支持 1-8");
+            }
             if (item.getWeekday() == null || item.getWeekday() < 1 || item.getWeekday() > 7) {
                 throw new BusinessException(400, "星期仅支持 1-7（周一至周日）");
             }

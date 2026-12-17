@@ -76,6 +76,8 @@ public class GrowthReportController {
             if (studentId == null) {
                 continue;
             }
+            // V51：先校验授课归属再查询报告状态，避免教师通过批量接口探测非本人学员是否已发布
+            requireTeacherAccess(user, studentId);
             StudentGrowthReport existing = growthReportService.findReport(
                     studentId, periodType, request.getPeriodStart());
             if (existing != null && Integer.valueOf(2).equals(existing.getStatus())) {

@@ -121,6 +121,9 @@ public class CourseServiceImpl implements CourseService {
         if (course.getTotalLessons() == null || course.getTotalLessons() <= 0) {
             throw new BusinessException(400, "课时总数必须大于0");
         }
+        if (course.getStatus() != null && course.getStatus() != 0 && course.getStatus() != 1) {
+            throw new BusinessException(400, "课程状态仅支持 0-停用、1-启用");
+        }
         courseMapper.insert(course);
         return course;
     }
@@ -152,6 +155,9 @@ public class CourseServiceImpl implements CourseService {
         }
         if (course.getName() != null && course.getName().isBlank()) {
             throw new BusinessException(400, "课程名称不能为空");
+        }
+        if (course.getStatus() != null && course.getStatus() != 0 && course.getStatus() != 1) {
+            throw new BusinessException(400, "课程状态仅支持 0-停用、1-启用");
         }
         if (course.getName() != null) existing.setName(course.getName());
         if (course.getCategory() != null) existing.setCategory(course.getCategory());
@@ -495,6 +501,9 @@ public class CourseServiceImpl implements CourseService {
         if (classGroup.getClassName() == null || classGroup.getClassName().isBlank()) {
             throw new BusinessException(400, "班级名称不能为空");
         }
+        if (classGroup.getStatus() != null && classGroup.getStatus() != 0 && classGroup.getStatus() != 1) {
+            throw new BusinessException(400, "班级状态仅支持 0-停用、1-启用");
+        }
         // 校验 courseId 指向存在的课程，防止创建孤立班级（破坏课程→班级导航与统计）
         if (classGroup.getCourseId() == null || courseMapper.selectById(classGroup.getCourseId()) == null) {
             throw new BusinessException(404, "所选课程不存在");
@@ -521,6 +530,12 @@ public class CourseServiceImpl implements CourseService {
     public ClassGroup updateClassGroup(ClassGroup classGroup) {
         if (classGroup.getMaxStudentCount() != null && classGroup.getMaxStudentCount() <= 0) {
             throw new BusinessException(400, "班级容量必须大于0");
+        }
+        if (classGroup.getClassName() != null && classGroup.getClassName().isBlank()) {
+            throw new BusinessException(400, "班级名称不能为空");
+        }
+        if (classGroup.getStatus() != null && classGroup.getStatus() != 0 && classGroup.getStatus() != 1) {
+            throw new BusinessException(400, "班级状态仅支持 0-停用、1-启用");
         }
         // 校验班级存在
         ClassGroup existing = classGroupMapper.selectById(classGroup.getId());

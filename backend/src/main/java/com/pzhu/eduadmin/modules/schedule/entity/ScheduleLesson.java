@@ -2,6 +2,8 @@ package com.pzhu.eduadmin.modules.schedule.entity;
 
 import com.baomidou.mybatisplus.annotation.*;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import lombok.Data;
 
 import java.time.LocalDate;
@@ -40,7 +42,9 @@ public class ScheduleLesson {
     /** 课节时段ID（半封闭模式），null 表示自由时间排课 */
     private Long periodId;
 
-    /** 连堂数（>=1），仅 periodId 非空时生效 */
+    /** 连堂数（1-8），仅 periodId 非空时生效 */
+    @Min(value = 1, message = "连堂数不能小于1")
+    @Max(value = 8, message = "连堂数不能超过8")
     private Integer periodCount;
 
     @TableField(fill = FieldFill.INSERT)

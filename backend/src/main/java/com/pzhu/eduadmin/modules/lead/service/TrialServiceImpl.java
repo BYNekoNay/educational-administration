@@ -68,6 +68,9 @@ public class TrialServiceImpl implements TrialService {
 
     @Override
     public Page<TrialBooking> pageTrials(int pageNum, int pageSize, Integer status, Long courseId, String keyword) {
+        if (status != null && (status < STATUS_PENDING || status > STATUS_CANCELLED)) {
+            throw new BusinessException(400, "试听状态仅支持 0-4");
+        }
         LambdaQueryWrapper<TrialBooking> wrapper = new LambdaQueryWrapper<>();
         if (status != null) {
             wrapper.eq(TrialBooking::getStatus, status);
@@ -87,13 +90,21 @@ public class TrialServiceImpl implements TrialService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public TrialBooking createTrial(TrialBooking booking, Long operatorId) {
+        if (booking == null || !StringUtils.hasText(booking.getStudentName())) {
+            throw new BusinessException(400, "试听学员姓名不能为空");
+        }
+        if (!StringUtils.hasText(booking.getParentPhone())) {
+            throw new BusinessException(400, "联系电话不能为空");
+        }
+        if (booking.getCourseId() == null) {
+            throw new BusinessException(400, "试听课程不能为空");
+        }
+        booking.setStudentName(booking.getStudentName().trim());
+        booking.setParentPhone(booking.getParentPhone().trim());
         booking.setId(null);
         booking.setStatus(STATUS_PENDING);
         booking.setCheckedInAt(null);
         booking.setOperatorId(operatorId);
-        if (!StringUtils.hasText(booking.getParentPhone())) {
-            throw new BusinessException(400, "联系电话不能为空");
-        }
         // INC-117：管理端代录试听也必须建/挂线索，与家长 H5 入口保持一致。
         // 原实现只插 trial_booking，lead_id 恒为空 → 顾问的线索漏斗里看不到这条预约，
         // 试听做完线索状态也不动，「预约→到访→转化」的转化率统计对管理端录入的那部分完全失真

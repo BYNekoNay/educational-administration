@@ -286,6 +286,9 @@ public class ScheduleServiceImpl implements ScheduleService {
     @Override
     @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public ScheduleLesson createLesson(ScheduleLesson lesson) {
+        if (lesson.getPeriodCount() != null && (lesson.getPeriodCount() < 1 || lesson.getPeriodCount() > 8)) {
+            throw new BusinessException(400, "连堂数仅支持 1-8");
+        }
         // 关键字段为空时冲突检测会被跳过，导致插入无效课次
         if (lesson.getLessonDate() == null || lesson.getStartTime() == null || lesson.getEndTime() == null) {
             throw new BusinessException(400, "课次日期和起止时间不能为空");
@@ -477,6 +480,9 @@ public class ScheduleServiceImpl implements ScheduleService {
     @Transactional(rollbackFor = Exception.class)
     @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public ScheduleLesson updateLesson(ScheduleLesson lesson) {
+        if (lesson.getPeriodCount() != null && (lesson.getPeriodCount() < 1 || lesson.getPeriodCount() > 8)) {
+            throw new BusinessException(400, "连堂数仅支持 1-8");
+        }
         // 加载现有记录并合并非 null 字段，确保部分更新时冲突检测使用完整数据
         ScheduleLesson existing = scheduleLessonMapper.selectById(lesson.getId());
         if (existing == null) throw new BusinessException(404, "课次不存在或已删除");
@@ -653,9 +659,18 @@ public class ScheduleServiceImpl implements ScheduleService {
     @Transactional(rollbackFor = Exception.class)
     @CacheEvict(cacheNames = {CacheNames.DASHBOARD, CacheNames.RISK_WARNINGS, CacheNames.RISK_SUMMARY}, allEntries = true)
     public void batchCreate(List<ScheduleLesson> lessons) {
+        if (lessons == null || lessons.isEmpty()) {
+            return;
+        }
         // 批量创建同样需要逐条校验，避免空时间或非法时间段绕过冲突检测被插入
         for (int idx = 0; idx < lessons.size(); idx++) {
             ScheduleLesson lesson = lessons.get(idx);
+            if (lesson == null) {
+                throw new BusinessException(400, "第 " + (idx + 1) + " 节课次不能为空");
+            }
+            if (lesson.getPeriodCount() != null && (lesson.getPeriodCount() < 1 || lesson.getPeriodCount() > 8)) {
+                throw new BusinessException(400, "第 " + (idx + 1) + " 节连堂数仅支持 1-8");
+            }
             if (lesson.getLessonDate() == null || lesson.getStartTime() == null || lesson.getEndTime() == null) {
                 throw new BusinessException(400, "第 " + (idx + 1) + " 节课次日期和起止时间不能为空");
             }

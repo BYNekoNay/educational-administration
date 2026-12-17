@@ -61,20 +61,18 @@ public class EnrollmentContractService {
     }
 
     public List<EnrollmentContract> listByParent(Long parentUserId, Long studentId) {
-        // 兼容历史数据：按报名 parent_user_id 或家长-学员绑定关系均可查看
+        // V51：只按当前有效的家长-学员绑定关系查询，解绑后立即不可见，与报名/请假口径一致
         List<Long> boundStudentIds = parentStudentMapper.selectList(
                         new LambdaQueryWrapper<com.pzhu.eduadmin.modules.student.entity.ParentStudent>()
                                 .eq(com.pzhu.eduadmin.modules.student.entity.ParentStudent::getParentUserId, parentUserId))
                 .stream().map(com.pzhu.eduadmin.modules.student.entity.ParentStudent::getStudentId)
                 .filter(java.util.Objects::nonNull).toList();
+        if (boundStudentIds.isEmpty()) {
+            return List.of();
+        }
         List<Enrollment> enrollments = enrollmentMapper.selectList(
                 new LambdaQueryWrapper<Enrollment>()
-                        .and(w -> {
-                            w.eq(Enrollment::getParentUserId, parentUserId);
-                            if (!boundStudentIds.isEmpty()) {
-                                w.or().in(Enrollment::getStudentId, boundStudentIds);
-                            }
-                        })
+                        .in(Enrollment::getStudentId, boundStudentIds)
                         .eq(studentId != null, Enrollment::getStudentId, studentId));
         if (enrollments.isEmpty()) return List.of();
         List<Long> ids = enrollments.stream().map(Enrollment::getId).toList();

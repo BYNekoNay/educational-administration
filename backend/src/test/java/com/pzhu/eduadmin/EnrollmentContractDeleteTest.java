@@ -18,6 +18,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -35,6 +38,18 @@ class EnrollmentContractDeleteTest {
     @Mock private OperationLogService operationLogService;
     @Mock private UserMapper userMapper;
     @Mock private EntityNameResolver nameResolver;
+
+    @Test
+    @DisplayName("V51：家长解绑后合同列表不再返回历史报名合同")
+    void listByParent_unboundReturnsEmpty() {
+        when(parentStudentMapper.selectList(any())).thenReturn(java.util.List.of());
+        EnrollmentContractService service = new EnrollmentContractService(contractMapper, enrollmentMapper,
+                studentMapper, parentStudentMapper, fileAssetService, fileStorageService,
+                contractPdfService, operationLogService, userMapper, nameResolver);
+
+        assertThat(service.listByParent(1L, null)).isEmpty();
+        verify(enrollmentMapper, never()).selectList(any());
+    }
 
     @Test
     @DisplayName("删除待签合同同步 releaseBiz 释放附件归属")

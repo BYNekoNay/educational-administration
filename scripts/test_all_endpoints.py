@@ -86,9 +86,9 @@ def parse_controllers():
 
 def role_for(path):
     if path.startswith("/api/auth"): return "PUBLIC"
+    # /api/edu/exams 与 /api/edu/attendances 为教务管理端接口（SUPER_ADMIN/EDU_ADMIN），不能按教师角色测
     if path.startswith("/api/teacher") or path.startswith("/api/parent/attendance") \
-       or path.startswith("/api/parent/leave") or path.startswith("/api/edu/exams") \
-       or path.startswith("/api/learning") or path.startswith("/api/edu/attendance"):
+       or path.startswith("/api/parent/leave") or path.startswith("/api/learning"):
         # 教师类
         if path.startswith("/api/parent"): return "PARENT"
         return "TEACHER"
@@ -98,7 +98,7 @@ def role_for(path):
     return "ADMIN"
 
 def fill(path):
-    # 路径变量替换为 1（仅 GET 详情用）
+    # 路径变量替换为 1（仅 GET 详情用；DELETE 默认不发送真实请求）
     return re.sub(r"\{[^}]+\}", "1", path)
 
 # ---------- 2) 登录各角色 ----------
@@ -145,11 +145,15 @@ warns = []       # 警告（400/业务码非0/无 token 未 401）
 for verb, path, srcfile in eps:
     role = role_for(path)
     token = role_tokens.get(role)
+    if verb == "DELETE":
+        # 安全护栏：只读探活脚本绝不发真实 DELETE，避免误删演示/生产数据
+        rows.append((verb, path, role, "-", "-", "SKIP(危险写操作-未发送)", srcfile))
+        continue
     q = "pageNum=1&pageSize=10" if verb == "GET" else None
     test_path = fill(path)
     if verb == "GET":
         st, raw = req(verb, test_path, token=token, query=q)
-    elif verb in ("POST", "PUT"):
+    elif verb == "PUT":
         # 写接口默认发空对象探活；对已知需要合法入参的端点补真实 body，避免误报 500
         body = {}
         if test_path.endswith("/api/finance/salaries/calculate"):
@@ -157,7 +161,14 @@ for verb, path, srcfile in eps:
         elif test_path.endswith("/api/finance/salaries/adjustments"):
             body = {"salaryId": 1, "adjustAmount": 10, "reason": "回归校验"}
         st, raw = req(verb, test_path, token=token, body=body)
-    else:  # DELETE
+    elif verb == "POST":
+        body = {}
+        if test_path.endswith("/api/finance/salaries/calculate"):
+            body = {"salaryMonth": "2026-07", "teacherId": 4, "bonusAmount": 0}
+        elif test_path.endswith("/api/finance/salaries/adjustments"):
+            body = {"salaryId": 1, "adjustAmount": 10, "reason": "回归校验"}
+        st, raw = req(verb, test_path, token=token, body=body)
+    else:
         st, raw = req(verb, test_path, token=token)
     code, msg, _ = biz(raw)
     # 分类
@@ -193,7 +204,7 @@ print("\n--- 无 token 探活抽样 ---")
 no_token_check = 0
 for verb, path, srcfile in eps:
     role = role_for(path)
-    if role == "PUBLIC":
+    if role == "PUBLIC" or verb == "DELETE":
         continue
     if no_token_check >= 8:
         break
@@ -206,8 +217,9 @@ for verb, path, srcfile in eps:
 
 # ---------- 4) 汇总 ----------
 ok_cnt = sum(1 for r in rows if r[5] == "OK")
+skip_cnt = sum(1 for r in rows if r[5].startswith("SKIP"))
 print("\n==== 汇总 ====")
-print("端点总数: %d | OK: %d | FAIL: %d | WARN: %d" % (len(rows), ok_cnt, len(fails), len(warns)))
+print("端点总数: %d | OK: %d | FAIL: %d | WARN: %d | SKIP(DELETE): %d" % (len(rows), ok_cnt, len(fails), len(warns), skip_cnt))
 
 # ---------- 5) 写报告 ----------
 now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -215,7 +227,7 @@ lines = []
 lines.append("# 后端全量接口测试报告\n")
 lines.append("- 生成时间：%s" % now)
 lines.append("- 测试目标：运行中后端 `http://localhost:8080`（Maven 正规重建后的 eduadmin.jar）")
-lines.append("- 测试策略：解析 22 个 Controller 枚举全部端点；按 URL 前缀判定所需角色并用对应账号 token 请求；GET 带分页参数、写接口发空体探活；检查 HTTP 状态与业务码 `code`。\n")
+lines.append("- 测试策略：解析 Controller 枚举全部端点；按 URL 前缀判定所需角色并用对应账号 token 请求；GET 带分页参数、POST/PUT 发空体探活、DELETE 跳过不发送；检查 HTTP 状态与业务码 `code`。\n")
 lines.append("## 一、总体结果\n")
 lines.append("| 指标 | 数值 |")
 lines.append("|---|---|")
@@ -223,8 +235,9 @@ lines.append("| 枚举端点总数 | %d |" % len(rows))
 lines.append("| ✅ 正常(200+code=0) | %d |" % ok_cnt)
 lines.append("| ❌ 失败(404/500/公开被拦) | %d |" % len(fails))
 lines.append("| ⚠️ 警告(400/鉴权/业务码) | %d |" % len(warns))
+lines.append("| ⏭️ 跳过(DELETE 未发送) | %d |" % skip_cnt)
 lines.append("")
-lines.append("> 说明：写接口(POST/PUT/DELETE)仅发空体探活，返回 400 多为「缺必填参数」属正常，不计为缺陷；真正的缺陷是 **404(端点未注册)** 与 **500(服务端异常)**，以及**正确角色被 403 拒绝**。\n")
+lines.append("> 说明：POST/PUT 仅发空体探活，返回 400 多为「缺必填参数」属正常，不计为缺陷；DELETE 涉及真实数据删除，脚本默认跳过不发送；真正的缺陷是 **404(端点未注册)** 与 **500(服务端异常)**，以及**正确角色被 403 拒绝**。\n")
 
 lines.append("## 二、失败项（需关注）\n")
 if fails:

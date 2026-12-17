@@ -124,6 +124,9 @@ public class TeacherAttendanceController {
         if (list.size() > 100) {
             throw new com.pzhu.eduadmin.common.BusinessException(400, "单次批量考勤不能超过100条");
         }
+        if (list.stream().anyMatch(java.util.Objects::isNull)) {
+            throw new com.pzhu.eduadmin.common.BusinessException(400, "考勤列表不能包含空记录");
+        }
         // Mass assignment protection: 剥离服务端控制字段（与 AdminAttendanceController.submit 一致）
         for (com.pzhu.eduadmin.modules.attendance.entity.Attendance a : list) {
             a.setId(null);

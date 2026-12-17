@@ -109,6 +109,24 @@ class ClassMomentServiceTest {
     }
 
     @Test
+    @DisplayName("V51：client_token 幂等查询按当前教师归属隔离")
+    void create_ClientTokenScopedByTeacher() {
+        when(classMomentMapper.selectOne(any())).thenReturn(null);
+        when(classMomentMapper.insert(any(ClassMoment.class))).thenAnswer(inv -> {
+            inv.getArgument(0, ClassMoment.class).setId(101L);
+            return 1;
+        });
+
+        service.create(request("token-cross-teacher", List.of("/api/files/a.jpg")),
+                user(TEACHER_ID, "TEACHER"));
+
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper> captor =
+                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class);
+        verify(classMomentMapper).selectOne(captor.capture());
+        assertThat(captor.getValue().getSqlSegment()).contains("teacher_id");
+    }
+
+    @Test
     @DisplayName("发布成功 — 图片回填 file_asset 归属为 CLASS_MOMENT")
     void create_BindsImagesToFileAsset() {
         when(classMomentMapper.selectOne(any())).thenReturn(null);
