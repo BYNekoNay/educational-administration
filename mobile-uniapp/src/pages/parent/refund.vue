@@ -1,6 +1,6 @@
 <template>
   <view class="page-wrap">
-    <StudentSwitcher @change="onStudentChange" />
+    <StudentSwitcher ref="switcherRef" @change="onStudentChange" />
 
     <!-- 可退费报名列表 -->
     <text class="section-header">可退费报名</text>
@@ -131,7 +131,7 @@
 
 <script setup>
 import { ref, onMounted } from 'vue'
-import { onReachBottom } from '@dcloudio/uni-app'
+import { onReachBottom, onShow } from '@dcloudio/uni-app'
 import { api, getCurrentStudentId } from '@/utils/request'
 import { parseDate } from '@/utils/date'
 import { getErrorMessage } from '@/utils/error'
@@ -320,6 +320,8 @@ async function loadMoreRecords() {
 
 onMounted(loadData)
 onReachBottom(loadMoreRecords)
+const switcherRef = ref(null)
+onShow(() => { switcherRef.value?.refresh?.() })
 </script>
 
 <style scoped>

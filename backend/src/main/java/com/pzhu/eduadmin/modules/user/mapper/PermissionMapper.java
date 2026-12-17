@@ -18,6 +18,13 @@ public interface PermissionMapper extends BaseMapper<Permission> {
     @Delete("DELETE FROM role_permission WHERE permission_code = #{permissionCode}")
     int deleteRolePermissionByCode(@Param("permissionCode") String permissionCode);
 
+    /** 物理删除权限定义：表上有 UNIQUE(permission_code)，软删残留会导致同编码永久无法重建。 */
+    @Delete("DELETE FROM permission WHERE id = #{id}")
+    int physicalDeleteById(@Param("id") Long id);
+
+    @Delete("DELETE FROM permission WHERE permission_code = #{permissionCode}")
+    int physicalDeleteByCode(@Param("permissionCode") String permissionCode);
+
     /**
      * INC-147：删除授权行**之前**先取受影响角色，供回收后失效鉴权缓存使用
      * （{@code RoleServiceImpl.getRolePermissions} 有进程内缓存，不收口就会出现越权窗口）。

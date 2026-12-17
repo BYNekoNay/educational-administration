@@ -1,6 +1,6 @@
 <template>
   <view class="page-wrap">
-    <StudentSwitcher @change="onStudentChange" />
+    <StudentSwitcher ref="switcherRef" @change="onStudentChange" />
 
     <!-- Summary header -->
     <view class="summary-bar">
@@ -193,7 +193,7 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
-import { onReachBottom } from '@dcloudio/uni-app'
+import { onReachBottom, onShow } from '@dcloudio/uni-app'
 import { api, getCurrentStudentId } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
 import { useInfiniteList, normalizePage } from '@/utils/pagination'
@@ -451,6 +451,8 @@ async function loadMoreFlows_() {
 
 onMounted(loadData)
 onReachBottom(loadMoreFlows_)
+const switcherRef = ref(null)
+onShow(() => { switcherRef.value?.refresh?.() })
 </script>
 
 <style scoped>

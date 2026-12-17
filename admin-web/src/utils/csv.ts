@@ -5,7 +5,9 @@ export interface CsvColumn<T> {
 }
 
 function escapeCell(value: unknown): string {
-  const text = value == null ? '' : String(value)
+  let text = value == null ? '' : String(value)
+  // 防 CSV 公式注入：Excel 会执行以 = + - @ 制表符/回车开头的单元格
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
 

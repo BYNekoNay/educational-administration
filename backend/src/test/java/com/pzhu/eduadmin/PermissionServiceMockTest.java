@@ -176,12 +176,12 @@ class PermissionServiceMockTest {
         p.setPermissionCode("menu:delete");
         when(permissionMapper.selectById(1L)).thenReturn(p);
         when(rolePermissionMapper.delete(any(LambdaQueryWrapper.class))).thenReturn(1);
-        when(permissionMapper.deleteById(1L)).thenReturn(1);
+        when(permissionMapper.physicalDeleteById(1L)).thenReturn(1);
 
 
         permissionService.delete(1L);
 
         verify(rolePermissionMapper).delete(any(LambdaQueryWrapper.class));
-        verify(permissionMapper).deleteById(1L);
+        verify(permissionMapper).physicalDeleteById(1L);
     }
 }

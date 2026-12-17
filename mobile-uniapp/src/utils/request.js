@@ -130,14 +130,24 @@ export function uploadFile(filePath) {
       header: { Authorization: token ? `Bearer ${token}` : '' },
       success(res) {
         if (res.statusCode === 401) {
-          handleUnauthorized()
+          // 仅当 401 对应本次上传使用的 token 时才清理会话，避免旧请求迟到误踢新登录会话
+          if ((uni.getStorageSync('token') || '') === token) {
+            handleUnauthorized()
+          }
           const err = new Error('登录已过期')
           err._handled = true
           reject(err)
           return
         }
         if (res.statusCode < 200 || res.statusCode >= 300) {
-          const msg = getErrorMessage({ statusCode: res.statusCode }, '上传失败')
+          let serverMsg = ''
+          try {
+            const body = typeof res.data === 'string' ? JSON.parse(res.data) : res.data
+            serverMsg = body && body.message ? String(body.message) : ''
+          } catch {
+            // 非 JSON 错误体按状态码兜底
+          }
+          const msg = serverMsg || getErrorMessage({ statusCode: res.statusCode }, '上传失败')
           // 与业务错误一致：统一在此提示并标记已处理，调用页 catch 不再重复弹窗
           uni.showToast({ title: msg, icon: 'none' })
           const err = new Error(msg)
@@ -157,10 +167,24 @@ export function uploadFile(filePath) {
           }
           resolve(data.data.url)
         } catch (error) {
-          reject(error)
+          if (error && error._handled) {
+            reject(error)
+            return
+          }
+          const msg = getErrorMessage(error, '上传失败')
+          uni.showToast({ title: msg, icon: 'none' })
+          const err = error instanceof Error ? error : new Error(msg)
+          err._handled = true
+          reject(err)
         }
       },
-      fail: reject,
+      fail(error) {
+        const msg = getErrorMessage(error, '上传失败')
+        uni.showToast({ title: msg, icon: 'none' })
+        const err = error instanceof Error ? error : new Error(msg)
+        err._handled = true
+        reject(err)
+      },
     })
   })
 }
@@ -169,10 +193,21 @@ export function downloadProtectedFile(url) {
   if (!url) return Promise.resolve('')
   const token = uni.getStorageSync('token') || ''
   const protectedUrl = url.startsWith('/files/') ? `/api${url}` : url
+  // 外部绝对 URL 不带 Authorization，避免把当前登录凭据泄露给第三方域名
+  const isAbsolute = /^https?:\/\//i.test(url)
+  let sameOrigin = false
+  if (isAbsolute && typeof window !== 'undefined' && window.location) {
+    try {
+      sameOrigin = new URL(url).origin === window.location.origin
+    } catch {
+      sameOrigin = false
+    }
+  }
+  const includeAuth = !isAbsolute || sameOrigin
   return new Promise((resolve, reject) => {
     uni.downloadFile({
       url: BASE_URL + protectedUrl,
-      header: { Authorization: token ? `Bearer ${token}` : '' },
+      header: includeAuth && token ? { Authorization: `Bearer ${token}` } : {},
       success(result) {
         const headers = result.header || {}
         const contentType = String(headers['content-type'] || headers['Content-Type'] || '')
@@ -188,7 +223,9 @@ export function downloadProtectedFile(url) {
         if (result.statusCode === 200) {
           resolve(result.tempFilePath)
         } else if (result.statusCode === 401) {
-          handleUnauthorized()
+          if (includeAuth && (uni.getStorageSync('token') || '') === token) {
+            handleUnauthorized()
+          }
           const err = new Error('登录已过期')
           err._handled = true
           reject(err)

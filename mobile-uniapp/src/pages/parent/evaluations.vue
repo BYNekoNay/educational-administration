@@ -1,6 +1,6 @@
 <template>
   <view class="page-wrap">
-    <StudentSwitcher @change="onStudentChange" />
+    <StudentSwitcher ref="switcherRef" @change="onStudentChange" />
     <text class="page-title">课程评价</text>
     <text class="page-sub">对已结课课次或课程/教师进行评分</text>
 
@@ -85,6 +85,7 @@
 
 <script setup>
 import { ref, onMounted } from 'vue'
+import { onShow } from '@dcloudio/uni-app'
 import { api, getCurrentStudentId } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
 import StudentSwitcher from '@/components/StudentSwitcher.vue'
@@ -220,6 +221,8 @@ async function submitEval() {
 }
 
 onMounted(loadAll)
+const switcherRef = ref(null)
+onShow(() => { switcherRef.value?.refresh?.() })
 </script>
 
 <style scoped>

@@ -205,8 +205,8 @@ class UserServiceMockTest {
     @Test
     @DisplayName("updateUser — 角色变更时应递增 version")
     void updateUser_roleChanged_incrementsVersion() {
-        User existing = buildExistingUser(1L, "STUDENT", 1);
-        when(userMapper.selectById(1L)).thenReturn(existing);
+        User existing = buildExistingUser(2L, "STUDENT", 1);
+        when(userMapper.selectById(2L)).thenReturn(existing);
         when(userMapper.updateById(any(User.class))).thenReturn(1);
         // version 通过单独的原子 SQL 递增
         when(userMapper.update(any(), any())).thenReturn(1);
@@ -215,12 +215,40 @@ class UserServiceMockTest {
         req.setRoleCode("TEACHER");
         req.setSpecialtyCourseIds(List.of(10L, 20L));
 
-        User result = userService.updateUser(1L, req);
+        User result = userService.updateUser(2L, req);
 
         assertThat(result).isNotNull();
         assertThat(result.getRoleCode()).isEqualTo("TEACHER");
         // version 通过原子 SQL 递增，验证 update(null, wrapper) 被调用
         verify(userMapper).update(any(), any());
+    }
+
+    @Test
+    @DisplayName("updateUser — 禁止修改当前登录账号自身角色")
+    void updateUser_selfRoleChange_rejected() {
+        User existing = buildExistingUser(1L, "SUPER_ADMIN", 1);
+        when(userMapper.selectById(1L)).thenReturn(existing);
+        UpdateUserRequest req = buildUpdateRequest();
+        req.setRoleCode("TEACHER");
+
+        assertThatThrownBy(() -> userService.updateUser(1L, req))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("不能修改当前登录账号的角色");
+
+        verify(userMapper, never()).updateById(any(User.class));
+    }
+
+    @Test
+    @DisplayName("updateUserStatus — 禁止禁用当前登录账号自身")
+    void updateUserStatus_selfDisable_rejected() {
+        User existing = buildExistingUser(1L, "SUPER_ADMIN", 1);
+        when(userMapper.selectById(1L)).thenReturn(existing);
+
+        assertThatThrownBy(() -> userService.updateUserStatus(1L, 0))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("不能禁用当前登录账号");
+
+        verify(userMapper, never()).update(any(), any());
     }
 
     // ========== 5. updateUser() — 角色不变时不递增 version ==========
@@ -248,12 +276,12 @@ class UserServiceMockTest {
     @Test
     @DisplayName("updateUserStatus — 禁用用户应递增 version")
     void updateUserStatus_disableUser_incrementsVersion() {
-        User existing = buildExistingUser(1L, "STUDENT", 1);
-        when(userMapper.selectById(1L)).thenReturn(existing);
+        User existing = buildExistingUser(2L, "STUDENT", 1);
+        when(userMapper.selectById(2L)).thenReturn(existing);
         // 现在使用 update(null, wrapper) 原子递增 version
         when(userMapper.update(any(), any())).thenReturn(1);
 
-        userService.updateUserStatus(1L, 0);
+        userService.updateUserStatus(2L, 0);
 
         // version 通过原子 SQL 递增，不再修改 Java 对象
         verify(userMapper).update(any(), any());

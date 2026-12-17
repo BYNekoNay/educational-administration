@@ -88,7 +88,7 @@
 import { ref } from 'vue'
 import { onShow, onReachBottom } from '@dcloudio/uni-app'
 import { api } from '@/utils/request'
-import { formatBadge, shouldShowBadge } from '@/utils/unread-count'
+import { syncTabBarBadge } from '@/utils/tabbar'
 import { buildNotificationUrl } from '@/utils/notification-link'
 import { fetchAllPages } from '@/utils/pagination'
 
@@ -174,11 +174,7 @@ async function openNotification(item) {
         item.isRead = 1
         unreadTotal.value = Math.max(0, unreadTotal.value - 1)
         // 单条已读后立即同步消息 Tab 角标，不必等离开再切回
-        if (shouldShowBadge(unreadTotal.value)) {
-          uni.setTabBarBadge({ index: 2, text: formatBadge(unreadTotal.value) })
-        } else {
-          uni.removeTabBarBadge({ index: 2 })
-        }
+        syncTabBarBadge(unreadTotal.value, 2)
       } catch (e) {}
     }
     const url = buildNotificationUrl(item.type, item.relatedId, roleCode.value)
@@ -199,7 +195,7 @@ async function markAllRead() {
     await api({ url: '/api/notifications/read-all', method: 'PUT' })
     recentNotices.value.forEach(i => { i.isRead = 1 })
     unreadTotal.value = 0
-    uni.removeTabBarBadge({ index: 2 })
+    syncTabBarBadge(0, 2)
   } catch (e) {
     if (!e || !e._handled) uni.showToast({ title: '操作失败', icon: 'none' })
   } finally {
@@ -225,11 +221,7 @@ async function refreshUnreadBadge() {
     const res = await api({ url: '/api/notifications/unread-count' })
     const n = Number(res.data) || 0
     unreadTotal.value = n
-    if (shouldShowBadge(n)) {
-      uni.setTabBarBadge({ index: 2, text: formatBadge(n) })
-    } else {
-      uni.removeTabBarBadge({ index: 2 })
-    }
+    syncTabBarBadge(n, 2)
   } catch (e) {
     // 静默失败：保留上一次的角标值
     if (!e || !e._handled) console.warn('未读消息角标刷新失败', e)

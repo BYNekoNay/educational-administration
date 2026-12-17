@@ -185,6 +185,8 @@ export function buildMiniSchedule(lessons: ScheduleLesson[], input: MiniSchedule
 
   if (expect) {
     for (const slot of targetOthers) {
+      // 同日调课时 targetOthers 会保留本条课次原时段，跳过自身避免误报“同班/同教师/同教室”
+      if (slot.id === input.lessonId) continue
       if (!overlaps(moved.start, moved.end, slot.start, slot.end)) continue
       const lesson = display.find((l) => l.id === slot.id)
       if (!lesson) continue
@@ -207,7 +209,7 @@ export function buildMiniSchedule(lessons: ScheduleLesson[], input: MiniSchedule
     ? [{
         date: targetDate,
         weekday: weekdayOf(targetDate),
-        slots: sortSlots(expect ? [...origSlots, movedSlot] : origSlots),
+        slots: sortSlots(expect ? [...targetOthers, movedSlot] : origSlots),
       }]
     : [
         { date: origDate, weekday: weekdayOf(origDate), slots: origSlots },

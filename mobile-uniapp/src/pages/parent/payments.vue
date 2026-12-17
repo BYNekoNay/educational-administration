@@ -1,6 +1,6 @@
 <template>
   <view class="page-wrap">
-    <StudentSwitcher @change="onStudentChange" />
+    <StudentSwitcher ref="switcherRef" @change="onStudentChange" />
 
     <!-- Summary bar: total amount + total lessons -->
     <view class="summary-bar">
@@ -84,7 +84,7 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { onReachBottom } from '@dcloudio/uni-app'
+import { onReachBottom, onShow } from '@dcloudio/uni-app'
 import { api, getCurrentStudentId } from '@/utils/request'
 import { parseDate } from '@/utils/date'
 import { getErrorMessage } from '@/utils/error'
@@ -225,6 +225,8 @@ async function loadMorePayments_() {
 
 onMounted(loadData)
 onReachBottom(loadMorePayments_)
+const switcherRef = ref(null)
+onShow(() => { switcherRef.value?.refresh?.() })
 </script>
 
 <style scoped>

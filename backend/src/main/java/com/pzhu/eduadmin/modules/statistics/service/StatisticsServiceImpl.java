@@ -705,7 +705,9 @@ public class StatisticsServiceImpl implements StatisticsService {
                         new LambdaQueryWrapper<com.pzhu.eduadmin.modules.lead.entity.TrialBooking>()
                                 .select(com.pzhu.eduadmin.modules.lead.entity.TrialBooking::getLeadId,
                                         com.pzhu.eduadmin.modules.lead.entity.TrialBooking::getStatus,
-                                        com.pzhu.eduadmin.modules.lead.entity.TrialBooking::getCheckedInAt));
+                                        com.pzhu.eduadmin.modules.lead.entity.TrialBooking::getCheckedInAt)
+                                // 仅统计已确认/已完成/已到店等有效试听，排除 0-待确认与 4-已取消
+                                .in(com.pzhu.eduadmin.modules.lead.entity.TrialBooking::getStatus, List.of(1, 2, 3)));
                 Set<Long> closedBooked = new HashSet<>();
                 Set<Long> closedVisited = new HashSet<>();
                 if (bookings != null) {

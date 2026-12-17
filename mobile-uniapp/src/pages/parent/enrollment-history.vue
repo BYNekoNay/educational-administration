@@ -1,6 +1,6 @@
 <template>
   <view class="page-wrap">
-    <StudentSwitcher @change="onStudentChange" />
+    <StudentSwitcher ref="switcherRef" @change="onStudentChange" />
     <text class="page-title">报名记录</text>
     <text class="page-sub">查看报名状态与审核进度</text>
 
@@ -139,7 +139,7 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { onReachBottom } from '@dcloudio/uni-app'
+import { onReachBottom, onShow } from '@dcloudio/uni-app'
 import { api, downloadProtectedFile, getCurrentStudentId } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
 import { useInfiniteList } from '@/utils/pagination'
@@ -479,6 +479,8 @@ onUnmounted(() => {
   blobRevokeTimers.clear()
   // #endif
 })
+const switcherRef = ref(null)
+onShow(() => { switcherRef.value?.refresh?.() })
 </script>
 
 <style scoped>

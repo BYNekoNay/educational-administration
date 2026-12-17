@@ -1,6 +1,6 @@
 <template>
   <view class="page-wrap">
-    <StudentSwitcher @change="onStudentChange" />
+    <StudentSwitcher ref="switcherRef" @change="onStudentChange" />
     <text class="page-title">成长报告</text>
     <text class="page-sub">老师发布的阶段成长报告</text>
 
@@ -114,7 +114,7 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { onReachBottom } from '@dcloudio/uni-app'
+import { onReachBottom, onShow } from '@dcloudio/uni-app'
 import { api, getCurrentStudentId } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
 import { useInfiniteList, normalizePage } from '@/utils/pagination'
@@ -290,6 +290,8 @@ async function loadMoreReports_() {
 
 onMounted(loadData)
 onReachBottom(loadMoreReports_)
+const switcherRef = ref(null)
+onShow(() => { switcherRef.value?.refresh?.() })
 </script>
 
 <style scoped>

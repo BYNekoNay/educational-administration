@@ -6,8 +6,10 @@ export const useNotificationStore = defineStore('notification', () => {
   const unreadCount = ref(0)
   let eventSource: EventSource | null = null
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
-  // 连续失败次数：仅在连接成功（onopen）时归零；disconnect() 不清零，
-  // 否则 onerror → disconnect → connect 链路会把退避计数反复重置为 1
+  let stableTimer: ReturnType<typeof setTimeout> | null = null
+  // 连续失败次数：仅在连接持续存活 30s 后归零；disconnect() 不清零，
+  // 否则 onerror → disconnect → connect 链路会把退避计数反复重置为 1；
+  // onopen 立即归零则会在多标签互踢（1-2s 断线）时退化成固定频率无限刷接口
   let retryAttempts = 0
   // 连接代际序号：connect()/disconnect() 均自增。await streamTicket() 期间可能发生
   // 登出/切换账号/新连接发起，序号变化说明本次连接已过期，不能再挂 EventSource 或继续重连
@@ -57,9 +59,15 @@ export const useNotificationStore = defineStore('notification', () => {
     eventSource = es
 
     es.onopen = () => {
-      // 连接稳定后重置退避计数，并重新对齐未读数（断线期间的事件推送不会重放）
-      retryAttempts = 0
+      // 连接稳定存活 30s 后才重置退避计数，并重新对齐未读数
       fetchUnreadCount()
+      if (stableTimer) clearTimeout(stableTimer)
+      stableTimer = setTimeout(() => {
+        if (seq === connectSeq && eventSource === es) {
+          retryAttempts = 0
+        }
+        stableTimer = null
+      }, 30000)
     }
 
     es.addEventListener('notification', (e) => {
@@ -90,6 +98,10 @@ export const useNotificationStore = defineStore('notification', () => {
     if (reconnectTimer) {
       clearTimeout(reconnectTimer)
       reconnectTimer = null
+    }
+    if (stableTimer) {
+      clearTimeout(stableTimer)
+      stableTimer = null
     }
     if (eventSource) {
       eventSource.close()

@@ -111,14 +111,23 @@ public class ScheduleShareService {
                 || share.getExpireTime().isBefore(LocalDateTime.now())) {
             throw new BusinessException(410, "分享链接已失效");
         }
+        // 公开访问前校验学员仍存活且家长绑定关系仍有效，避免解绑/删学员后旧链接继续泄露课表
+        Student student = studentMapper.selectById(share.getStudentId());
+        Long bindingCount = student == null || share.getStudentId() == null
+                ? 0L
+                : parentStudentMapper.selectCount(new LambdaQueryWrapper<ParentStudent>()
+                        .eq(ParentStudent::getParentUserId, share.getParentUserId())
+                        .eq(ParentStudent::getStudentId, share.getStudentId()));
+        if (student == null || bindingCount == null || bindingCount == 0) {
+            throw new BusinessException(410, "分享链接已失效");
+        }
         share.setViewCount((share.getViewCount() != null ? share.getViewCount() : 0) + 1);
         share.setLastViewTime(LocalDateTime.now());
         shareMapper.updateById(share);
 
-        Student student = studentMapper.selectById(share.getStudentId());
         PublicScheduleShareVO vo = new PublicScheduleShareVO();
-        vo.setStudentName(student != null ? maskName(student.getName()) : "学员");
-        vo.setContactPhone(student != null ? maskPhone(student.getContactPhone()) : "");
+        vo.setStudentName(maskName(student.getName()));
+        vo.setContactPhone(maskPhone(student.getContactPhone()));
         vo.setExpireTime(share.getExpireTime());
         List<ScheduleLesson> lessons = attendanceService.getStudentSchedules(share.getStudentId());
         // INC-44：公开链接只返回白名单字段。原来直接把 ScheduleLesson 实体（含 leaveStatus、

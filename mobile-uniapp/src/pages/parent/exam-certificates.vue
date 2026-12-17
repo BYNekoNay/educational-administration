@@ -1,6 +1,6 @@
 <template>
   <view class="page-wrap">
-    <StudentSwitcher @change="onStudentChange" />
+    <StudentSwitcher ref="switcherRef" @change="onStudentChange" />
     <text class="page-title">考级与证书</text>
     <text class="page-sub">考级成绩与电子证书查询</text>
 
@@ -74,6 +74,7 @@
 
 <script setup>
 import { ref, onMounted, onUnmounted } from 'vue'
+import { onShow } from '@dcloudio/uni-app'
 import { api, downloadProtectedFile, getCurrentStudentId } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
 import StudentSwitcher from '@/components/StudentSwitcher.vue'
@@ -230,6 +231,8 @@ onUnmounted(() => {
   blobRevokeTimers.clear()
   // #endif
 })
+const switcherRef = ref(null)
+onShow(() => { switcherRef.value?.refresh?.() })
 </script>
 
 <style scoped>

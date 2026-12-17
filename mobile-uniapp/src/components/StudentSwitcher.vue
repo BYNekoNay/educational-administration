@@ -17,7 +17,7 @@
         v-for="s in students"
         :key="s.id || s.studentId"
         class="switcher-item"
-        :class="{ 'switcher-item-active': (s.id || s.studentId) === currentId }"
+        :class="{ 'switcher-item-active': isCurrent(s) }"
         @click.stop="select(s)"
       >
         <view class="switcher-item-avatar">
@@ -27,7 +27,7 @@
           <text class="switcher-item-name">{{ s.name || '未命名' }}</text>
           <text class="switcher-item-id">ID: {{ s.id || s.studentId }}</text>
         </view>
-        <view v-if="(s.id || s.studentId) === currentId" class="switcher-check">
+        <view v-if="isCurrent(s)" class="switcher-check">
           <text style="color:#0E7490;font-size:32rpx">&#10003;</text>
         </view>
       </view>
@@ -42,11 +42,30 @@ import { getMyStudents, getCurrentStudentId, setCurrentStudentId } from '@/utils
 const emit = defineEmits(['change'])
 
 const open = ref(false)
-const students = ref(getMyStudents())
-const currentId = ref(getCurrentStudentId())
+const students = ref([])
+const currentId = ref('')
+
+function studentIdOf(s) {
+  return s ? (s.id != null ? s.id : s.studentId) : ''
+}
+
+function sameId(a, b) {
+  return String(a ?? '') === String(b ?? '')
+}
+
+function isCurrent(s) {
+  return sameId(studentIdOf(s), currentId.value)
+}
+
+function refresh() {
+  students.value = getMyStudents()
+  currentId.value = getCurrentStudentId()
+}
+
+refresh()
 
 const currentStudent = computed(() => {
-  return students.value.find(s => (s.id || s.studentId) === currentId.value)
+  return students.value.find(s => isCurrent(s))
 })
 
 const currentName = computed(() => {
@@ -60,12 +79,14 @@ function toggle() {
 }
 
 function select(s) {
-  const id = s.id || s.studentId
+  const id = studentIdOf(s)
   currentId.value = id
   setCurrentStudentId(id)
   open.value = false
   emit('change', id)
 }
+
+defineExpose({ refresh })
 </script>
 
 <style scoped>

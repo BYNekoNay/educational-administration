@@ -144,7 +144,7 @@ public class SysConfigServiceImpl implements SysConfigService {
         if (existing.getEditable() == null || existing.getEditable() != 1) {
             throw new BusinessException(400, "该参数不可在线编辑");
         }
-        validateByType(existing.getValueType(), value);
+        validateByType(existing.getConfigKey(), existing.getValueType(), value);
 
         existing.setConfigValue(value.trim());
         existing.setOperatorId(operatorId);
@@ -213,7 +213,7 @@ public class SysConfigServiceImpl implements SysConfigService {
         }
     }
 
-    private void validateByType(String valueType, String value) {
+    private void validateByType(String configKey, String valueType, String value) {
         String v = value.trim();
         switch (valueType == null ? "" : valueType) {
             case "INT" -> {
@@ -223,7 +223,12 @@ public class SysConfigServiceImpl implements SysConfigService {
                 } catch (NumberFormatException e) {
                     throw new BusinessException(400, "参数值必须为整数");
                 }
-                if (parsed <= 0) throw new BusinessException(400, "参数值必须为正数");
+                // 明确允许 0 的业务参数：0 表示当天失效/不补录，支持在线配置为 0
+                boolean allowZero = "enrollment.pending_expire_days".equals(configKey)
+                        || "exam.result_backfill_days".equals(configKey);
+                if (allowZero ? parsed < 0 : parsed <= 0) {
+                    throw new BusinessException(400, allowZero ? "参数值不能为负数" : "参数值必须为正数");
+                }
             }
             case "DECIMAL" -> {
                 BigDecimal parsed;

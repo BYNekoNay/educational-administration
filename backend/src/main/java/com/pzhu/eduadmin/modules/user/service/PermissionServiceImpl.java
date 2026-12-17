@@ -121,8 +121,8 @@ public class PermissionServiceImpl implements PermissionService {
                 .collect(java.util.stream.Collectors.toList());
         rolePermissionMapper.delete(new LambdaQueryWrapper<RolePermission>()
                 .eq(RolePermission::getPermissionCode, permission.getPermissionCode()));
-        // 删除权限定义
-        permissionMapper.deleteById(id);
+        // 删除权限定义（物理删除，避免 @TableLogic 软删残留占用 UNIQUE(permission_code)）
+        permissionMapper.physicalDeleteById(id);
         // 立即失效角色权限缓存并吊销该角色旧 Token，否则被删权限重启前仍可越权访问
         if (!affectedRoles.isEmpty()) {
             roleService.invalidatePermissions(affectedRoles);

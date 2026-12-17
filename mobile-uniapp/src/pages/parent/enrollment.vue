@@ -1,6 +1,6 @@
 <template>
   <view class="page-wrap">
-    <StudentSwitcher @change="onStudentChange" />
+    <StudentSwitcher ref="switcherRef" @change="onStudentChange" />
     <text class="page-title">在线报名</text>
     <text class="page-sub">浏览课程并选择合适的开班</text>
 
@@ -262,6 +262,7 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue'
+import { onShow } from '@dcloudio/uni-app'
 import { api, getCurrentStudentId, getMyStudents, downloadProtectedFile } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
 import StudentSwitcher from '@/components/StudentSwitcher.vue'
@@ -609,6 +610,8 @@ onMounted(() => {
   refreshStudentName()
   fetchEnrollmentSnapshot()
 })
+const switcherRef = ref(null)
+onShow(() => { switcherRef.value?.refresh?.() })
 </script>
 
 <style scoped>

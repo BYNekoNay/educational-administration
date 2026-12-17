@@ -168,6 +168,10 @@ public class UserServiceImpl implements UserService {
             user.setHireDate(request.getHireDate());
         }
         if (request.getRoleCode() != null && !request.getRoleCode().equals(user.getRoleCode())) {
+            var currentUser = com.pzhu.eduadmin.security.CurrentUserHolder.get();
+            if (currentUser != null && id != null && id.equals(currentUser.getUserId())) {
+                throw new BusinessException(400, "不能修改当前登录账号的角色");
+            }
             // 校验角色编码是否存在
             if (roleMapper.selectCount(new LambdaQueryWrapper<Role>().eq(Role::getRoleCode, request.getRoleCode())) == 0) {
                 throw new BusinessException(400, "角色编码不存在: " + request.getRoleCode());
@@ -236,6 +240,12 @@ public class UserServiceImpl implements UserService {
         User user = userMapper.selectById(id);
         if (user == null) {
             throw new BusinessException("用户不存在");
+        }
+        if (status != null && status != 1) {
+            var currentUser = com.pzhu.eduadmin.security.CurrentUserHolder.get();
+            if (currentUser != null && id != null && id.equals(currentUser.getUserId())) {
+                throw new BusinessException(400, "不能禁用当前登录账号");
+            }
         }
         // 保护最后一个 SUPER_ADMIN，防止系统永久不可管理
         if (status != 1 && "SUPER_ADMIN".equals(user.getRoleCode())) {

@@ -1,6 +1,6 @@
 <template>
   <view class="page-wrap">
-    <StudentSwitcher @change="onStudentChange" />
+    <StudentSwitcher ref="switcherRef" @change="onStudentChange" />
     <text class="page-title">课堂瞬间</text>
     <text class="page-sub">老师分享的课堂花絮</text>
 
@@ -41,7 +41,7 @@
 
 <script setup>
 import { ref, onMounted, onUnmounted } from 'vue'
-import { onReachBottom } from '@dcloudio/uni-app'
+import { onReachBottom, onShow } from '@dcloudio/uni-app'
 import { api, downloadProtectedFile, getCurrentStudentId } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
 import { mapWithLimit, revokeObjectUrls } from '@/utils/image-batch'
@@ -153,6 +153,8 @@ onUnmounted(() => {
   releaseAll()
 })
 onReachBottom(loadMoreMoments_)
+const switcherRef = ref(null)
+onShow(() => { switcherRef.value?.refresh?.() })
 </script>
 
 <style scoped>

@@ -1,6 +1,6 @@
 <template>
   <view class="page-wrap">
-    <StudentSwitcher @change="onStudentChange" />
+    <StudentSwitcher ref="switcherRef" @change="onStudentChange" />
     <text class="page-title">学情查看</text>
 
     <!-- Tab bar -->
@@ -201,7 +201,7 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { onReachBottom } from '@dcloudio/uni-app'
+import { onReachBottom, onShow } from '@dcloudio/uni-app'
 import { api, downloadProtectedFile, uploadFile, getCurrentStudentId } from '@/utils/request'
 import { getErrorMessage } from '@/utils/error'
 import { useInfiniteList, normalizePage } from '@/utils/pagination'
@@ -547,6 +547,8 @@ onReachBottom(() => {
   if (tab.value === 0) loadMoreAttendances()
   else if (tab.value === 1) loadMoreHomeworks_()
 })
+const switcherRef = ref(null)
+onShow(() => { switcherRef.value?.refresh?.() })
 </script>
 
 <style scoped>

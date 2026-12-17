@@ -508,6 +508,14 @@ public class StudentServiceImpl implements StudentService {
         // 清理由该学员的家长绑定关系，避免遗留孤立 parent_student 行
         parentStudentMapper.delete(new LambdaQueryWrapper<ParentStudent>()
                 .eq(ParentStudent::getStudentId, id));
+        // 同步失效该学员的全部有效课表分享链接，避免公开链接继续泄露已删学员课表
+        if (scheduleShareMapper != null) {
+            scheduleShareMapper.update(null,
+                    new LambdaUpdateWrapper<com.pzhu.eduadmin.modules.evaluation.entity.ScheduleShare>()
+                            .eq(com.pzhu.eduadmin.modules.evaluation.entity.ScheduleShare::getStudentId, id)
+                            .eq(com.pzhu.eduadmin.modules.evaluation.entity.ScheduleShare::getStatus, 1)
+                            .set(com.pzhu.eduadmin.modules.evaluation.entity.ScheduleShare::getStatus, 0));
+        }
         return studentMapper.deleteById(id) > 0;
     }
 
@@ -598,6 +606,7 @@ public class StudentServiceImpl implements StudentService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public boolean unbindParent(Long studentId, Long parentUserId) {
         int rows = parentStudentMapper.physicalDelete(studentId, parentUserId);
         if (rows == 0) {
@@ -605,17 +614,12 @@ public class StudentServiceImpl implements StudentService {
         }
         // V43：解绑后立即失效该家长对本学员的课表分享链接，避免公开链接继续泄露课表
         if (scheduleShareMapper != null) {
-            try {
-                scheduleShareMapper.update(null,
-                        new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<
-                                com.pzhu.eduadmin.modules.evaluation.entity.ScheduleShare>()
-                                .eq(com.pzhu.eduadmin.modules.evaluation.entity.ScheduleShare::getParentUserId, parentUserId)
-                                .eq(com.pzhu.eduadmin.modules.evaluation.entity.ScheduleShare::getStudentId, studentId)
-                                .eq(com.pzhu.eduadmin.modules.evaluation.entity.ScheduleShare::getStatus, 1)
-                                .set(com.pzhu.eduadmin.modules.evaluation.entity.ScheduleShare::getStatus, 0));
-            } catch (Exception e) {
-                LOGGER.warn("解绑家长失效课表分享链接失败: studentId={}, parentUserId={}", studentId, parentUserId, e);
-            }
+            scheduleShareMapper.update(null,
+                    new LambdaUpdateWrapper<com.pzhu.eduadmin.modules.evaluation.entity.ScheduleShare>()
+                            .eq(com.pzhu.eduadmin.modules.evaluation.entity.ScheduleShare::getParentUserId, parentUserId)
+                            .eq(com.pzhu.eduadmin.modules.evaluation.entity.ScheduleShare::getStudentId, studentId)
+                            .eq(com.pzhu.eduadmin.modules.evaluation.entity.ScheduleShare::getStatus, 1)
+                            .set(com.pzhu.eduadmin.modules.evaluation.entity.ScheduleShare::getStatus, 0));
         }
         // 日志记录失败不应影响解绑业务操作
         try {

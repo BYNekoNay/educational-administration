@@ -66,7 +66,7 @@ const routes: RouteRecordRaw[] = [
         path: 'edu/students/:id',
         name: 'StudentDetail',
         component: () => import('@/views/edu/StudentDetail.vue'),
-        meta: { title: '学员详情', permission: 'menu:student' }
+        meta: { title: '学员详情', permission: 'menu:student', activeMenu: '/edu/students' }
       },
       {
         path: 'edu/courses',

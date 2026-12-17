@@ -59,6 +59,7 @@ const emit = defineEmits<{
 }>()
 
 const uploading = ref(false)
+const uploadingCount = ref(0)
 const fileList = ref<any[]>([])
 // 本地维护最新 URL 列表：多文件并发上传时各自基于最新值追加，避免互相覆盖丢图
 const currentUrls = ref<string[]>([])
@@ -89,6 +90,7 @@ function pushUrl(url: string) {
 }
 
 async function customUpload(options: any) {
+  uploadingCount.value++
   uploading.value = true
   try {
     const formData = new FormData()
@@ -108,7 +110,8 @@ async function customUpload(options: any) {
     showError(e, '上传失败')
     options.onError(e)
   } finally {
-    uploading.value = false
+    uploadingCount.value = Math.max(0, uploadingCount.value - 1)
+    uploading.value = uploadingCount.value > 0
   }
 }
 

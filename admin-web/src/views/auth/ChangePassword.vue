@@ -19,7 +19,7 @@
         </el-form-item>
       </el-form>
 
-      <el-button type="primary" :loading="saving" style="width: 100%" @click="submit">
+      <el-button type="primary" :loading="saving" data-readonly-allow style="width: 100%" @click="submit">
         确认修改
       </el-button>
     </el-card>

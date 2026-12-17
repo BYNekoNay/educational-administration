@@ -47,9 +47,14 @@ async function loadList() {
 
 async function handleClick(n: any) {
   if (!n.isRead) {
-    try { await notificationApi.markRead(n.id) } catch {}
-    store.unreadCount = Math.max(0, store.unreadCount - 1)
-    n.isRead = 1
+    try {
+      await notificationApi.markRead(n.id)
+      n.isRead = 1
+      store.unreadCount = Math.max(0, store.unreadCount - 1)
+    } catch {
+      // 标记失败不改状态、不扣未读数，避免未读角标与列表失真
+      return
+    }
   }
 }
 

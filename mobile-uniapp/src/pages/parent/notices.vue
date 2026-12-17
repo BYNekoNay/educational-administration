@@ -73,6 +73,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { onReachBottom } from '@dcloudio/uni-app'
 import { api } from '@/utils/request'
+import { syncTabBarBadge } from '@/utils/tabbar'
 import { buildNotificationUrl } from '@/utils/notification-link'
 import { useInfiniteList, fetchAllPages, normalizePage } from '@/utils/pagination'
 
@@ -180,7 +181,7 @@ async function markAllRead() {
   try {
     await api({ url: '/api/notifications/read-all', method: 'PUT' })
     personalNotices.value.forEach(i => { i.isRead = 1 })
-    uni.removeTabBarBadge({ index: 2 })
+    syncTabBarBadge(0, 2)
   } catch (e) {
     if (!e || !e._handled) uni.showToast({ title: '操作失败', icon: 'none' })
   }

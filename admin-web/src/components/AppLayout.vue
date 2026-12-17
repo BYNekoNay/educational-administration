@@ -119,7 +119,7 @@ onUnmounted(() => {
   notificationStore.disconnect()
 })
 
-const activeMenu = computed(() => route.path)
+const activeMenu = computed(() => (route.meta?.activeMenu as string) || route.path)
 const pageTitle = computed(() => (route.meta?.title as string) || '')
 
 const roleNameMap: Record<string, string> = {

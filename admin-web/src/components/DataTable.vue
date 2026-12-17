@@ -48,7 +48,7 @@
       :page-sizes="pageSizes"
       layout="total, sizes, prev, pager, next, jumper"
       @current-change="(p: number) => emit('page-change', p, pageSize)"
-      @size-change="(s: number) => emit('page-change', pageNum, s)"
+      @size-change="(s: number) => emit('page-change', 1, s)"
     />
   </div>
 </template>

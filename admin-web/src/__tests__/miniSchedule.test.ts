@@ -100,6 +100,27 @@ describe('调课审核两日课表', () => {
     expect(s.columns[0].slots.map((x) => x.start)).toEqual(['09:00', '14:00', '15:00'])
   })
 
+  it('同日调时段与自身原时段重叠时不误报冲突', () => {
+    const s = buildMiniSchedule([
+      lesson({ id: 101, startTime: '09:00:00', endTime: '09:40:00' }),
+    ], { ...INPUT, startTime: '09:00:00', endTime: '09:40:00', expectTime: '2026-07-29 09:20' })
+    expect(s.sameDay).toBe(true)
+    expect(s.conflict).toBe(false)
+  })
+
+  it('同日调时段与其它课次冲突时高亮真实冲突课次', () => {
+    const s = buildMiniSchedule([
+      lesson({ id: 101, startTime: '09:00:00', endTime: '09:40:00' }),
+      lesson({ id: 110, classId: 7, teacherId: 8, classroomId: 5, lessonDate: '2026-07-29', startTime: '10:00:00', endTime: '10:40:00', className: '书法班' }),
+    ], { ...INPUT, startTime: '09:00:00', endTime: '09:40:00', expectTime: '2026-07-29 10:10' })
+    expect(s.sameDay).toBe(true)
+    expect(s.conflict).toBe(true)
+    expect(s.conflictText).toContain('同班')
+    const other = s.columns[0].slots.find((x) => x.id === 110)
+    expect(other?.conflict).toBe(true)
+    expect(other?.conflictTags).toContain('同班')
+  })
+
   it('无期望时间时只回显原日整日课表', () => {
     const s = buildMiniSchedule([lesson({ id: 101 })], { ...INPUT, expectTime: null })
     expect(s.sameDay).toBe(true)

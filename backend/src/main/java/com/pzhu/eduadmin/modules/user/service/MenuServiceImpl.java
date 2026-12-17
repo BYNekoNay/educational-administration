@@ -207,8 +207,7 @@ public class MenuServiceImpl implements MenuService {
             if (permRows == null || permRows == 0) {
                 continue; // 权限表里本来就没有这个码
             }
-            permissionMapper.delete(new LambdaQueryWrapper<Permission>()
-                    .eq(Permission::getPermissionCode, code));
+            permissionMapper.physicalDeleteByCode(code);
             revokeRoleGrants(code, affectedRoles);
             revoked.add(code);
         }
