@@ -49,7 +49,7 @@
     <template #footer>
       <el-button v-if="!result" @click="emit('update:modelValue', false)">取消</el-button>
       <el-button v-if="!result" type="primary" :loading="uploading" :disabled="!file" @click="doImport">开始导入</el-button>
-      <el-button v-else type="primary" @click="emit('update:modelValue', false)">完成</el-button>
+      <el-button v-else type="primary" data-readonly-allow @click="emit('update:modelValue', false)">完成</el-button>
     </template>
   </el-dialog>
 </template>

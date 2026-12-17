@@ -17,8 +17,14 @@ const READ_ONLY_LABEL = /查询|搜索|刷新|重置|导出|下载|查看|详情
 /** 含只读词但实际为写操作的复合文案：优先按写操作拦截（如「重置密码」不能被「重置」短路放行） */
 const WRITE_PRIORITY_LABEL = /重置密码/
 
-/** 写操作按钮文案：命中则置灰并拦截 */
-const WRITE_LABEL = /新增|新建|创建|添加|编辑|修改|删除|移除|作废|撤销|撤回|审核|审批|指派|派课|保存|提交|导入|发证|结课|归档|终止|停用|启用|重置密码|排课|调课|续费|发放|确认|绑定|解绑|退班|停课|复课|发布|生成|调整|回复|标记|处理|通过|驳回|拒绝|禁用|离职|跟进|转正|签到|核算薪资|发起退费|分配权限|安排补课|布置作业|一键结算|核销|催缴|充值|扣减|转班|代课|交接/
+/**
+ * 写操作按钮文案：命中则置灰并拦截。
+ *
+ * 维护口径：新增写按钮文案时必须同步补到这里（否则只读账号能点开弹窗，
+ * 只能靠后端 403 兜底）。凡是「打开即写」的入口（下架、改密、换师、显示/隐藏…）
+ * 都要算写操作；纯导航、纯查看、自身账号动作（全部已读/退出登录）保持放行。
+ */
+const WRITE_LABEL = /新增|新建|创建|添加|编辑|修改|删除|移除|作废|撤销|撤回|审核|审批|指派|派课|保存|提交|导入|发证|颁发证书|更新证书|结课|归档|终止|停用|启用|禁用|重置密码|排课|调课|续费|发放|确认|绑定|解绑|退班|停课|复课|发布|下架|上架|生成|调整|回复|标记|处理|通过|驳回|拒绝|离职|跟进|转正|签到|核算薪资|强制核算|发起退费|分配权限|安排补课|布置作业|一键结算|一键站内通知|核销|催缴|充值|扣减|转班|代课|交接|改密|解锁|加入学员|爽约|继续补派|换师|显示|隐藏|录成绩|完成/
 
 const BUTTON_SELECTOR = 'button, .el-button, .el-link, .el-dropdown-menu__item'
 const BLOCKED_CLASS = 'is-readonly-blocked'
@@ -34,8 +40,8 @@ function normalize(el: Element): string {
   return (el.textContent || '').replace(/\s+/g, '')
 }
 
-/** 是否为写操作按钮文案 */
-function isWriteAction(text: string): boolean {
+/** 是否为写操作按钮文案（导出供单测锁定文案口径） */
+export function isWriteAction(text: string): boolean {
   if (!text) return false
   if (WRITE_PRIORITY_LABEL.test(text)) return true
   if (!WRITE_LABEL.test(text)) return false
