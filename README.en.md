@@ -137,7 +137,7 @@ npx vitest --run
 ```
 
 - Framework: Vitest + @vue/test-utils
-- Test count: 29 files, 138 tests, 0 failures
+- Test count: 31 files, 157 tests, 0 failures
 
 ### Mobile tests (mobile-uniapp)
 
@@ -147,7 +147,7 @@ npx vitest run
 ```
 
 - Framework: Vitest
-- Test count: 7 files, 40 tests (enrollment decision snapshot logic + pure functions for schedule summary / leave status / unread badge / date parsing and core interactions), 0 failures
+- Test count: 7 files, 44 tests (enrollment decision snapshot logic + pure functions for schedule summary / leave status / unread badge / date parsing and core interactions), 0 failures
 
 ### Acceptance tests
 
@@ -157,7 +157,7 @@ bash deploy/acceptance_test.sh http://localhost:8080
 
 All five-role 32 authorized endpoints + 6 unauthorized-access rejections pass.
 
-See `deploy/acceptance_test.sh` for the production read-only acceptance gate. Design, deployment and audit records are in `docs/开发文档/`.
+See `deploy/acceptance_test.sh` for the production read-only acceptance gate. Design, API, database and deployment documents are in `docs/开发文档/`.
 
 ## Project Structure
 
@@ -177,21 +177,21 @@ educational-administration/
 │   └── src/pages/
 │       ├── parent/     # Parent pages
 │       └── teacher/    # Teacher pages
+├── deploy/             # Deployment & acceptance (incl. production read-only acceptance gate acceptance_test.sh)
 ├── sql/                # Database scripts
 │   ├── schema.sql      # DDL table creation
 │   ├── data.sql        # Demo data
 │   └── reset.sql       # One-click reset
 ├── docs/
-│   └── 开发文档/       # Design, API, database, deployment and audit documents
+│   └── 开发文档/       # Project overview & architecture, feature spec, API, database design, deployment & operations
 ```
 
 ## Delivery Version
 
-- **Version**: v1.3.0
-- **Build date**: 2026-11-20
+- **Version**: v1.3.0 (delivery freeze 2026-11-30, stability freeze 2026-12-16 V43)
 - **Environment**: JDK 17 | MySQL 8.0 | Node.js 22 | Maven 3.9
-- **Test statistics**: backend 997 passed | admin console 138 passed | mobile 40 passed
-- **Production capabilities** (added in v1.1.0): Flyway versioned migrations (V6~V42), encrypted backup/restore/drill, release gate + image rollback, business observability (actuator/Prometheus/correlation ID/JSON logs), H5 enrollment decision snapshot (If-Match consistency), upload content validation (Content-Type + magic number), CI test gate + login smoke test, production configuration startup validation
+- **Test statistics**: backend 997 passed | admin console 157 passed | mobile 44 passed
+- **Production capabilities** (added in v1.1.0): Flyway versioned migrations (V6~V43), encrypted backup/restore/drill, release gate + image rollback, business observability (actuator/Prometheus/correlation ID/JSON logs), H5 enrollment decision snapshot (If-Match consistency), upload content validation (Content-Type + magic number), CI test gate + login smoke test, production configuration startup validation
 - **Added in v1.2.0**: visual drag-and-drop quick schedule adjustment (native DnD + CAS to prevent concurrent overwrite), five-factor student churn-warning engine + student-level to-do list (follow-up closed loop / Excel export), SSE long-connection hardening (heartbeat / nginx streaming) + outbound notification channel abstraction, dashboard isolation by role
 - **Added in v1.3.0** (mobile completion): teacher-side student leave approval (class-pending list → approve/reject + remark, academic-admin fallback unchanged), main schedule tab made real (compact summary of today + the next 7 days, adaptive to parent/teacher roles), rich teacher schedule info (course / class / classroom name / time / status, grouped by day with today highlighted), message unread badge (tabBar red dot + "N unread"), parent learning context (attendance rows show "class date time" instead of a bare lesson ID); backend `/api/teacher/lessons` now backfills classroomName
 - **Known limitations**: simulated payment / simulated SMS (not real gateways or SMS services), the mobile client is delivered in H5 form (WeChat Mini Program / App are planned capabilities outside this delivery), the JWT secret must be injected via the `JWT_SECRET` environment variable (the dev default in `application.yml` is local-only; production startup rejects weak config via `ProductionConfigurationValidator`), login-failure lockout is an in-memory single-instance implementation (needs Redis for multi-instance deployment), and production DB password/JWT/CORS are validated at startup by `ProductionConfigurationValidator`
