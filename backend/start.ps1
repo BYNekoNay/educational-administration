@@ -1,7 +1,7 @@
 # EduAdmin server startup
 # Usage: cd backend && .\start.ps1
 
-$env:JWT_SECRET = "demo-secret-key-change-in-prod"
+$env:JWT_SECRET = "dev-local-secret-key-for-edu-admin-2026"
 $env:DB_PASSWORD = "123456"
 
 Write-Host "[>] Starting backend on port 8080..."

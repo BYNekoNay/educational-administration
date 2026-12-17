@@ -47,6 +47,23 @@ class NotificationServiceTest {
     }
 
     @Test
+    @DisplayName("disconnect — 登出/改密后移除该用户全部 SSE 连接")
+    void disconnect_removesUserEmitters() {
+        notificationService.subscribe(100L);
+        notificationService.subscribe(100L);
+        notificationService.subscribe(101L);
+
+        notificationService.disconnect(100L);
+
+        @SuppressWarnings("unchecked")
+        java.util.Map<Long, java.util.Deque<SseEmitter>> emitters =
+                (java.util.Map<Long, java.util.Deque<SseEmitter>>)
+                        org.springframework.test.util.ReflectionTestUtils.getField(notificationService, "emitters");
+        assertThat(emitters).doesNotContainKey(100L).containsKey(101L);
+        notificationService.disconnect(101L);
+    }
+
+    @Test
     @DisplayName("send — 应持久化通知并推送给在线用户")
     void send_persistsAndEmits() {
         Notification n = new Notification();

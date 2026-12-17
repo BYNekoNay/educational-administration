@@ -109,6 +109,24 @@ public class NotificationServiceImpl implements NotificationService {
         return emitter;
     }
 
+    @Override
+    public void disconnect(Long userId) {
+        if (userId == null) {
+            return;
+        }
+        java.util.Deque<SseEmitter> group = emitters.remove(userId);
+        if (group == null || group.isEmpty()) {
+            return;
+        }
+        for (SseEmitter emitter : new ArrayList<>(group)) {
+            try {
+                emitter.complete();
+            } catch (Exception ignored) {
+                // 已断开的连接忽略
+            }
+        }
+    }
+
     /** 从用户的连接组里摘掉指定连接，组空则整体移除，避免 Map 无界增长。 */
     private void removeEmitter(Long userId, SseEmitter emitter) {
         emitters.computeIfPresent(userId, (k, group) -> {

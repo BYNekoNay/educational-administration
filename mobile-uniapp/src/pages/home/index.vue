@@ -224,8 +224,14 @@ function handleLogout() {
   uni.showModal({
     title: '退出确认',
     content: '确定要退出登录吗？',
-    success: (res) => {
+    success: async (res) => {
       if (res.confirm) {
+        // 先调用后端登出递增 User.version 并吊销旧 JWT，网络失败也继续清理本地会话
+        try {
+          await api({ url: '/api/auth/logout', method: 'POST' })
+        } catch (e) {
+          // 忽略登出请求失败（如 token 已过期），本地清理照常执行
+        }
         // 清理 token/userInfo/students/currentStudentId，避免切换账号后残留上一个学员选择
         clearSession()
         uni.reLaunch({ url: '/pages/login/login' })

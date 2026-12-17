@@ -356,11 +356,20 @@ public class FileAssetService {
         if (classId == null) {
             return false;
         }
+        List<ParentStudent> bindings = parentStudentMapper.selectList(new LambdaQueryWrapper<ParentStudent>()
+                .eq(ParentStudent::getParentUserId, parentUserId)
+                .select(ParentStudent::getStudentId));
+        java.util.Set<Long> childIds = bindings == null ? java.util.Collections.emptySet()
+                : bindings.stream().map(ParentStudent::getStudentId)
+                        .filter(Objects::nonNull)
+                        .collect(java.util.stream.Collectors.toSet());
+        if (childIds.isEmpty()) {
+            return false;
+        }
         Long count = classStudentMapper.selectCount(new LambdaQueryWrapper<ClassStudent>()
                 .eq(ClassStudent::getClassId, classId)
                 .eq(ClassStudent::getStatus, 1)
-                .inSql(ClassStudent::getStudentId,
-                        "SELECT student_id FROM parent_student WHERE parent_user_id = " + parentUserId));
+                .in(ClassStudent::getStudentId, childIds));
         return count != null && count > 0;
     }
 

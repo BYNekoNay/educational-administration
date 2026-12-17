@@ -74,10 +74,42 @@ public class FileController {
         MediaType mediaType = contentType == null
                 ? MediaType.APPLICATION_OCTET_STREAM
                 : MediaType.parseMediaType(contentType);
+        com.pzhu.eduadmin.modules.file.entity.FileAsset asset = fileAssetService.findByStoredName(fileName);
+        String disposition = resolveContentDisposition(fileName, contentType, asset);
         return ResponseEntity.ok()
                 .contentType(mediaType)
-                .header(HttpHeaders.CONTENT_DISPOSITION, "inline")
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition)
                 .header("X-Content-Type-Options", "nosniff")
                 .body(new FileSystemResource(path));
+    }
+
+    /**
+     * 图片等可安全内联预览的类型返回 inline；Word（doc/docx）与用户上传的 PDF
+     * 强制 attachment，避免浏览器插件/脚本上下文直接渲染不可信文档。
+     */
+    private String resolveContentDisposition(String storedName,
+                                             String contentType,
+                                             com.pzhu.eduadmin.modules.file.entity.FileAsset asset) {
+        String lowerType = contentType == null ? "" : contentType.toLowerCase();
+        String originalName = asset != null && asset.getOriginalName() != null
+                ? asset.getOriginalName().toLowerCase() : "";
+        String lowerStored = storedName == null ? "" : storedName.toLowerCase();
+        boolean word = lowerType.contains("msword")
+                || lowerType.contains("wordprocessingml")
+                || originalName.endsWith(".doc") || originalName.endsWith(".docx")
+                || lowerStored.endsWith(".doc") || lowerStored.endsWith(".docx");
+        boolean uploadedPdf = (lowerType.contains("application/pdf")
+                || originalName.endsWith(".pdf") || lowerStored.endsWith(".pdf"))
+                && asset != null && asset.getOwnerUserId() != null;
+        if (!word && !uploadedPdf) {
+            return "inline";
+        }
+        String disposition = "attachment";
+        if (asset != null && asset.getOriginalName() != null && !asset.getOriginalName().isBlank()) {
+            String encoded = java.net.URLEncoder.encode(asset.getOriginalName(),
+                    java.nio.charset.StandardCharsets.UTF_8).replace("+", "%20");
+            disposition += "; filename*=UTF-8''" + encoded;
+        }
+        return disposition;
     }
 }

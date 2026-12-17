@@ -105,6 +105,35 @@ class ExportServiceTest {
         verify(response).setHeader(eq("Content-Disposition"), contains("filename*=UTF-8''"));
     }
 
+    @Test
+    @DisplayName("导出收费台账：用户可控文本以公式前缀开头时前置单引号防注入")
+    void exportPayments_sanitizesFormulaInjection() throws IOException {
+        PaymentRecord pr = new PaymentRecord();
+        pr.setId(9L);
+        pr.setEnrollmentId(10L);
+        pr.setStudentId(20L);
+        pr.setCourseId(30L);
+        pr.setLessonCount(new BigDecimal("10"));
+        pr.setAmount(new BigDecimal("1000"));
+        pr.setPayType(1);
+        pr.setStatus(1);
+        pr.setRemark("=HYPERLINK(\"http://evil\")");
+        pr.setVoidReason("@SUM(A1:A2)");
+        when(paymentRecordMapper.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(pr));
+
+        HttpServletResponse response = mockResponse();
+        exportService.exportPayments(response, "2026-01-01", "2026-12-31");
+
+        try (org.apache.poi.xssf.usermodel.XSSFWorkbook wb =
+                     new org.apache.poi.xssf.usermodel.XSSFWorkbook(
+                             new java.io.ByteArrayInputStream(baos.toByteArray()))) {
+            org.apache.poi.ss.usermodel.Row dataRow = wb.getSheetAt(0).getRow(1);
+            assertThat(dataRow.getCell(8).getStringCellValue())
+                    .isEqualTo("'=HYPERLINK(\"http://evil\")");
+            assertThat(dataRow.getCell(11).getStringCellValue()).isEqualTo("'@SUM(A1:A2)");
+        }
+    }
+
     private HttpServletResponse mockResponse() throws IOException {
         HttpServletResponse response = mock(HttpServletResponse.class);
         ServletOutputStream sos = new ServletOutputStream() {

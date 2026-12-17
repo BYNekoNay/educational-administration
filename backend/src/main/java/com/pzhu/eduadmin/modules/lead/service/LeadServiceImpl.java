@@ -301,8 +301,9 @@ public class LeadServiceImpl implements LeadService {
         }
 
         // 2.1 解析家长：优先试听预约记录的 parent_user_id，其次手机号匹配 PARENT，
-        //     都没有则创建家长账号。parent_user_id 必须写家长，不能写操作人。
-        Long parentUserId = resolveParentUserId(lead, student, request.getParentUserId());
+        //     都没有则创建家长账号（随机初始密码仅本次响应返回一次）。
+        ParentResolution parentResolution = resolveParentUserId(lead, student, request.getParentUserId());
+        Long parentUserId = parentResolution.userId();
         bindParentStudent(parentUserId, student.getId());
 
         // 3. 可选：复用正式报名创建逻辑（重复报名、班级容量、时间冲突、课程班级校验）
@@ -336,6 +337,9 @@ public class LeadServiceImpl implements LeadService {
         result.put("studentId", student.getId());
         result.put("enrollmentId", enrollmentId);
         result.put("parentUserId", parentUserId);
+        if (parentResolution.initialPassword() != null) {
+            result.put("parentInitialPassword", parentResolution.initialPassword());
+        }
         try {
             operationLogService.log("潜客管理", "线索转正（学员=" + student.getName()
                     + "，线索id=" + id + "）", "LEAD", id);
@@ -345,14 +349,38 @@ public class LeadServiceImpl implements LeadService {
         return result;
     }
 
+    /** 家长解析结果：initialPassword 仅新建账号时非空，用于响应一次性返回。 */
+    private record ParentResolution(Long userId, String initialPassword) {}
+
+    private static final java.security.SecureRandom PASSWORD_RANDOM = new java.security.SecureRandom();
+
+    /** 生成 10 位随机初始密码（同时含字母与数字，满足 PasswordPolicy）。 */
+    private static String generateInitialPassword() {
+        String letters = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz";
+        String digits = "23456789";
+        String all = letters + digits;
+        java.util.List<Character> chars = new java.util.ArrayList<>(10);
+        chars.add(letters.charAt(PASSWORD_RANDOM.nextInt(letters.length())));
+        chars.add(digits.charAt(PASSWORD_RANDOM.nextInt(digits.length())));
+        for (int i = 0; i < 8; i++) {
+            chars.add(all.charAt(PASSWORD_RANDOM.nextInt(all.length())));
+        }
+        java.util.Collections.shuffle(chars, PASSWORD_RANDOM);
+        StringBuilder sb = new StringBuilder(10);
+        for (Character c : chars) {
+            sb.append(c);
+        }
+        return sb.toString();
+    }
+
     /** 解析/创建线索对应家长账号。 */
-    private Long resolveParentUserId(LeadInfo lead, Student student, Long preferredParentUserId) {
+    private ParentResolution resolveParentUserId(LeadInfo lead, Student student, Long preferredParentUserId) {
         if (preferredParentUserId != null) {
             User specified = userMapper.selectById(preferredParentUserId);
             if (specified == null || !"PARENT".equals(specified.getRoleCode())) {
                 throw new BusinessException(400, "指定的家长账号不存在或不是家长角色");
             }
-            return specified.getId();
+            return new ParentResolution(specified.getId(), null);
         }
         // 试听预约转化：直接复用家长 H5 提交时记录的账号
         TrialBooking trial = trialBookingMapper.selectOne(
@@ -362,7 +390,7 @@ public class LeadServiceImpl implements LeadService {
                         .orderByDesc(TrialBooking::getId)
                         .last("LIMIT 1"));
         if (trial != null && trial.getParentUserId() != null) {
-            return trial.getParentUserId();
+            return new ParentResolution(trial.getParentUserId(), null);
         }
         // 手机号匹配已有家长：多个账号时禁止 LIMIT 1 自动挑人，交给操作人显式指定
         if (StringUtils.hasText(lead.getParentPhone())) {
@@ -379,10 +407,10 @@ public class LeadServiceImpl implements LeadService {
                         "该手机号匹配到多个家长账号：" + candidates + "，请在转正请求中指定 parentUserId");
             }
             if (parents.size() == 1) {
-                return parents.get(0).getId();
+                return new ParentResolution(parents.get(0).getId(), null);
             }
         }
-        // 无匹配家长：创建家长账号（默认密码 123456，需首次登录修改）
+        // 无匹配家长：创建家长账号（随机初始密码，首次登录强制改密）
         CreateUserRequest req = new CreateUserRequest();
         String phone = lead.getParentPhone();
         String username = StringUtils.hasText(phone) ? phone : "parent_lead_" + lead.getId();
@@ -391,8 +419,9 @@ public class LeadServiceImpl implements LeadService {
             username = username + "_" + lead.getId();
         }
         req.setUsername(username);
-        // 必须满足 PasswordPolicy（同时含字母和数字），且首次登录强制改密
-        req.setPassword("Edu" + (lead.getId() != null ? lead.getId() : "0") + "123");
+        // 必须满足 PasswordPolicy（同时含字母和数字），且首次登录强制改密；使用 SecureRandom 防可预测
+        String initialPassword = generateInitialPassword();
+        req.setPassword(initialPassword);
         req.setMustChangePassword(1);
         req.setRealName(StringUtils.hasText(lead.getParentName())
                 ? lead.getParentName()
@@ -402,7 +431,7 @@ public class LeadServiceImpl implements LeadService {
         }
         req.setRoleCode("PARENT");
         User parent = userService.createUser(req);
-        return parent.getId();
+        return new ParentResolution(parent.getId(), initialPassword);
     }
 
     /** 建立家长-学员绑定；唯一键冲突时静默忽略（已绑定）。 */

@@ -30,7 +30,7 @@ public class MockWechatNotificationChannel implements NotificationChannel {
     public void deliver(OutboundEnvelope envelope) {
         try {
             String receiver = envelope.getPhone() != null && !envelope.getPhone().isBlank()
-                    ? envelope.getPhone()
+                    ? maskReceiver(envelope.getPhone())
                     : ("userId=" + envelope.getUserId());
             log.info("[模拟-微信][未配置真实凭据] to={}, type={}, title={}, content={}, dedupeKey={}",
                     receiver, envelope.getType(), envelope.getTitle(), envelope.getContent(), envelope.getDedupeKey());
@@ -38,5 +38,14 @@ public class MockWechatNotificationChannel implements NotificationChannel {
         } catch (Exception e) {
             log.warn("[模拟-微信] 派发失败，已忽略（不影响主流程）: {}", e.getMessage());
         }
+    }
+
+    /** 手机号仅保留前 3 后 4，避免模拟通道日志泄露完整收件号码。 */
+    private static String maskReceiver(String receiver) {
+        String trimmed = receiver.trim();
+        if (trimmed.length() <= 7) {
+            return "***";
+        }
+        return trimmed.substring(0, 3) + "****" + trimmed.substring(trimmed.length() - 4);
     }
 }

@@ -34,6 +34,10 @@ public class AuthController {
     private final com.pzhu.eduadmin.security.DownloadTicketService downloadTicketService;
     private final com.pzhu.eduadmin.modules.statistics.service.OperationLogService operationLogService;
 
+    /** 可选依赖：登出时断开该用户 SSE 长连接（单测手工构造时为 null 则跳过）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.notification.service.NotificationService notificationService;
+
     /** 导出直链可用端点白名单 → 该端点下载时 @RequireRole 允许的角色（签发前先行校验，签发即鉴权） */
     private static final java.util.Map<String, java.util.Set<String>> DOWNLOAD_ENDPOINTS = java.util.Map.ofEntries(
             java.util.Map.entry("/api/export/payments", java.util.Set.of("SUPER_ADMIN", "FINANCE", "ADMIN")),
@@ -117,6 +121,9 @@ public class AuthController {
             userMapper.update(null, new LambdaUpdateWrapper<User>()
                     .eq(User::getId, loginUser.getUserId())
                     .setSql("version = version + 1"));
+            if (notificationService != null) {
+                notificationService.disconnect(loginUser.getUserId());
+            }
         }
         return Result.success();
     }

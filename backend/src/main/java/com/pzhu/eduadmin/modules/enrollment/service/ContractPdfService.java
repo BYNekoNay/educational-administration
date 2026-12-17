@@ -157,7 +157,9 @@ public class ContractPdfService {
             float y = page.getMediaBox().getHeight() - margin;
             PDPageContentStream stream = new PDPageContentStream(document, page);
             try {
-                y = writeText(stream, font, 20, 26, margin, y, width, orgName, true);
+                for (String titleLine : wrap(font, 20, width, orgName)) {
+                    y = writeText(stream, font, 20, 26, margin, y, width, titleLine, true);
+                }
                 y = writeText(stream, font, 16, 24, margin, y, width, "电子报名合同", true);
                 y -= 6;
 
@@ -206,8 +208,7 @@ public class ContractPdfService {
         // 兜底：开发机常见字体（生产环境已内嵌字体，不会走到这里）
         for (String candidate : List.of(
                 "C:/Windows/Fonts/simhei.ttf",
-                "/usr/share/fonts/truetype/wqy/wqy-microhei.ttf",
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")) {
+                "/usr/share/fonts/truetype/wqy/wqy-microhei.ttf")) {
             try {
                 Path path = Path.of(candidate);
                 if (Files.isRegularFile(path)) {
@@ -237,8 +238,8 @@ public class ContractPdfService {
         text = sanitize(font, text);
         List<String> result = new ArrayList<>();
         StringBuilder current = new StringBuilder();
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
+        for (int cp : text.codePoints().toArray()) {
+            String c = new String(Character.toChars(cp));
             String candidate = current.toString() + c;
             float w = font.getStringWidth(candidate) / 1000 * fontSize;
             if (w > maxWidth && current.length() > 0) {
@@ -260,8 +261,8 @@ public class ContractPdfService {
     private String sanitize(PDType0Font font, String text) {
         if (text == null) return "";
         StringBuilder sb = new StringBuilder(text.length());
-        for (int i = 0; i < text.length(); i++) {
-            String c = String.valueOf(text.charAt(i));
+        for (int cp : text.codePoints().toArray()) {
+            String c = new String(Character.toChars(cp));
             try {
                 font.getStringWidth(c);
                 sb.append(c);

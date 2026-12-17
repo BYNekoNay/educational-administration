@@ -61,6 +61,13 @@ public class UserServiceImpl implements UserService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.pzhu.eduadmin.modules.system.service.SysConfigService sysConfigService;
 
+    /** 单测手工构造时 notificationService 可能为 null；生产环境由 Spring 注入。 */
+    private void disconnectQuietly(Long userId) {
+        if (notificationService != null) {
+            notificationService.disconnect(userId);
+        }
+    }
+
     private static final Map<String, SFunction<User, ?>> USER_SORT_MAP = Map.of(
             "id", User::getId,
             "username", User::getUsername,
@@ -192,6 +199,7 @@ public class UserServiceImpl implements UserService {
             userMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()
                     .eq(User::getId, id)
                     .setSql("version = version + 1"));
+            disconnectQuietly(id);
         }
         // 防止读改写覆盖并发操作：仅更新可编辑字段（username/realName/phone/roleCode），
         // 避免 updateById 将 selectById 加载的陈旧 version/status/lastLoginTime 写回，
@@ -280,6 +288,9 @@ public class UserServiceImpl implements UserService {
                 .eq(User::getId, id)
                 .set(User::getStatus, status)
                 .setSql("version = version + 1"));
+        if (changed > 0) {
+            disconnectQuietly(id);
+        }
         if (changed == 0) {
             throw new BusinessException(404, "用户不存在");
         }
@@ -323,6 +334,7 @@ public class UserServiceImpl implements UserService {
                 .set(User::getPassword, new BCryptPasswordEncoder().encode(newPassword))
                 .set(User::getMustChangePassword, 1)
                 .setSql("version = version + 1"));
+        disconnectQuietly(id);
         // 审计到人 + 目标对象，便于事后回答"谁在什么时候重置了谁的密码"
         operationLogService.log("用户管理", "重置密码（用户=" + user.getUsername() + "）", "USER", id);
 

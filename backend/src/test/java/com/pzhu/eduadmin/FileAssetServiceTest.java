@@ -33,6 +33,7 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import java.util.List;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -191,6 +192,10 @@ class FileAssetServiceTest {
         group.setTeacherId(TEACHER_ID);
         when(classGroupMapper.selectById(classId)).thenReturn(group);
         when(classStudentMapper.selectCount(any())).thenReturn(1L, 0L);
+        ParentStudent binding = new ParentStudent();
+        binding.setParentUserId(PARENT_ID);
+        binding.setStudentId(STUDENT_ID);
+        when(parentStudentMapper.selectList(any())).thenReturn(List.of(binding), List.of());
 
         assertThat(service.canRead("moment.png", user(TEACHER_ID, "TEACHER"))).isTrue();
         assertThat(service.canRead("moment.png", user(3L, "TEACHER"))).isFalse();
@@ -231,6 +236,10 @@ class FileAssetServiceTest {
         lesson.setClassId(100L);
         when(scheduleLessonMapper.selectById(11L)).thenReturn(lesson);
         when(classStudentMapper.selectCount(any())).thenReturn(1L, 0L);
+        ParentStudent binding = new ParentStudent();
+        binding.setParentUserId(PARENT_ID);
+        binding.setStudentId(STUDENT_ID);
+        when(parentStudentMapper.selectList(any())).thenReturn(List.of(binding), List.of());
 
         assertThat(service.canRead("hw.png", user(PARENT_ID, "PARENT"))).isTrue();
         assertThat(service.canRead("hw.png", user(8L, "PARENT"))).isFalse();

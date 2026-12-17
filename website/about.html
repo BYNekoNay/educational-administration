@@ -170,7 +170,7 @@
         </details>
         <details class="reveal">
           <summary>多个校区可以一起管理吗？</summary>
-          <p>支持按校区划分班级、教室与人员，角色权限与数据范围可分别设置；跨校区调阅需要单独授权，不会默认共享。</p>
+          <p>当前版本以单机构统一管理为主，班级和教室可填写校区标签用于筛选与展示；暂未内置按校区隔离的数据权限与跨校区授权。多校区需要独立核算时，建议按校区分别部署独立实例。</p>
         </details>
         <details class="reveal">
           <summary>数据会留在自己服务器上吗？</summary>
@@ -220,8 +220,8 @@
                 <input id="name" name="name" type="text" placeholder="你的称呼" required />
               </div>
               <div class="field">
-                <label for="contact">联系方式</label>
-                <input id="contact" name="contact" type="text" placeholder="手机号或邮箱" required />
+                <label for="contact-input">联系方式</label>
+                <input id="contact-input" name="contact" type="text" placeholder="手机号或邮箱" required />
               </div>
               <div class="field">
                 <label for="scale">机构规模</label>

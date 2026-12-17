@@ -2,6 +2,7 @@ package com.pzhu.eduadmin.modules.finance.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.pzhu.eduadmin.common.BusinessException;
+import static com.pzhu.eduadmin.common.excel.ExcelCellSanitizer.sanitize;
 import com.pzhu.eduadmin.modules.attendance.entity.Attendance;
 import com.pzhu.eduadmin.modules.attendance.mapper.AttendanceMapper;
 import com.pzhu.eduadmin.modules.course.entity.ClassGroup;
@@ -523,10 +524,10 @@ public class FinanceReportServiceImpl implements FinanceReportService {
                     .map(PaymentRecord::getCourseId).filter(Objects::nonNull).collect(Collectors.toSet()));
             for (PaymentRecord p : batch) {
                 Row row = sheet.createRow(rowIndex[0]++);
-                row.createCell(0).setCellValue(p.getReceiptNo() != null ? p.getReceiptNo() : "P" + p.getId());
-                row.createCell(1).setCellValue(Integer.valueOf(2).equals(p.getPayCategory()) ? "续费" : "新报");
-                row.createCell(2).setCellValue(studentNames.getOrDefault(p.getStudentId(), ""));
-                row.createCell(3).setCellValue(courseNames.getOrDefault(p.getCourseId(), ""));
+                row.createCell(0).setCellValue(sanitize(p.getReceiptNo() != null ? p.getReceiptNo() : "P" + p.getId()));
+                row.createCell(1).setCellValue(sanitize(Integer.valueOf(2).equals(p.getPayCategory()) ? "续费" : "新报"));
+                row.createCell(2).setCellValue(sanitize(studentNames.getOrDefault(p.getStudentId(), "")));
+                row.createCell(3).setCellValue(sanitize(courseNames.getOrDefault(p.getCourseId(), "")));
                 for (int col = 4; col <= 6; col++) {
                     Cell cell = row.createCell(col);
                     double value = col == 4 ? nz(p.getOriginalAmount()).doubleValue()
@@ -535,8 +536,8 @@ public class FinanceReportServiceImpl implements FinanceReportService {
                     cell.setCellValue(value);
                     cell.setCellStyle(moneyStyle);
                 }
-                row.createCell(7).setCellValue(payMethodLabel(p.getPayType()));
-                row.createCell(8).setCellValue(p.getPayTime() != null ? p.getPayTime().toString() : "");
+                row.createCell(7).setCellValue(sanitize(payMethodLabel(p.getPayType())));
+                row.createCell(8).setCellValue(sanitize(p.getPayTime() != null ? p.getPayTime().toString() : ""));
                 lastId = p.getId();
             }
         }
@@ -580,22 +581,22 @@ public class FinanceReportServiceImpl implements FinanceReportService {
             Map<Long, String> courseNames = courseNames(courseIdSet);
             for (RefundRecord r : batch) {
                 Row row = sheet.createRow(rowIndex[0]++);
-                row.createCell(0).setCellValue("REFUND-" + r.getId());
-                row.createCell(1).setCellValue("退费冲抵");
-                row.createCell(2).setCellValue(studentNames.getOrDefault(r.getStudentId(), ""));
+                row.createCell(0).setCellValue(sanitize("REFUND-" + r.getId()));
+                row.createCell(1).setCellValue(sanitize("退费冲抵"));
+                row.createCell(2).setCellValue(sanitize(studentNames.getOrDefault(r.getStudentId(), "")));
                 Long courseId = r.getEnrollmentId() != null ? enrollmentCourse.get(r.getEnrollmentId()) : null;
                 if (courseId == null && r.getPaymentRecordId() != null) {
                     courseId = paymentCourse.get(r.getPaymentRecordId());
                 }
-                row.createCell(3).setCellValue(courseId != null ? courseNames.getOrDefault(courseId, "") : "");
+                row.createCell(3).setCellValue(sanitize(courseId != null ? courseNames.getOrDefault(courseId, "") : ""));
                 for (int col = 4; col <= 6; col++) {
                     Cell cell = row.createCell(col);
                     cell.setCellValue(col == 6 ? nz(r.getAmount()).negate().doubleValue() : 0);
                     cell.setCellStyle(moneyStyle);
                 }
-                row.createCell(7).setCellValue("退费");
+                row.createCell(7).setCellValue(sanitize("退费"));
                 LocalDateTime time = effectiveAuditTime(r);
-                row.createCell(8).setCellValue(time != null ? time.toString() : "");
+                row.createCell(8).setCellValue(sanitize(time != null ? time.toString() : ""));
                 lastId = r.getId();
             }
         }

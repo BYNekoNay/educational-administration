@@ -736,11 +736,19 @@ public class AttendanceServiceImpl implements AttendanceService {
         LambdaQueryWrapper<ScheduleLesson> wrapper = new LambdaQueryWrapper<ScheduleLesson>()
                 .eq(ScheduleLesson::getTeacherId, teacherId)
                 .in(ScheduleLesson::getStatus, 1, 2);
-        if (dateFrom != null && !dateFrom.isEmpty()) {
-            wrapper.ge(ScheduleLesson::getLessonDate, java.time.LocalDate.parse(dateFrom));
+        if (dateFrom != null && !dateFrom.isBlank()) {
+            try {
+                wrapper.ge(ScheduleLesson::getLessonDate, java.time.LocalDate.parse(dateFrom.trim()));
+            } catch (java.time.format.DateTimeParseException e) {
+                throw new com.pzhu.eduadmin.common.BusinessException(400, "开始日期格式不正确，应为 yyyy-MM-dd");
+            }
         }
-        if (dateTo != null && !dateTo.isEmpty()) {
-            wrapper.le(ScheduleLesson::getLessonDate, java.time.LocalDate.parse(dateTo));
+        if (dateTo != null && !dateTo.isBlank()) {
+            try {
+                wrapper.le(ScheduleLesson::getLessonDate, java.time.LocalDate.parse(dateTo.trim()));
+            } catch (java.time.format.DateTimeParseException e) {
+                throw new com.pzhu.eduadmin.common.BusinessException(400, "结束日期格式不正确，应为 yyyy-MM-dd");
+            }
         }
         wrapper.orderByDesc(ScheduleLesson::getLessonDate);
         Page<ScheduleLesson> page = scheduleLessonMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);

@@ -233,6 +233,10 @@ class FileDownloadAccessTest {
         moment.setStatus(1);
         when(classMomentMapper.selectById(momentId)).thenReturn(moment);
         when(classStudentMapper.selectCount(any())).thenReturn(1L, 0L);
+        ParentStudent binding = new ParentStudent();
+        binding.setParentUserId(PARENT_ID);
+        binding.setStudentId(STUDENT_ID);
+        when(parentStudentMapper.selectList(any())).thenReturn(java.util.List.of(binding), java.util.List.of());
 
         loginAs(PARENT_ID, "PARENT");
         mockMvc.perform(get("/api/files/" + storedName))

@@ -41,7 +41,7 @@ services:
       # SEC-02: only schema.sql is imported on first boot. sql/data.sql is a demo
       # dataset whose 22 accounts share the weak password "123456"; never import
       # it into production. See deploy/.env.example for the operator note.
-      - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ${SCHEMA_SQL_PATH:-./schema.sql}:/docker-entrypoint-initdb.d/01-schema.sql:ro
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}"]
       interval: 10s

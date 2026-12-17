@@ -53,6 +53,10 @@ public class TeacherAdminServiceImpl implements TeacherAdminService {
     private final OperationLogService operationLogService;
     private final FileAssetService fileAssetService;
 
+    /** 可选依赖：离职/撤销离职递增 version 后断开该教师 SSE 长连接。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.notification.service.NotificationService notificationService;
+
     @Override
     public PageResult<TeacherListItemVO> pageTeachers(int pageNum, int pageSize, String keyword, Integer statusFilter) {
         LambdaQueryWrapper<User> wrapper = new LambdaQueryWrapper<User>()
@@ -252,6 +256,9 @@ public class TeacherAdminServiceImpl implements TeacherAdminService {
         if (updated == 0) {
             throw new BusinessException(409, "教师状态已变更，请刷新后重试");
         }
+        if (notificationService != null) {
+            notificationService.disconnect(teacherId);
+        }
 
         operationLogService.log("教师管理",
                 "办理离职（教师=" + teacher.getRealName() + "，离职日=" + leaveDate + "）",
@@ -285,6 +292,9 @@ public class TeacherAdminServiceImpl implements TeacherAdminService {
                 return;
             }
             throw new BusinessException(409, "教师状态已变更，请刷新后重试");
+        }
+        if (notificationService != null) {
+            notificationService.disconnect(teacherId);
         }
         operationLogService.logStrict("教师管理",
                 "撤销离职（教师=" + teacher.getRealName() + "，原离职日=" + originalLeaveDate

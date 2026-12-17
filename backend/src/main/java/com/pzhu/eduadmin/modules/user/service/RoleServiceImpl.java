@@ -33,6 +33,27 @@ public class RoleServiceImpl implements RoleService {
     private final OperationLogService operationLogService;
     private final UserMapper userMapper;
 
+    /** 可选依赖：权限变更递增该角色所有用户 version 后，断开他们的 SSE 长连接。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.notification.service.NotificationService notificationService;
+
+    private void disconnectRoleUsers(String roleCode) {
+        if (notificationService == null || roleCode == null) {
+            return;
+        }
+        List<User> users = userMapper.selectList(new LambdaQueryWrapper<User>()
+                .select(User::getId)
+                .eq(User::getRoleCode, roleCode));
+        if (users == null) {
+            return;
+        }
+        for (User user : users) {
+            if (user != null && user.getId() != null) {
+                notificationService.disconnect(user.getId());
+            }
+        }
+    }
+
     /** 角色 → 权限码集合的进程内缓存（初始化过的 final 字段不会被 Lombok 纳入构造器） */
     private final Map<String, Set<String>> permissionCache = new ConcurrentHashMap<>();
 
@@ -193,6 +214,7 @@ public class RoleServiceImpl implements RoleService {
         userMapper.update(null, new LambdaUpdateWrapper<User>()
                 .eq(User::getRoleCode, roleCode)
                 .setSql("version = version + 1"));
+        disconnectRoleUsers(roleCode);
 
         // 操作日志：修改角色权限
         operationLogService.log("权限管理", "修改角色" + roleCode + "权限，权限数量：" + permissionCodes.size());
@@ -216,6 +238,7 @@ public class RoleServiceImpl implements RoleService {
             userMapper.update(null, new LambdaUpdateWrapper<User>()
                     .eq(User::getRoleCode, roleCode)
                     .setSql("version = version + 1"));
+            disconnectRoleUsers(roleCode);
             count++;
         }
         return count;

@@ -435,7 +435,8 @@ public class RiskWarningServiceImpl implements RiskWarningService {
         int total = all.size();
         int safePageNum = Math.max(1, pageNum);
         int safePageSize = Math.max(1, Math.min(pageSize, 200));
-        int from = Math.min((safePageNum - 1) * safePageSize, total);
+        long offset = (long) (safePageNum - 1) * safePageSize;
+        int from = (int) Math.min(Math.max(0L, offset), total);
         int to = Math.min(from + safePageSize, total);
         // 回显真实分页参数（此前 pageNum/pageSize 恒为 0，前端分页元信息错乱）
         return PageResult.of(safePageNum, safePageSize, total, new ArrayList<>(all.subList(from, to)));

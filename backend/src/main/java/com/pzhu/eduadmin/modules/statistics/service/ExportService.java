@@ -2,6 +2,7 @@ package com.pzhu.eduadmin.modules.statistics.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.pzhu.eduadmin.common.BusinessException;
+import static com.pzhu.eduadmin.common.excel.ExcelCellSanitizer.sanitize;
 import com.pzhu.eduadmin.modules.course.entity.ClassGroup;
 import com.pzhu.eduadmin.modules.course.entity.Course;
 import com.pzhu.eduadmin.modules.course.mapper.ClassGroupMapper;
@@ -142,12 +143,12 @@ public class ExportService {
                 amountCell.setCellStyle(moneyStyle);
                 // 防止 payType 为 null 时自动拆箱 NPE
                 Integer pt = r.getPayType();
-                row.createCell(6).setCellValue(pt != null && pt == 1 ? "现金" : pt != null && pt == 2 ? "模拟支付" : "其他");
-                row.createCell(7).setCellValue(r.getPayTime() != null ? r.getPayTime().toString() : "");
-                row.createCell(8).setCellValue(r.getRemark() != null ? r.getRemark() : "");
-                row.createCell(9).setCellValue(Integer.valueOf(2).equals(r.getStatus()) ? "已作废" : "正常");
-                row.createCell(10).setCellValue(r.getVoidTime() != null ? r.getVoidTime().toString() : "");
-                row.createCell(11).setCellValue(r.getVoidReason() != null ? r.getVoidReason() : "");
+                row.createCell(6).setCellValue(sanitize(pt != null && pt == 1 ? "现金" : pt != null && pt == 2 ? "模拟支付" : "其他"));
+                row.createCell(7).setCellValue(sanitize(r.getPayTime() != null ? r.getPayTime().toString() : ""));
+                row.createCell(8).setCellValue(sanitize(r.getRemark() != null ? r.getRemark() : ""));
+                row.createCell(9).setCellValue(sanitize(Integer.valueOf(2).equals(r.getStatus()) ? "已作废" : "正常"));
+                row.createCell(10).setCellValue(sanitize(r.getVoidTime() != null ? r.getVoidTime().toString() : ""));
+                row.createCell(11).setCellValue(sanitize(r.getVoidReason() != null ? r.getVoidReason() : ""));
             }
             wb.write(buf);
         } finally {
@@ -185,7 +186,7 @@ public class ExportService {
                 row.createCell(0).setCellValue(r.getId() != null ? r.getId() : 0L);
                 row.createCell(1).setCellValue(r.getStudentId() != null ? r.getStudentId() : 0L);
                 int st = r.getSourceType() != null ? r.getSourceType() : 0;
-                row.createCell(2).setCellValue(st >= 1 && st <= 5 ? sourceTypes[st] : "其他");
+                row.createCell(2).setCellValue(sanitize(st >= 1 && st <= 5 ? sourceTypes[st] : "其他"));
                 for (int col = 3; col <= 5; col++) {
                     Cell cell = row.createCell(col);
                     double value = col == 3
@@ -196,8 +197,8 @@ public class ExportService {
                     cell.setCellValue(value);
                     cell.setCellStyle(countStyle);
                 }
-                row.createCell(6).setCellValue(r.getRemark() != null ? r.getRemark() : "");
-                row.createCell(7).setCellValue(r.getCreateTime() != null ? r.getCreateTime().toString() : "");
+                row.createCell(6).setCellValue(sanitize(r.getRemark() != null ? r.getRemark() : ""));
+                row.createCell(7).setCellValue(sanitize(r.getCreateTime() != null ? r.getCreateTime().toString() : ""));
             }
             wb.write(buf);
         } finally {
@@ -241,7 +242,7 @@ public class ExportService {
                 Row row = sheet.createRow(i + 1);
                 row.createCell(0).setCellValue(r.getId());
                 row.createCell(1).setCellValue(r.getTeacherId());
-                row.createCell(2).setCellValue(r.getSalaryMonth());
+                row.createCell(2).setCellValue(sanitize(r.getSalaryMonth()));
                 Cell mainCountCell = row.createCell(3);
                 mainCountCell.setCellValue(r.getLessonCount() != null ? r.getLessonCount().doubleValue() : 0);
                 mainCountCell.setCellStyle(countStyle);
@@ -261,8 +262,8 @@ public class ExportService {
                 totalCell.setCellValue(r.getTotalAmount() != null ? r.getTotalAmount().doubleValue() : 0);
                 totalCell.setCellStyle(moneyStyle);
                 int st = r.getStatus() != null ? r.getStatus() : 0;
-                row.createCell(9).setCellValue(st >= 1 && st <= 4 ? statusLabels[st] : "");
-                row.createCell(10).setCellValue(r.getCalcSnapshotTime() != null ? r.getCalcSnapshotTime().toString() : "");
+                row.createCell(9).setCellValue(sanitize(st >= 1 && st <= 4 ? statusLabels[st] : ""));
+                row.createCell(10).setCellValue(sanitize(r.getCalcSnapshotTime() != null ? r.getCalcSnapshotTime().toString() : ""));
             }
             wb.write(buf);
         } finally {
@@ -274,6 +275,7 @@ public class ExportService {
     public void exportRiskStudents(HttpServletResponse response, String level,
                                    Long classId, Long courseId) throws IOException {
         List<RiskStudentVO> records = riskWarningService.listRiskWarnings(level, classId, courseId, null, null);
+        assertExportRows(records.size(), "流失预警名单");
         SXSSFWorkbook wb = new SXSSFWorkbook(100);
         ByteArrayOutputStream buf = new ByteArrayOutputStream(256 * 1024);
         try {
@@ -296,16 +298,16 @@ public class ExportService {
                 RiskStudentVO r = records.get(i);
                 Row row = sheet.createRow(i + 1);
                 row.createCell(0).setCellValue(r.getStudentId() != null ? r.getStudentId() : 0L);
-                row.createCell(1).setCellValue(r.getStudentName() != null ? r.getStudentName() : "");
-                row.createCell(2).setCellValue(r.getClassName() != null ? r.getClassName() : "");
-                row.createCell(3).setCellValue(r.getCourseName() != null ? r.getCourseName() : "");
+                row.createCell(1).setCellValue(sanitize(r.getStudentName() != null ? r.getStudentName() : ""));
+                row.createCell(2).setCellValue(sanitize(r.getClassName() != null ? r.getClassName() : ""));
+                row.createCell(3).setCellValue(sanitize(r.getCourseName() != null ? r.getCourseName() : ""));
                 row.createCell(4).setCellValue(r.getRiskScore() != null ? r.getRiskScore() : 0);
                 String lv = r.getRiskLevel();
-                row.createCell(5).setCellValue("HIGH".equals(lv) ? levels[3]
-                        : "MEDIUM".equals(lv) ? levels[2] : "LOW".equals(lv) ? levels[1] : "");
-                row.createCell(6).setCellValue(r.getLastAttendDate() != null ? r.getLastAttendDate().toString() : "");
-                row.createCell(7).setCellValue((r.getAbsentCount28d() != null ? r.getAbsentCount28d() : 0)
-                        + "/" + (r.getScheduledCount28d() != null ? r.getScheduledCount28d() : 0));
+                row.createCell(5).setCellValue(sanitize("HIGH".equals(lv) ? levels[3]
+                        : "MEDIUM".equals(lv) ? levels[2] : "LOW".equals(lv) ? levels[1] : ""));
+                row.createCell(6).setCellValue(sanitize(r.getLastAttendDate() != null ? r.getLastAttendDate().toString() : ""));
+                row.createCell(7).setCellValue(sanitize((r.getAbsentCount28d() != null ? r.getAbsentCount28d() : 0)
+                        + "/" + (r.getScheduledCount28d() != null ? r.getScheduledCount28d() : 0)));
                 Cell rateCell = row.createCell(8);
                 rateCell.setCellValue(r.getAbsenceRate28d() != null ? r.getAbsenceRate28d() : 0.0);
                 rateCell.setCellStyle(rateStyle);
@@ -315,10 +317,10 @@ public class ExportService {
                 Cell totalLessonCell = row.createCell(10);
                 totalLessonCell.setCellValue(r.getTotalLessons() != null ? r.getTotalLessons().doubleValue() : 0);
                 totalLessonCell.setCellStyle(countStyle);
-                row.createCell(11).setCellValue(r.getExpireDate() != null ? r.getExpireDate().toString() : "");
-                row.createCell(12).setCellValue(r.getSuggestedAction() != null ? r.getSuggestedAction() : "");
+                row.createCell(11).setCellValue(sanitize(r.getExpireDate() != null ? r.getExpireDate().toString() : ""));
+                row.createCell(12).setCellValue(sanitize(r.getSuggestedAction() != null ? r.getSuggestedAction() : ""));
                 Integer fs = r.getFollowUpStatus();
-                row.createCell(13).setCellValue(fs != null && fs >= 1 && fs <= 2 ? followStates[fs] : followStates[0]);
+                row.createCell(13).setCellValue(sanitize(fs != null && fs >= 1 && fs <= 2 ? followStates[fs] : followStates[0]));
             }
             wb.write(buf);
         } finally {
@@ -611,7 +613,7 @@ public class ExportService {
             }
             return;
         }
-        cell.setCellValue(value.toString());
+        cell.setCellValue(sanitize(value.toString()));
     }
 
     // ==================== 报名/退费/考级导出数据装配 ====================

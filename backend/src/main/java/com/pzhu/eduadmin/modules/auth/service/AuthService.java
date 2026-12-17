@@ -66,6 +66,10 @@ public class AuthService implements IAuthService {
      */
     private final LoginAttemptService loginAttemptService;
 
+    /** 可选依赖：改密递增 version 后断开该用户旧 SSE 长连接。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.pzhu.eduadmin.modules.notification.service.NotificationService notificationService;
+
     @Override
     public LoginResponse login(LoginRequest request) {
         String username = request.getUsername();
@@ -134,6 +138,9 @@ public class AuthService implements IAuthService {
                 .set(User::getPassword, passwordEncoder.encode(newPassword))
                 .set(User::getMustChangePassword, 0)
                 .setSql("version = version + 1"));
+        if (notificationService != null) {
+            notificationService.disconnect(userId);
+        }
 
         // 同事务重查：新 token 的 version 与 roleCode 必须取库里的真实值。
         // 不能用「旧值 + 1」猜测——并发下（如同时被禁用或改角色）签出的 token 会立刻失效。

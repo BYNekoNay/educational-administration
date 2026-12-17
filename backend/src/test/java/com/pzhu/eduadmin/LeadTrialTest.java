@@ -220,6 +220,14 @@ class LeadTrialTest {
         assertThat(captor.getValue().getParentUserId()).isEqualTo(66L);
         // 家长-学员绑定
         verify(parentStudentMapper).insert(any(ParentStudent.class));
+        // 新建家长的初始密码为随机 10 位（含字母+数字），且仅在转正响应中一次性返回
+        org.mockito.ArgumentCaptor<com.pzhu.eduadmin.modules.user.dto.CreateUserRequest> userCaptor =
+                org.mockito.ArgumentCaptor.forClass(com.pzhu.eduadmin.modules.user.dto.CreateUserRequest.class);
+        verify(userService).createUser(userCaptor.capture());
+        String pwd = userCaptor.getValue().getPassword();
+        assertThat(pwd).hasSize(10).matches(".*[A-Za-z].*").matches(".*[0-9].*");
+        assertThat(pwd).isNotEqualTo("Edu1" + "123");
+        assertThat(result.get("parentInitialPassword")).isEqualTo(pwd);
         verify(parentNotifyService).notifyEnrollmentCreated(any(Enrollment.class));
         // 回填 converted_*
         verify(leadInfoMapper, org.mockito.Mockito.times(2)).update(eq(null), any(LambdaUpdateWrapper.class));

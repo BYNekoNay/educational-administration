@@ -3,7 +3,9 @@ package com.pzhu.eduadmin.common.excel;
 import com.pzhu.eduadmin.common.BusinessException;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
+import org.apache.poi.ss.usermodel.CellValue;
 import org.apache.poi.ss.usermodel.DataFormatter;
+import org.apache.poi.ss.usermodel.FormulaEvaluator;
 import org.apache.poi.ss.usermodel.Font;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
@@ -72,22 +74,24 @@ public final class ExcelImportUtil {
             if (sheet == null || sheet.getRow(0) == null) {
                 throw new BusinessException(400, "Excel 缺少表头行，请使用标准模板");
             }
-            validateHeader(sheet, expectedHeaders);
+            FormulaEvaluator evaluator = wb.getCreationHelper().createFormulaEvaluator();
+            DataFormatter formatter = new DataFormatter();
+            validateHeader(sheet, expectedHeaders, formatter, evaluator);
 
             List<RowData> rows = new ArrayList<>();
             for (int r = 1; r <= sheet.getLastRowNum(); r++) {
                 Row row = sheet.getRow(r);
-                if (row == null || isBlankRow(row, expectedHeaders.size())) {
+                if (row == null || isBlankRow(row, expectedHeaders.size(), formatter, evaluator)) {
                     continue;
                 }
                 Map<String, String> values = new LinkedHashMap<>();
                 for (int c = 0; c < expectedHeaders.size(); c++) {
-                    values.put(expectedHeaders.get(c), cellText(row, c));
+                    values.put(expectedHeaders.get(c), cellText(row, c, formatter, evaluator));
                 }
                 rows.add(new RowData(r + 1, values));
-            }
-            if (rows.size() > MAX_ROWS) {
-                throw new BusinessException(400, "单次最多导入 " + MAX_ROWS + " 行数据，当前 " + rows.size() + " 行，请分批导入");
+                if (rows.size() > MAX_ROWS) {
+                    throw new BusinessException(400, "单次最多导入 " + MAX_ROWS + " 行数据，请分批导入");
+                }
             }
             return rows;
         } catch (BusinessException e) {
@@ -98,10 +102,11 @@ public final class ExcelImportUtil {
     }
 
     /** 表头逐列比对（去空格后必须完全一致且顺序一致）。 */
-    private static void validateHeader(Sheet sheet, List<String> expectedHeaders) {
+    private static void validateHeader(Sheet sheet, List<String> expectedHeaders,
+                                       DataFormatter formatter, FormulaEvaluator evaluator) {
         Row header = sheet.getRow(0);
         for (int c = 0; c < expectedHeaders.size(); c++) {
-            String actual = cellText(header, c);
+            String actual = cellText(header, c, formatter, evaluator);
             if (!expectedHeaders.get(c).equals(actual)) {
                 throw new BusinessException(400,
                         "表头不匹配：第 " + (c + 1) + " 列应为「" + expectedHeaders.get(c)
@@ -144,9 +149,10 @@ public final class ExcelImportUtil {
         }
     }
 
-    private static boolean isBlankRow(Row row, int columns) {
+    private static boolean isBlankRow(Row row, int columns,
+                                      DataFormatter formatter, FormulaEvaluator evaluator) {
         for (int c = 0; c < columns; c++) {
-            if (!cellText(row, c).isEmpty()) {
+            if (!cellText(row, c, formatter, evaluator).isEmpty()) {
                 return false;
             }
         }
@@ -154,14 +160,38 @@ public final class ExcelImportUtil {
     }
 
     /** 单元格统一按显示文本读取（数字/日期/公式皆可），去掉首尾空白。 */
-    private static String cellText(Row row, int col) {
+    private static String cellText(Row row, int col,
+                                   DataFormatter formatter, FormulaEvaluator evaluator) {
         Cell cell = row.getCell(col);
         if (cell == null || cell.getCellType() == CellType.BLANK) {
             return "";
         }
-        // 兼容用户在 Excel 中直接输入日期/时间：数值型日期单元格统一转 ISO 文本，避免区域格式（2026/12/5、9:00）解析失败
-        if (cell.getCellType() == CellType.NUMERIC && org.apache.poi.ss.usermodel.DateUtil.isCellDateFormatted(cell)) {
-            java.time.LocalDateTime ldt = cell.getLocalDateTimeCellValue();
+        CellType type = cell.getCellType();
+        if (type == CellType.ERROR) {
+            throw cellError(row, col, "单元格为错误值");
+        }
+        CellValue evaluated = null;
+        if (type == CellType.FORMULA) {
+            try {
+                evaluated = evaluator.evaluate(cell);
+            } catch (Exception e) {
+                throw new BusinessException(400,
+                        "第 " + (row.getRowNum() + 1) + " 行第 " + (col + 1)
+                                + " 列公式无法计算：" + e.getMessage());
+            }
+            if (evaluated == null || evaluated.getCellType() == CellType.BLANK) {
+                return "";
+            }
+            if (evaluated.getCellType() == CellType.ERROR) {
+                throw cellError(row, col, "公式计算结果为错误值");
+            }
+            type = evaluated.getCellType();
+        }
+        // 兼容用户在 Excel 中直接输入日期/时间或公式计算出的日期：
+        // 数值型日期单元格统一转 ISO 文本，避免区域格式（2026/12/5、9:00）解析失败
+        if (type == CellType.NUMERIC && org.apache.poi.ss.usermodel.DateUtil.isCellDateFormatted(cell)) {
+            double numeric = evaluated != null ? evaluated.getNumberValue() : cell.getNumericCellValue();
+            java.time.LocalDateTime ldt = org.apache.poi.ss.usermodel.DateUtil.getLocalDateTime(numeric);
             if (ldt != null) {
                 if (ldt.toLocalDate().getYear() <= 1900) {
                     return ldt.getSecond() == 0
@@ -173,7 +203,12 @@ public final class ExcelImportUtil {
                         : ldt.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
             }
         }
-        return new DataFormatter().formatCellValue(cell).trim();
+        return formatter.formatCellValue(cell, evaluator).trim();
+    }
+
+    private static BusinessException cellError(Row row, int col, String reason) {
+        return new BusinessException(400,
+                "第 " + (row.getRowNum() + 1) + " 行第 " + (col + 1) + " 列" + reason + "，请修正后重新导入");
     }
 
     /** 一行数据：rowNum 为 Excel 实际行号（表头=1，数据从 2 起）。 */

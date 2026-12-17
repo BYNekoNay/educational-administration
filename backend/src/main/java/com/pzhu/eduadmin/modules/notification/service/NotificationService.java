@@ -11,6 +11,9 @@ public interface NotificationService {
     /** 客户端订阅 SSE 长连接 */
     SseEmitter subscribe(Long userId);
 
+    /** 主动断开指定用户的全部 SSE 连接（登出/改密/禁用/改角色后调用） */
+    void disconnect(Long userId);
+
     /** 异步发送通知（持久化 + 推送） */
     void send(Long userId, Notification notification);
 

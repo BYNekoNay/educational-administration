@@ -81,8 +81,8 @@ public class JwtInterceptor implements HandlerInterceptor {
                 writeUnauthorized(response, "用户不存在，请重新登录");
                 return false;
             }
-            // 票据 60s 窗口 + 单次消费 + 端点绑定；签发侧 Bearer 已做 version 吊销校验，
-            // 消费侧 60s 内的吊销延迟窗口极小，接受。角色与强制改密与 JWT 分支共用。
+            // 票据 60s 窗口 + 单次消费 + 端点绑定 + User.version 回库校验（logout/改密/禁用立即失效）。
+            // 角色与强制改密与 JWT 分支共用。
             if (!validateAndInject(request, response, handlerMethod, ticketUser)) {
                 return false;
             }

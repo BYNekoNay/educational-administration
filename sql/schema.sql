@@ -821,7 +821,7 @@ CREATE TABLE `schedule_lock` (
   id TINYINT PRIMARY KEY,
   lock_name VARCHAR(50) NOT NULL UNIQUE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='排课事务互斥锁';
-INSERT INTO `schedule_lock` (id, lock_name) VALUES (1, 'auto_schedule');
+INSERT IGNORE INTO `schedule_lock` (id, lock_name) VALUES (1, 'auto_schedule');
 
 -- ------------------------------------------------------------
 -- 14. 流失预警跟进状态（P4，与 Flyway V8 对应）

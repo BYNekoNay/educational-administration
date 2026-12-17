@@ -577,9 +577,15 @@ async function handleConvert() {
       classId: convertForm.classId ?? undefined,
       parentUserId: convertForm.parentUserId ?? undefined,
     })
-    ElMessage.success(
-      `转正成功：学员ID ${res.data.studentId}` +
-      (res.data.enrollmentId ? `，报名ID ${res.data.enrollmentId}（待审核）` : ''))
+    ElMessage.success({
+      message:
+        `转正成功：学员ID ${res.data.studentId}` +
+        (res.data.enrollmentId ? `，报名ID ${res.data.enrollmentId}（待审核）` : '') +
+        (res.data.parentInitialPassword
+          ? `；家长初始密码：${res.data.parentInitialPassword}（仅本次展示，请转告家长并提示首次登录修改）`
+          : ''),
+      duration: res.data.parentInitialPassword ? 10000 : 3000,
+    })
     convertDialogVisible.value = false
     loadLeads()
   } catch (e) { showError(e, '转正失败') }
